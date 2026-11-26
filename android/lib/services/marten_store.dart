@@ -1,0 +1,717 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'formula_engine.dart';
+
+class ProductionBatch {
+  final String batchCode;
+  final String prodDate;
+  final String expiryDate;
+  final String session;
+  final String variant;
+  final double jagungKg;
+  final double dedakKg;
+  final double tepungIkanKg;
+  final double mineral10Kg;
+  final double pigmixKg;
+  final double lignobondKg;
+  final double totalInputKg;
+  final double outputSak25;
+  final double effectiveKg;
+  final double yieldPct;
+  final double moistureDoughPct;
+  final double moistureDryPct;
+  final String qcStatus;
+  final bool formulaCompliant;
+  final String operatorName;
+  final String notes;
+
+  const ProductionBatch({
+    required this.batchCode,
+    required this.prodDate,
+    required this.expiryDate,
+    required this.session,
+    required this.variant,
+    required this.jagungKg,
+    required this.dedakKg,
+    required this.tepungIkanKg,
+    required this.mineral10Kg,
+    required this.pigmixKg,
+    required this.lignobondKg,
+    required this.totalInputKg,
+    required this.outputSak25,
+    required this.effectiveKg,
+    required this.yieldPct,
+    required this.moistureDoughPct,
+    required this.moistureDryPct,
+    required this.qcStatus,
+    required this.formulaCompliant,
+    required this.operatorName,
+    required this.notes,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'batch_code': batchCode,
+        'prod_date': prodDate,
+        'expiry_date': expiryDate,
+        'session': session,
+        'variant': variant,
+        'jagung_kg': jagungKg,
+        'dedak_kg': dedakKg,
+        'tepung_ikan_kg': tepungIkanKg,
+        'mineral10_kg': mineral10Kg,
+        'pigmix_kg': pigmixKg,
+        'lignobond_kg': lignobondKg,
+        'total_input_kg': totalInputKg,
+        'output_sak25': outputSak25,
+        'effective_kg': effectiveKg,
+        'yield_pct': yieldPct,
+        'moisture_dough_pct': moistureDoughPct,
+        'moisture_dry_pct': moistureDryPct,
+        'qc_status': qcStatus,
+        'formula_compliant': formulaCompliant ? 1 : 0,
+        'operator_name': operatorName,
+        'notes': notes,
+      };
+
+  factory ProductionBatch.fromJson(Map<String, dynamic> j) => ProductionBatch(
+        batchCode: (j['batch_code'] ?? '').toString(),
+        prodDate: (j['prod_date'] ?? '').toString(),
+        expiryDate: (j['expiry_date'] ?? '').toString(),
+        session: (j['session'] ?? 'Pagi').toString(),
+        variant: (j['variant'] ?? 'Grower').toString(),
+        jagungKg: (j['jagung_kg'] as num?)?.toDouble() ?? 0,
+        dedakKg: (j['dedak_kg'] as num?)?.toDouble() ?? 0,
+        tepungIkanKg: (j['tepung_ikan_kg'] as num?)?.toDouble() ?? 0,
+        mineral10Kg: (j['mineral10_kg'] as num?)?.toDouble() ?? 0,
+        pigmixKg: (j['pigmix_kg'] as num?)?.toDouble() ?? 0,
+        lignobondKg: (j['lignobond_kg'] as num?)?.toDouble() ?? 0,
+        totalInputKg: (j['total_input_kg'] as num?)?.toDouble() ?? 0,
+        outputSak25: (j['output_sak25'] as num?)?.toDouble() ?? 0,
+        effectiveKg: (j['effective_kg'] as num?)?.toDouble() ?? 0,
+        yieldPct: (j['yield_pct'] as num?)?.toDouble() ?? 98.0,
+        moistureDoughPct: (j['moisture_dough_pct'] as num?)?.toDouble() ?? 28.0,
+        moistureDryPct: (j['moisture_dry_pct'] as num?)?.toDouble() ?? 10.8,
+        qcStatus: (j['qc_status'] ?? 'LOLOS (≤12%)').toString(),
+        formulaCompliant: (j['formula_compliant'] == 1 || j['formula_compliant'] == true),
+        operatorName: (j['operator_name'] ?? 'Gabriel').toString(),
+        notes: (j['notes'] ?? '').toString(),
+      );
+}
+
+class StockItem {
+  final String code;
+  final String name;
+  final double currentKg;
+  final double avgDailyUseKg;
+  final double coverageDays;
+  final int reorderPointKg;
+  final String status;
+  final int maxFeedSak50;
+  final int pricePerKg;
+
+  const StockItem({
+    required this.code,
+    required this.name,
+    required this.currentKg,
+    required this.avgDailyUseKg,
+    required this.coverageDays,
+    required this.reorderPointKg,
+    required this.status,
+    required this.maxFeedSak50,
+    required this.pricePerKg,
+  });
+
+  StockItem copyWith({double? currentKg}) {
+    final nextKg = currentKg ?? this.currentKg;
+    final nextCov = avgDailyUseKg > 0 ? double.parse((nextKg / avgDailyUseKg).toStringAsFixed(1)) : 999.0;
+    final nextStatus = nextKg <= 0 || nextCov < 7
+        ? 'Kritis'
+        : (nextKg <= reorderPointKg || nextCov < 32 ? 'Pesan Ulang' : 'Aman');
+    return StockItem(
+      code: code,
+      name: name,
+      currentKg: nextKg,
+      avgDailyUseKg: avgDailyUseKg,
+      coverageDays: nextCov,
+      reorderPointKg: reorderPointKg,
+      status: nextStatus,
+      maxFeedSak50: maxFeedSak50,
+      pricePerKg: pricePerKg,
+    );
+  }
+}
+
+class SalesEntry {
+  final String date;
+  final String customerName;
+  final String type;
+  final double sak25;
+  final double sak50;
+  final int debit;
+  final int credit;
+  final String status;
+  final String notes;
+
+  const SalesEntry({
+    required this.date,
+    required this.customerName,
+    required this.type,
+    required this.sak25,
+    required this.sak50,
+    required this.debit,
+    required this.credit,
+    required this.status,
+    required this.notes,
+  });
+}
+
+class Task4W1H {
+  final int id;
+  final int taskNo;
+  final String phase;
+  final String whatTask;
+  final String whoPj;
+  final String whoExecutor;
+  final String whenEnd;
+  final String status;
+
+  const Task4W1H({
+    required this.id,
+    required this.taskNo,
+    required this.phase,
+    required this.whatTask,
+    required this.whoPj,
+    required this.whoExecutor,
+    required this.whenEnd,
+    required this.status,
+  });
+
+  Task4W1H copyWith({String? status}) => Task4W1H(
+        id: id,
+        taskNo: taskNo,
+        phase: phase,
+        whatTask: whatTask,
+        whoPj: whoPj,
+        whoExecutor: whoExecutor,
+        whenEnd: whenEnd,
+        status: status ?? this.status,
+      );
+}
+
+class PlnOutage {
+  final String date;
+  final String startTime;
+  final String endTime;
+  final int durationMinutes;
+  final String machines;
+  final String notes;
+
+  const PlnOutage({
+    required this.date,
+    required this.startTime,
+    required this.endTime,
+    required this.durationMinutes,
+    required this.machines,
+    required this.notes,
+  });
+}
+
+class MartenStore extends ChangeNotifier {
+  String serverUrl = 'http://10.0.2.2:4000';
+  bool isSynced = false;
+  String syncStatus = 'Mode Offline Lapangan (Siap Sync)';
+  String activeOperator = 'Gabriel';
+  bool emergencyStop = false;
+
+  // Baseline historical KPIs from real KPG records
+  double baseOutputSak50 = 137.7;
+  double baseFinishedSak25 = 114.3;
+  double validYieldPct = 97.9;
+  int plnPowerVa = 7700;
+
+  // Prefill transfer from Mixing -> Produksi
+  MixingCalculation? pendingMixForProduction;
+
+  List<ProductionBatch> batches = [];
+  List<StockItem> stocks = [];
+  List<SalesEntry> sales = [];
+  List<Task4W1H> tasks = [];
+  List<PlnOutage> outages = [];
+
+  MartenStore() {
+    _loadDefaultSeed();
+  }
+
+  void _loadDefaultSeed() {
+    batches = [
+      const ProductionBatch(
+        batchCode: 'MRT-20261121-57',
+        prodDate: '2026-11-21',
+        expiryDate: '2027-02-19',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 200,
+        dedakKg: 50,
+        tepungIkanKg: 95,
+        mineral10Kg: 3.55,
+        pigmixKg: 1.50,
+        lignobondKg: 0.35,
+        totalInputKg: 350.4,
+        outputSak25: 10.0,
+        effectiveKg: 348.0,
+        yieldPct: 99.3,
+        moistureDoughPct: 27.0,
+        moistureDryPct: 10.4,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: true,
+        operatorName: 'Gabriel',
+        notes: '5 batch selesai + ±50 kg di mesin pengering & green house',
+      ),
+      const ProductionBatch(
+        batchCode: 'MRT-20261120-56',
+        prodDate: '2026-11-20',
+        expiryDate: '2027-02-18',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 320,
+        dedakKg: 80,
+        tepungIkanKg: 152,
+        mineral10Kg: 5.68,
+        pigmixKg: 2.40,
+        lignobondKg: 0.56,
+        totalInputKg: 560.6,
+        outputSak25: 16.0,
+        effectiveKg: 544.0,
+        yieldPct: 97.0,
+        moistureDoughPct: 27.0,
+        moistureDryPct: 10.6,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: true,
+        operatorName: 'Gabriel',
+        notes: '8 batch (rekor harian 544 kg!) — lembur terukur',
+      ),
+      const ProductionBatch(
+        batchCode: 'MRT-20261119-55',
+        prodDate: '2026-11-19',
+        expiryDate: '2027-02-17',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 200,
+        dedakKg: 50,
+        tepungIkanKg: 95,
+        mineral10Kg: 3.55,
+        pigmixKg: 1.50,
+        lignobondKg: 0.35,
+        totalInputKg: 350.4,
+        outputSak25: 10.0,
+        effectiveKg: 340.0,
+        yieldPct: 97.0,
+        moistureDoughPct: 27.5,
+        moistureDryPct: 10.5,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: true,
+        operatorName: 'Gabriel',
+        notes: '5 batch pagi; sore Bapak Suku Mee beli 1 sak @50kg',
+      ),
+      const ProductionBatch(
+        batchCode: 'MRT-20261118-54',
+        prodDate: '2026-11-18',
+        expiryDate: '2027-02-16',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 160,
+        dedakKg: 40,
+        tepungIkanKg: 76,
+        mineral10Kg: 2.84,
+        pigmixKg: 1.20,
+        lignobondKg: 0.28,
+        totalInputKg: 280.3,
+        outputSak25: 8.0,
+        effectiveKg: 272.0,
+        yieldPct: 97.0,
+        moistureDoughPct: 27.5,
+        moistureDryPct: 10.6,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: true,
+        operatorName: 'Gabriel',
+        notes: '4 batch pagi — SOP air panas pelet keras & kokoh',
+      ),
+    ];
+
+    stocks = const [
+      StockItem(code: 'JAGUNG', name: 'Jagung Kuning', currentKg: 5496, avgDailyUseKg: 81.2, coverageDays: 67.7, reorderPointKg: 2599, status: 'Aman', maxFeedSak50: 202, pricePerKg: 6000),
+      StockItem(code: 'BEKATUL', name: 'Bekatul Murni', currentKg: 6248, avgDailyUseKg: 19.9, coverageDays: 314.0, reorderPointKg: 635, status: 'Aman', maxFeedSak50: 1216, pricePerKg: 3200),
+      StockItem(code: 'TEPUNG_IKAN', name: 'Tepung Ikan Banyuwangi', currentKg: 15196, avgDailyUseKg: 39.7, coverageDays: 382.0, reorderPointKg: 1270, status: 'Aman', maxFeedSak50: 920, pricePerKg: 6000),
+      StockItem(code: 'MINERAL10', name: 'Mineral-10', currentKg: 643, avgDailyUseKg: 1.5, coverageDays: 442.0, reorderPointKg: 47, status: 'Aman', maxFeedSak50: 1285, pricePerKg: 10400),
+      StockItem(code: 'PIGMIX', name: 'Pigmix', currentKg: 140, avgDailyUseKg: 0.7, coverageDays: 199.0, reorderPointKg: 22, status: 'Aman', maxFeedSak50: 559, pricePerKg: 39500),
+      StockItem(code: 'LIGNOBOND', name: 'Lignobond (Perekat)', currentKg: 58, avgDailyUseKg: 0.3, coverageDays: 182.0, reorderPointKg: 10, status: 'Aman', maxFeedSak50: 1166, pricePerKg: 40500),
+    ];
+
+    sales = const [
+      SalesEntry(date: '2026-11-24', customerName: 'Operasional — Isi Bensin', type: 'Operasional', sak25: 0, sak50: 0, debit: 0, credit: 50000, status: 'Lunas', notes: 'BBM kunjungan retail'),
+      SalesEntry(date: '2026-11-24', customerName: 'Jun (Retail Pakan)', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Prospek agen konsinyasi'),
+      SalesEntry(date: '2026-11-23', customerName: 'Amoye (Bapak Suku Mee)', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Repeat order 1 sak 25kg'),
+      SalesEntry(date: '2026-11-19', customerName: 'Amoye (Bapak Suku Mee)', type: 'Order', sak25: 0, sak50: 1, debit: 540000, credit: 0, status: 'Lunas', notes: 'Ambil sore di gudang'),
+      SalesEntry(date: '2026-11-17', customerName: 'Ongkir Pak Sitohang', type: 'Ongkir', sak25: 0, sak50: 0, debit: 0, credit: 350000, status: 'Lunas', notes: 'Sewa mobil antar pakan'),
+      SalesEntry(date: '2026-11-17', customerName: 'Pak Sitohang', type: 'Order', sak25: 0, sak50: 10, debit: 5300000, credit: 0, status: 'Lunas', notes: '10 sak @50kg Starter/Grower'),
+      SalesEntry(date: '2026-10-31', customerName: 'Marius Tebai (Distributor KPG)', type: 'Order Distributor', sak25: 26, sak50: 0, debit: 6630000, credit: 0, status: 'Lunas', notes: 'Harga distributor Rp 255.000'),
+      SalesEntry(date: '2026-10-22', customerName: 'Agus', type: 'Order', sak25: 23, sak50: 0, debit: 6210000, credit: 0, status: 'Lunas', notes: 'Order 23 sak @25kg'),
+    ];
+
+    tasks = const [
+      Task4W1H(id: 1, taskNo: 1, phase: 'A. Serah Terima', whatTask: 'Briefing kondisi pabrik, target, formula & stok', whoPj: 'Dion', whoExecutor: 'Theo', whenEnd: '2026-11-14', status: 'Selesai'),
+      Task4W1H(id: 2, taskNo: 2, phase: 'A. Serah Terima', whatTask: 'Walk-through pabrik, panel listrik & titik risiko K3', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-11-17', status: 'Proses'),
+      Task4W1H(id: 7, taskNo: 7, phase: 'B. Produksi', whatTask: 'Aktifkan log produksi harian 100% hari kerja', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Proses'),
+      Task4W1H(id: 8, taskNo: 8, phase: 'B. Produksi', whatTask: 'Ukur arus tiap mesin (clamp meter) beban penuh', whoPj: 'Theo', whoExecutor: 'Gabriel + Teknisi', whenEnd: '2026-11-19', status: 'Proses'),
+      Task4W1H(id: 9, taskNo: 9, phase: 'B. Produksi', whatTask: 'Jadwal giliran mesin PLN 7.700 VA (LET180B prioritas)', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Selesai'),
+      Task4W1H(id: 10, taskNo: 10, phase: 'B. Produksi', whatTask: 'Pasang katrol listrik angkat karung (cegah insiden)', whoPj: 'Theo', whoExecutor: 'Gabriel, Pit', whenEnd: '2026-11-27', status: 'Proses'),
+      Task4W1H(id: 14, taskNo: 14, phase: 'B. Produksi', whatTask: 'Terapkan SOP Air Panas 85-95°C & perluas area jemur', whoPj: 'Theo', whoExecutor: 'Gabriel, Pit, Jerry', whenEnd: '2026-11-30', status: 'Proses'),
+      Task4W1H(id: 17, taskNo: 17, phase: 'C. Listrik & PLN', whatTask: 'Konfirmasi tanggal pasang PLN 23 kVA 3-fasa', whoPj: 'Theo', whoExecutor: 'Shanti', whenEnd: '2026-11-18', status: 'Proses'),
+      Task4W1H(id: 20, taskNo: 20, phase: 'D. Penjualan', whatTask: 'Daftar ≥ 20 peternak sasaran P1/P2 Nabire', whoPj: 'Theo', whoExecutor: 'Jidon', whenEnd: '2026-11-20', status: 'Proses'),
+      Task4W1H(id: 26, taskNo: 26, phase: 'E. Ritme', whatTask: 'Laporan sore 17:00 WIT via WhatsApp ke Dion & Pak Eng', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Proses'),
+      Task4W1H(id: 30, taskNo: 30, phase: 'F. Dion Off', whatTask: 'Jadwal piket Natal/Tahun Baru & buffer pakan babi KPG 3 hr', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-24', status: 'Belum'),
+    ];
+
+    outages = const [
+      PlnOutage(date: '2026-11-19', startTime: '10:20', endTime: '11:05', durationMinutes: 45, machines: 'LET160B-1, DRYER-01', notes: 'MCB trip beban puncak'),
+      PlnOutage(date: '2026-11-15', startTime: '13:15', endTime: '14:45', durationMinutes: 90, machines: 'LET180B', notes: 'Padam mendadak siang'),
+      PlnOutage(date: '2026-09-30', startTime: '11:00', endTime: '16:00', durationMinutes: 300, machines: 'LET180B, AGR-MVT100', notes: 'Padam 5 jam; lanjut sesi malam'),
+    ];
+  }
+
+  Future<void> initPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedUrl = prefs.getString('marten_server_url');
+      if (savedUrl != null && savedUrl.isNotEmpty) serverUrl = savedUrl;
+      final savedOp = prefs.getString('marten_operator');
+      if (savedOp != null && savedOp.isNotEmpty) activeOperator = savedOp;
+      emergencyStop = prefs.getBool('marten_emergency_stop') ?? false;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> updateSettings({String? newUrl, String? newOperator}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (newUrl != null && newUrl.trim().isNotEmpty) {
+      serverUrl = newUrl.trim().replaceAll(RegExp(r'/$'), '');
+      await prefs.setString('marten_server_url', serverUrl);
+    }
+    if (newOperator != null && newOperator.trim().isNotEmpty) {
+      activeOperator = newOperator.trim();
+      await prefs.setString('marten_operator', activeOperator);
+    }
+    notifyListeners();
+  }
+
+  Future<bool> syncWithServer() async {
+    syncStatus = 'Menghubungkan ke $serverUrl ...';
+    notifyListeners();
+    try {
+      final dashRes = await http
+          .get(Uri.parse('$serverUrl/api/dashboard'))
+          .timeout(const Duration(seconds: 5));
+      if (dashRes.statusCode != 200) {
+        throw Exception('HTTP ${dashRes.statusCode}');
+      }
+      final dash = jsonDecode(dashRes.body) as Map<String, dynamic>;
+      final kpi = dash['kpi'] as Map<String, dynamic>;
+      baseOutputSak50 = (kpi['total_output_sak50'] as num).toDouble();
+      baseFinishedSak25 = (kpi['finished_stock_sak25'] as num).toDouble();
+      validYieldPct = (kpi['valid_yield_pct'] as num).toDouble();
+      emergencyStop = (dash['company']?['emergency_stop'] == true);
+
+      final prodRes = await http.get(Uri.parse('$serverUrl/api/production?limit=25')).timeout(const Duration(seconds: 5));
+      if (prodRes.statusCode == 200) {
+        final pJson = jsonDecode(prodRes.body) as Map<String, dynamic>;
+        final list = (pJson['logs'] as List).cast<Map<String, dynamic>>();
+        batches = list.map(ProductionBatch.fromJson).toList();
+      }
+
+      final invRes = await http.get(Uri.parse('$serverUrl/api/inventory')).timeout(const Duration(seconds: 5));
+      if (invRes.statusCode == 200) {
+        final iJson = jsonDecode(invRes.body) as Map<String, dynamic>;
+        final list = (iJson['items'] as List).cast<Map<String, dynamic>>();
+        stocks = list
+            .map((e) => StockItem(
+                  code: e['code'].toString(),
+                  name: e['name'].toString(),
+                  currentKg: (e['current_kg'] as num).toDouble(),
+                  avgDailyUseKg: (e['avg_daily_use_kg'] as num).toDouble(),
+                  coverageDays: (e['coverage_days'] as num).toDouble(),
+                  reorderPointKg: (e['reorder_point_kg'] as num).round(),
+                  status: e['status'].toString(),
+                  maxFeedSak50: (e['max_feed_sak50'] as num).round(),
+                  pricePerKg: (e['price_per_kg'] as num).round(),
+                ))
+            .toList();
+      }
+
+      final taskRes = await http.get(Uri.parse('$serverUrl/api/tasks')).timeout(const Duration(seconds: 5));
+      if (taskRes.statusCode == 200) {
+        final tJson = jsonDecode(taskRes.body) as Map<String, dynamic>;
+        final list = (tJson['tasks'] as List).cast<Map<String, dynamic>>();
+        tasks = list
+            .map((t) => Task4W1H(
+                  id: (t['id'] as num).toInt(),
+                  taskNo: (t['task_no'] as num).toInt(),
+                  phase: t['phase'].toString(),
+                  whatTask: t['what_task'].toString(),
+                  whoPj: t['who_pj'].toString(),
+                  whoExecutor: t['who_executor'].toString(),
+                  whenEnd: t['when_end'].toString(),
+                  status: t['status'].toString(),
+                ))
+            .toList();
+      }
+
+      isSynced = true;
+      syncStatus = 'Tersinkron dengan Server ($serverUrl)';
+      notifyListeners();
+      return true;
+    } catch (e) {
+      isSynced = false;
+      syncStatus = 'Mode Offline (Server tidak terjangkau — data tetap tersimpan lokal)';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> toggleEmergencyStop() async {
+    emergencyStop = !emergencyStop;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('marten_emergency_stop', emergencyStop);
+    } catch (_) {}
+    if (isSynced) {
+      try {
+        await http
+            .post(
+              Uri.parse('$serverUrl/api/emergency-stop'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'active': emergencyStop}),
+            )
+            .timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  Future<String?> addProductionBatch({
+    required String variant,
+    required String session,
+    required double jagungKg,
+    required double dedakKg,
+    required double ikanKg,
+    required double min10Kg,
+    required double pigmixKg,
+    required double lignoKg,
+    required double outputSak25,
+    required double weighedKg,
+    required double moistureDough,
+    required double moistureDry,
+    required String notes,
+  }) async {
+    if (emergencyStop) {
+      return 'STOP PRODUKSI K3 sedang aktif! Cabut status darurat terlebih dahulu.';
+    }
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final exp = now.add(const Duration(days: 90));
+    final expStr = '${exp.year}-${exp.month.toString().padLeft(2, '0')}-${exp.day.toString().padLeft(2, '0')}';
+
+    final totalIn = jagungKg + dedakKg + ikanKg + min10Kg + pigmixKg + lignoKg;
+    final effKg = weighedKg > 0 ? weighedKg : outputSak25 * 25.0;
+    final yPct = totalIn > 0 ? double.parse(((effKg / totalIn) * 100).toStringAsFixed(1)) : 0.0;
+    final qc = moistureDry > 14.0
+        ? 'DITOLAK (>14%)'
+        : (moistureDry > 12.0 ? 'JEMUR ULANG (12-14%)' : 'LOLOS (≤12%)');
+
+    final code = 'MRT-${dateStr.replaceAll('-', '')}-${(batches.length + 1).toString().padLeft(2, '0')}';
+    final newBatch = ProductionBatch(
+      batchCode: code,
+      prodDate: dateStr,
+      expiryDate: expStr,
+      session: session,
+      variant: variant,
+      jagungKg: jagungKg,
+      dedakKg: dedakKg,
+      tepungIkanKg: ikanKg,
+      mineral10Kg: min10Kg,
+      pigmixKg: pigmixKg,
+      lignobondKg: lignoKg,
+      totalInputKg: double.parse(totalIn.toStringAsFixed(2)),
+      outputSak25: outputSak25,
+      effectiveKg: effKg,
+      yieldPct: yPct,
+      moistureDoughPct: moistureDough,
+      moistureDryPct: moistureDry,
+      qcStatus: qc,
+      formulaCompliant: true,
+      operatorName: activeOperator,
+      notes: notes,
+    );
+
+    batches = [newBatch, ...batches];
+    baseOutputSak50 += outputSak25 / 2.0;
+    baseFinishedSak25 += outputSak25;
+
+    // Deduct local stock immediately
+    stocks = stocks.map((s) {
+      if (s.code == 'JAGUNG') return s.copyWith(currentKg: s.currentKg - jagungKg);
+      if (s.code == 'BEKATUL') return s.copyWith(currentKg: s.currentKg - dedakKg * 0.92);
+      if (s.code == 'TEPUNG_IKAN') return s.copyWith(currentKg: s.currentKg - ikanKg);
+      if (s.code == 'MINERAL10') return s.copyWith(currentKg: s.currentKg - min10Kg);
+      if (s.code == 'PIGMIX') return s.copyWith(currentKg: s.currentKg - pigmixKg);
+      if (s.code == 'LIGNOBOND') return s.copyWith(currentKg: s.currentKg - lignoKg);
+      return s;
+    }).toList();
+
+    if (isSynced) {
+      try {
+        await http
+            .post(
+              Uri.parse('$serverUrl/api/production'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(newBatch.toJson()),
+            )
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+
+    notifyListeners();
+    return null;
+  }
+
+  Future<void> addStockReceipt({
+    required String materialCode,
+    required double weightKg,
+    required String supplier,
+  }) async {
+    stocks = stocks.map((s) {
+      if (s.code == materialCode) {
+        return s.copyWith(currentKg: s.currentKg + weightKg);
+      }
+      return s;
+    }).toList();
+
+    if (isSynced) {
+      try {
+        await http
+            .post(
+              Uri.parse('$serverUrl/api/inventory/receipts'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'material_code': materialCode,
+                'weight_kg': weightKg,
+                'supplier': supplier,
+                'created_by': activeOperator,
+              }),
+            )
+            .timeout(const Duration(seconds: 4));
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  void addSale({
+    required String customerName,
+    required String type,
+    required double sak25,
+    required double sak50,
+    required int amountRp,
+    required String notes,
+  }) {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final isExpense = type == 'Ongkir' || type == 'Operasional';
+    final isSample = type == 'Marketing';
+
+    sales = [
+      SalesEntry(
+        date: dateStr,
+        customerName: customerName,
+        type: type,
+        sak25: sak25,
+        sak50: sak50,
+        debit: (isExpense || isSample) ? 0 : amountRp,
+        credit: isExpense ? amountRp : 0,
+        status: isSample ? 'Sampel' : 'Lunas',
+        notes: notes,
+      ),
+      ...sales,
+    ];
+    if (!isExpense) {
+      baseFinishedSak25 = (baseFinishedSak25 - sak25 - sak50 * 2).clamp(0, 99999);
+    }
+    notifyListeners();
+  }
+
+  void addOutage({
+    required int minutes,
+    required String startTime,
+    required String endTime,
+    required String machines,
+    required String notes,
+  }) {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    outages = [
+      PlnOutage(
+        date: dateStr,
+        startTime: startTime,
+        endTime: endTime,
+        durationMinutes: minutes,
+        machines: machines,
+        notes: notes,
+      ),
+      ...outages,
+    ];
+    notifyListeners();
+  }
+
+  void cycleTaskStatus(int id) {
+    const order = ['Belum', 'Proses', 'Selesai'];
+    tasks = tasks.map((t) {
+      if (t.id == id) {
+        final next = order[(order.indexOf(t.status) + 1) % order.length];
+        return t.copyWith(status: next);
+      }
+      return t;
+    }).toList();
+    notifyListeners();
+  }
+
+  int get totalCashBalance => sales.fold(0, (sum, s) => sum + s.debit - s.credit);
+  int get totalOutageMinutes => outages.fold(0, (sum, o) => sum + o.durationMinutes);
+  double get totalOutageHours => double.parse((totalOutageMinutes / 60.0).toStringAsFixed(1));
+
+  StockItem get limitingStock {
+    return stocks.reduce((a, b) => a.maxFeedSak50 < b.maxFeedSak50 ? a : b);
+  }
+
+  String generateWhatsAppReport() {
+    final latest = batches.isNotEmpty ? batches.first : null;
+    final dateStr = latest?.prodDate ?? '2026-11-25';
+    final jg = stocks.firstWhere((s) => s.code == 'JAGUNG').currentKg.round();
+    final bk = stocks.firstWhere((s) => s.code == 'BEKATUL').currentKg.round();
+    final ik = stocks.firstWhere((s) => s.code == 'TEPUNG_IKAN').currentKg.round();
+    final lg = stocks.firstWhere((s) => s.code == 'LIGNOBOND').currentKg.round();
+
+    return [
+      '*LAPORAN SORE PABRIK PAKAN MARTEN — PT KPG (17:00 WIT)*',
+      'Tanggal: $dateStr | Operator: $activeOperator',
+      'Produksi terakhir: ${latest?.outputSak25 ?? 0} sak 25 kg (${latest?.effectiveKg ?? 0} kg) · Yield ${latest?.yieldPct ?? 98}%',
+      'Kumulatif: ${baseOutputSak50.toStringAsFixed(1)} sak 50 kg (Target min 170 sak) | Stok pakan jadi: ${baseFinishedSak25.toStringAsFixed(1)} sak 25 kg',
+      'Kadar air produk: ${latest?.moistureDryPct ?? 10.6}% (${latest?.qcStatus ?? "LOLOS"}) · Batch ${latest?.batchCode ?? "-"}',
+      'Mesin & PLN: LET180B prioritas · PLN $plnPowerVa VA · Total padam tercatat: $totalOutageHours jam',
+      'Stok bahan: Jagung $jg kg · Bekatul $bk kg · Tepung Ikan $ik kg · Lignobond $lg kg',
+      'Kapasitas stok tersisa: ${limitingStock.maxFeedSak50} sak 50 kg (Pembatas: ${limitingStock.name})',
+      'Saldo kas penjualan: Rp ${totalCashBalance.toString()}',
+      'Catatan: ${latest?.notes.isNotEmpty == true ? latest!.notes : "Operasi berjalan aman sesuai SOP Air Panas."}',
+      '— Dikirim dari Aplikasi Android MARTEN KPG (Wonorejo, Nabire)',
+    ].join('\n');
+  }
+}

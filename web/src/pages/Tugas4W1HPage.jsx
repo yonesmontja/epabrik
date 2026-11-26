@@ -1,0 +1,273 @@
+import React, { useEffect, useState } from 'react';
+import { Phone, Shield, Clock, Plus } from 'lucide-react';
+import { apiRequest } from '../api/client';
+
+const PHASES = [
+  'ALL',
+  'A. Serah Terima',
+  'B. Produksi & Tambal Sulam',
+  'C. Listrik & PLN',
+  'D. Penjualan & Keuangan',
+  'E. Ritme Komunikasi',
+  'F. Masa Dion Off',
+];
+
+export default function Tugas4W1HPage({ onNotify }) {
+  const [tasks, setTasks] = useState([]);
+  const [contacts, setContacts] = useState([]);
+  const [phase, setPhase] = useState('ALL');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [showAdd, setShowAdd] = useState(false);
+  const [form, setForm] = useState({
+    phase: 'B. Produksi & Tambal Sulam',
+    what_task: '',
+    who_pj: 'Theo',
+    who_executor: 'Gabriel',
+    when_start: new Date().toISOString().slice(0, 10),
+    when_end: new Date().toISOString().slice(0, 10),
+    where_loc: 'Pabrik Wonorejo',
+    why_reason: '',
+    how_method: '',
+  });
+
+  async function load() {
+    try {
+      const qs = `?phase=${encodeURIComponent(phase)}&status=${encodeURIComponent(statusFilter)}`;
+      const res = await apiRequest(`/tasks${qs}`);
+      setTasks(res.tasks || []);
+      setContacts(res.contacts || []);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, [phase, statusFilter]);
+
+  async function cycleStatus(task) {
+    const order = ['Belum', 'Proses', 'Selesai'];
+    const next = order[(order.indexOf(task.status) + 1) % order.length];
+    try {
+      await apiRequest(`/tasks/${task.id}`, { method: 'PATCH', body: { status: next } });
+      onNotify?.(`Tugas #${task.task_no} diperbarui -> ${next}`);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleAddTask(e) {
+    e.preventDefault();
+    try {
+      await apiRequest('/tasks', { method: 'POST', body: form });
+      onNotify?.('Tugas 4W1H baru ditambahkan.');
+      setShowAdd(false);
+      setForm({ ...form, what_task: '', why_reason: '', how_method: '' });
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  const doneCount = tasks.filter((t) => t.status === 'Selesai').length;
+  const procCount = tasks.filter((t) => t.status === 'Proses').length;
+
+  return (
+    <>
+      {/* Authority Matrix & Communication Rhythm */}
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Shield size={17} color="#173b2d" /> Batas Wewenang Serah Terima (Dion → Theo)
+              </h3>
+              <p className="card-desc">Periode Serah Terima 13 Nov–5 Des 2026 · Dion Off (Bogor) 5 Des 2026–5 Jan 2027</p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+            <div style={{ padding: 11, borderRadius: 9, background: 'var(--status-ok-bg)' }}>
+              <strong>Theo Putuskan Sendiri:</strong> Jadwal giliran mesin & jam kerja, lembur dalam anggaran (≤ Rp 2,5 jt), piket libur, <strong>STOP PRODUKSI demi K3</strong>, terima pesanan harga baku, pesan ulang bahan saat menyentuh titik pesan.
+            </div>
+            <div style={{ padding: 11, borderRadius: 9, background: 'var(--status-warn-bg)' }}>
+              <strong>Konsultasi Dion via WA:</strong> Ubah prioritas varian pakan, harga/diskon khusus, ganti/tambah staf, ubah formula aktif, ubah urutan tambal sulam.
+            </div>
+            <div style={{ padding: 11, borderRadius: 9, background: 'var(--status-danger-bg)' }}>
+              <strong>Eskalasi Pak Eng Go (Tembusan Dion):</strong> Pembelian di atas batas anggaran, genset, urusan PLN 23 kVA, kontrak pemasok, kecelakaan serius, perubahan harga resmi.
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={17} color="#c67a19" /> Ritme Komunikasi Pabrik MARTEN
+              </h3>
+              <p className="card-desc">Disiplin harian & mingguan menjaga akuntabilitas jarak jauh</p>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Agenda</th>
+                  <th>Alur</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td className="mono"><strong>07:30 WIT</strong></td><td>Briefing pagi (10 mnt): target, mesin, staf, bahan, cuaca</td><td>Gabriel ↔ Theo</td></tr>
+                <tr><td className="mono"><strong>17:00 WIT</strong></td><td>Laporan sore WhatsApp (sak, kadar air, PLN, stok, jual)</td><td>Gabriel → Theo → Dion & Pak Eng</td></tr>
+                <tr><td className="mono"><strong>Jumat 15:00</strong></td><td>Review mingguan vs jalur TARGET, 3 masalah & 3 keputusan</td><td>Theo, Gabriel, Jidon, Shanti</td></tr>
+                <tr><td className="mono"><strong>&lt; 1 Jam</strong></td><td>Insiden K3, PLN padam &gt;2 jam, bahan kritis, mesin rusak</td><td>Siapa saja → Theo → Dion/Pak Eng</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* 4W1H Task Board */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Daftar Tugas 4W1H Operasional & Serah Terima ({doneCount} Selesai · {procCount} Proses / {tasks.length} Total)</h2>
+            <p className="card-desc">Klik tombol status untuk mengganti status tugas secara cepat (Belum → Proses → Selesai).</p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <select
+              value={phase}
+              onChange={(e) => setPhase(e.target.value)}
+              style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: 13 }}
+            >
+              {PHASES.map((p) => (
+                <option key={p} value={p}>{p === 'ALL' ? 'Semua Fase (A–F)' : p}</option>
+              ))}
+            </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: 13 }}
+            >
+              <option value="ALL">Semua Status</option>
+              <option value="Belum">Belum</option>
+              <option value="Proses">Proses</option>
+              <option value="Selesai">Selesai</option>
+            </select>
+            <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(true)}>
+              <Plus size={14} /> Tambah Tugas 4W1H
+            </button>
+          </div>
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Fase & WHAT (Tugas)</th>
+                <th>WHO (PJ / Pelaksana)</th>
+                <th>WHEN & WHERE</th>
+                <th>HOW & Bukti Selesai</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.map((t) => (
+                <tr key={t.id}>
+                  <td className="mono" style={{ fontWeight: 700 }}>{t.task_no}</td>
+                  <td style={{ maxWidth: 300 }}>
+                    <span className="badge badge-neutral" style={{ marginBottom: 4 }}>{t.phase}</span>
+                    <div style={{ fontWeight: 700 }}>{t.what_task}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>Why: {t.why_reason}</div>
+                  </td>
+                  <td>
+                    <div style={{ fontWeight: 700, fontSize: 12.5 }}>PJ: {t.who_pj}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Pelaksana: {t.who_executor}</div>
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <div className="mono" style={{ fontSize: 11.5 }}>{t.when_start} → {t.when_end}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{t.where_loc}</div>
+                  </td>
+                  <td style={{ maxWidth: 260, fontSize: 12 }}>
+                    <div>{t.how_method}</div>
+                    {t.evidence && <div style={{ color: 'var(--status-ok)', fontWeight: 600, marginTop: 2 }}>Bukti: {t.evidence}</div>}
+                  </td>
+                  <td>
+                    <button
+                      className={`badge ${t.status === 'Selesai' ? 'badge-ok' : t.status === 'Proses' ? 'badge-warn' : 'badge-neutral'}`}
+                      style={{ border: 'none', cursor: 'pointer', padding: '5px 11px' }}
+                      onClick={() => cycleStatus(t)}
+                      title="Klik untuk ubah status"
+                    >
+                      {t.status}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Contacts Directory */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Phone size={17} color="#173b2d" /> Direktori Kontak Penting & Pemasok Pabrik MARTEN
+            </h3>
+            <p className="card-desc">Satu lembar kontak cepat untuk tim lapangan, pemasok lokal Nabire, teknisi listrik, dan PLN.</p>
+          </div>
+        </div>
+        <div className="grid-3">
+          {contacts.map((c) => (
+            <div key={c.id} style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border-subtle)', background: 'var(--bg-surface-subtle)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>{c.name}</strong>
+                <span className="badge badge-info">{c.category}</span>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>{c.role}</div>
+              <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand-forest)', marginTop: 6 }}>{c.phone}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{c.notes}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {showAdd && (
+        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
+          <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleAddTask}>
+            <div className="modal-header">
+              <h3 className="card-title">Tambah Tugas 4W1H Baru</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAdd(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
+                  <label>Fase</label>
+                  <select value={form.phase} onChange={(e) => setForm({ ...form, phase: e.target.value })}>
+                    {PHASES.filter((p) => p !== 'ALL').map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </div>
+                <div className="field"><label>Lokasi (WHERE)</label><input value={form.where_loc} onChange={(e) => setForm({ ...form, where_loc: e.target.value })} /></div>
+                <div className="field"><label>PJ (WHO - PJ)</label><input value={form.who_pj} onChange={(e) => setForm({ ...form, who_pj: e.target.value })} /></div>
+                <div className="field"><label>Pelaksana</label><input value={form.who_executor} onChange={(e) => setForm({ ...form, who_executor: e.target.value })} /></div>
+                <div className="field"><label>Tanggal Mulai</label><input type="date" value={form.when_start} onChange={(e) => setForm({ ...form, when_start: e.target.value })} /></div>
+                <div className="field"><label>Target Selesai</label><input type="date" value={form.when_end} onChange={(e) => setForm({ ...form, when_end: e.target.value })} /></div>
+              </div>
+              <div className="field"><label>Tugas (WHAT)</label><input value={form.what_task} onChange={(e) => setForm({ ...form, what_task: e.target.value })} required /></div>
+              <div className="field"><label>Alasan (WHY)</label><input value={form.why_reason} onChange={(e) => setForm({ ...form, why_reason: e.target.value })} /></div>
+              <div className="field"><label>Cara Pelaksanaan (HOW)</label><input value={form.how_method} onChange={(e) => setForm({ ...form, how_method: e.target.value })} /></div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowAdd(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Tugas</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}

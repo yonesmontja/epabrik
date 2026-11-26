@@ -1,0 +1,17 @@
+{
+  "name": "marten-kpg-backend",
+  "version": "1.0.0",
+  "description": "Backend REST API untuk Sistem Manajemen Pabrik Pakan MARTEN — PT Kampung Papua Global (KPG)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "dev": "node --no-warnings --watch src/server.js",
+    "seed": "node --no-warnings src/db/seed.js --reset",
+    "test": "node --no-warnings --test tests/*.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "helmet": "^8.1.0"
+  }
+}

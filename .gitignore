@@ -1,0 +1,11 @@
+node_modules/
+backend/data/*.db
+backend/data/*.db-*
+web/dist/
+android/build/
+android/.dart_tool/
+android/.flutter-plugins*
+android/android/.gradle/
+android/android/local.properties
+.DS_Store
+*.log

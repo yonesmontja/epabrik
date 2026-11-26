@@ -1,0 +1,509 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Zap,
+  ShieldAlert,
+  Wrench,
+  Play,
+  Pause,
+  RotateCcw,
+  CheckCircle2,
+  Flame,
+  Plus,
+} from 'lucide-react';
+import { apiRequest } from '../api/client';
+
+const SOP_STEPS = [
+  {
+    title: 'Tahap 1: Pencampuran Kering di Mixer AGR-MVT100 (Tanpa Air)',
+    detail: 'Masukkan jagung kuning, dedak custom, tepung ikan, Mineral-10, Pigmix, serta 100 gram Lignobond bubuk per 50 kg. Aduk kering 5–10 menit hingga homogen.',
+  },
+  {
+    title: 'Tahap 2: Persiapan Air Panas Mendidih (85°C – 95°C)',
+    detail: 'Siapkan 7,5 – 9 liter air panas mendidih per 50 kg adonan kering. JANGAN larutkan Lignobond di air karena sudah tercampur kering di Tahap 1.',
+  },
+  {
+    title: 'Tahap 3: Pengadukan Basah di Luar Mixer',
+    detail: 'Tuang bahan kering ke bak pengadukan. Siram air panas bertahap sedikit demi sedikit sambil aduk cepat dengan sekop/cangkul agar panas merata ke pati jagung.',
+  },
+  {
+    title: 'Tahap 4: Cek Seed Moisture Meter Adonan (Target 26% – 30%)',
+    detail: 'Hentikan penambahan air saat meter membaca 26% – 30% (hangat & bisa dikepal padat tanpa menetes air). Jangan dikejar sampai 42%!',
+  },
+  {
+    title: 'Tahap 5: Pendiaman / Pemeraman (Conditioning 15 – 20 Menit)',
+    detail: 'Tutup rapat tumpukan adonan hangat memakai terpal/plastik selama 15–20 menit agar pati jagung mengalami gelatinisasi sempurna & Lignobond aktif maksimal.',
+  },
+  {
+    title: 'Tahap 6: Pencetakan Pelet & Penjemuran Green House (10% – 11%)',
+    detail: 'Cetak di mesin LET180B/LET160B, tampung di nampan jaring, jemur hingga kadar air 10% – 11% (batas jual ≤14%), lalu dinginkan sebelum dikemas.',
+  },
+];
+
+export default function MesinK3Page({ onEmergencyChange, onNotify }) {
+  const [data, setData] = useState(null);
+  const [tab, setTab] = useState('machines');
+
+  // Interactive SOP & Conditioning Timer (default 15 minutes = 900s)
+  const [checkedSteps, setCheckedSteps] = useState({});
+  const [timerSec, setTimerSec] = useState(15 * 60);
+  const [timerRunning, setTimerRunning] = useState(false);
+
+  // Modals
+  const [showOutageModal, setShowOutageModal] = useState(false);
+  const [showIncidentModal, setShowIncidentModal] = useState(false);
+
+  const [outageForm, setOutageForm] = useState({
+    outage_date: new Date().toISOString().slice(0, 10),
+    start_time: '11:00',
+    end_time: '12:30',
+    duration_minutes: 90,
+    affected_machines: 'LET180B',
+    notes: '',
+  });
+
+  const [incForm, setIncForm] = useState({
+    incident_date: new Date().toISOString().slice(0, 10),
+    severity: 'Sedang',
+    area: 'Area Mixer & Conveyor',
+    machine_code: 'CONV-FLEX',
+    description: '',
+    action_taken: '',
+    trigger_stop: false,
+  });
+
+  async function load() {
+    try {
+      const res = await apiRequest('/machines');
+      setData(res);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      setTimerSec((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          onNotify?.('Waktu pemeraman (conditioning) 15 menit SELESAI — adonan siap masuk mesin pelet!');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
+
+  async function toggleEmergencyStop() {
+    const nextState = !data.emergency_stop;
+    if (
+      nextState &&
+      !window.confirm(
+        'Aktifkan STOP PRODUKSI K3? Seluruh pencatatan batch produksi akan dikunci sementara hingga area dinyatakan aman.'
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiRequest('/emergency-stop', { method: 'POST', body: { active: nextState } });
+      onEmergencyChange?.(nextState);
+      onNotify?.(
+        nextState
+          ? 'STOP PRODUKSI K3 DIAKTIFKAN! Segera lapor Theo -> Dion -> Pak Eng Go dalam 1 jam.'
+          : 'Status STOP PRODUKSI K3 dicabut. Produksi dapat dilanjutkan sesuai SOP.',
+        nextState
+      );
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function submitOutage(e) {
+    e.preventDefault();
+    try {
+      await apiRequest('/pln-outages', { method: 'POST', body: outageForm });
+      onNotify?.('Log pemadaman PLN tercatat dan analisis genset diperbarui.');
+      setShowOutageModal(false);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function submitIncident(e) {
+    e.preventDefault();
+    try {
+      await apiRequest('/safety-incidents', { method: 'POST', body: incForm });
+      onNotify?.('Laporan insiden K3 tercatat & diekalasi ke Theo, Dion, dan Pak Eng Go.', incForm.trigger_stop);
+      setShowIncidentModal(false);
+      setIncForm({ ...incForm, description: '', action_taken: '' });
+      if (incForm.trigger_stop || incForm.severity === 'Tinggi' || incForm.severity === 'Kritis') {
+        onEmergencyChange?.(true);
+      }
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function resolveIncident(id) {
+    try {
+      await apiRequest(`/safety-incidents/${id}`, { method: 'PATCH', body: { status: 'Selesai' } });
+      onNotify?.('Insiden K3 ditandai Selesai.');
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  if (!data) return <div className="card">Memuat data mesin, listrik PLN & K3...</div>;
+
+  const mins = String(Math.floor(timerSec / 60)).padStart(2, '0');
+  const secs = String(timerSec % 60).padStart(2, '0');
+
+  return (
+    <>
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <span className="kpi-label">Daya Listrik PLN Aktif</span>
+          <div className="kpi-value mono">{data.pln_power_va.toLocaleString('id-ID')} VA</div>
+          <div className="kpi-meta">Target upgrade 23 kVA 3-fasa ({data.pln_target_date})</div>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Total Padam PLN Tercatat</span>
+          <div className="kpi-value mono">{data.outage_stats.total_hours} jam</div>
+          <div className="kpi-meta">{data.outage_stats.total_events} kejadian ({data.outage_stats.total_minutes} menit)</div>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Status Kelayakan Genset 11 kVA</span>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: data.outage_stats.total_hours >= 9 ? 'var(--status-warn)' : 'var(--brand-forest)', marginTop: 4 }}>
+            {data.outage_stats.genset_recommendation}
+          </div>
+          <div className="kpi-meta">Titik impas: padam ≥ 9–12 jam/bulan</div>
+        </div>
+        <div className="kpi-card" style={{ borderColor: data.emergency_stop ? 'var(--status-danger)' : undefined }}>
+          <span className="kpi-label">Keselamatan Kerja (K3)</span>
+          <div style={{ marginTop: 6 }}>
+            <button
+              className={`btn ${data.emergency_stop ? 'btn-primary' : 'btn-danger'} btn-sm`}
+              onClick={toggleEmergencyStop}
+              style={{ width: '100%' }}
+            >
+              <ShieldAlert size={15} />
+              {data.emergency_stop ? 'Cabut STOP PRODUKSI' : 'STOP PRODUKSI (K3)'}
+            </button>
+          </div>
+          <div className="kpi-meta">Keselamatan di atas target (Wewenang Theo)</div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div className="tabs">
+          <button className={`tab-btn ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>
+            Mesin & Giliran Fasa ({data.machines.length})
+          </button>
+          <button className={`tab-btn ${tab === 'sop' ? 'active' : ''}`} onClick={() => setTab('sop')}>
+            SOP Pengadukan Basah & Timer Pemeraman
+          </button>
+          <button className={`tab-btn ${tab === 'pln' ? 'active' : ''}`} onClick={() => setTab('pln')}>
+            Log Padam PLN ({data.outages.length})
+          </button>
+          <button className={`tab-btn ${tab === 'k3' ? 'active' : ''}`} onClick={() => setTab('k3')}>
+            Insiden K3 ({data.incidents.length})
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-outline btn-sm" onClick={() => setShowOutageModal(true)}>
+            <Zap size={14} /> Catat PLN Padam
+          </button>
+          <button className="btn btn-danger btn-sm" onClick={() => setShowIncidentModal(true)}>
+            <Plus size={14} /> Lapor Insiden K3
+          </button>
+        </div>
+      </div>
+
+      {tab === 'machines' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Wrench size={17} color="#173b2d" /> Daftar Mesin Pabrik MARTEN & Jadwal Giliran PLN
+              </h2>
+              <p className="card-desc">
+                Pada daya 7.700 VA hanya 1 motor besar boleh menyala sekaligus (LET180B prioritas). Jerry (uji coba) dilarang mengoperasikan mesin utama sendirian.
+              </p>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Kode & Mesin</th>
+                  <th>Alokasi Fasa</th>
+                  <th className="text-right">Arus (Start / Kosong / Beban)</th>
+                  <th>Operator Diizinkan</th>
+                  <th>Jadwal Giliran</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.machines.map((m) => (
+                  <tr key={m.id}>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 700 }}>{m.code}</div>
+                      <div style={{ fontWeight: 600 }}>{m.name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{m.notes}</div>
+                    </td>
+                    <td className="mono" style={{ fontSize: 12 }}>{m.phase_assignment}</td>
+                    <td className="text-right mono">
+                      {m.measured_amp_load ? `${m.measured_amp_start}A / ${m.measured_amp_idle}A / ${m.measured_amp_load}A` : 'Belum diukur'}
+                    </td>
+                    <td><strong>{m.allowed_operators}</strong></td>
+                    <td style={{ fontSize: 12.5 }}>{m.schedule_slot}</td>
+                    <td>
+                      <span className={`badge ${m.status === 'Aktif' ? 'badge-ok' : m.status === 'Perhatian K3' ? 'badge-danger' : 'badge-warn'}`}>
+                        {m.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'sop' && (
+        <div className="grid-asymmetric">
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Flame size={18} color="#c67a19" /> Checklist 6 Tahap Pengadukan Basah & Lignobond (50 kg/Batch)
+                </h2>
+                <p className="card-desc">Optimasi gelatinisasi pati jagung (56,69%) dengan air panas 85–95°C tanpa tapioka.</p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {SOP_STEPS.map((st, idx) => {
+                const done = Boolean(checkedSteps[idx]);
+                return (
+                  <div
+                    key={idx}
+                    className={`sop-step ${done ? 'done' : ''}`}
+                    onClick={() => setCheckedSteps({ ...checkedSteps, [idx]: !done })}
+                  >
+                    <div className="sop-step-num">{done ? '✓' : idx + 1}</div>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 13.5 }}>{st.title}</div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>{st.detail}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="timer-box">
+              <div>
+                <div style={{ fontSize: 12, opacity: 0.8, fontWeight: 600 }}>TIMER PEMERAMAN (CONDITIONING TAHAP 5)</div>
+                <div className="timer-digits">{mins}:{secs}</div>
+                <div style={{ fontSize: 11.5, opacity: 0.8 }}>Tutup rapat terpal 15–20 menit sebelum masuk mesin pelet</div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn btn-amber btn-sm" onClick={() => setTimerRunning(!timerRunning)}>
+                  {timerRunning ? <Pause size={14} /> : <Play size={14} />}
+                  {timerRunning ? 'Jeda' : 'Mulai'}
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => { setTimerRunning(false); setTimerSec(15 * 60); }}>
+                  <RotateCcw size={14} /> 15 mnt
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => { setTimerRunning(false); setTimerSec(20 * 60); }}>
+                  20 mnt
+                </button>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3 className="card-title" style={{ marginBottom: 10 }}>Perbandingan Cara Lama vs Cara Baru</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Parameter</th>
+                      <th>Cara Lama</th>
+                      <th>SOP Baru (Aktif)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Campur Lignobond</td><td>Larut air dingin</td><td><strong>Kering di mixer</strong></td></tr>
+                    <tr><td>Suhu Air</td><td>Dingin biasa</td><td><strong>Panas 85–95°C</strong></td></tr>
+                    <tr><td>Moisture Adonan</td><td>42% (lembek)</td><td><strong>26% – 30% (kalis)</strong></td></tr>
+                    <tr><td>Waktu Tunggu</td><td>Langsung cetak</td><td><strong>Peram 15–20 mnt</strong></td></tr>
+                    <tr><td>Moisture Kering</td><td>12% – 14%</td><td><strong>10% – 11% (kokoh)</strong></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'pln' && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Log Pemadaman PLN & MCB Trip</h2>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Waktu</th>
+                  <th className="text-right">Durasi</th>
+                  <th>Mesin Terhenti</th>
+                  <th>Catatan & Pelapor</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.outages.map((o) => (
+                  <tr key={o.id}>
+                    <td className="mono">{o.outage_date}</td>
+                    <td className="mono">{o.start_time} – {o.end_time} WIT</td>
+                    <td className="text-right mono"><strong>{o.duration_minutes} menit</strong></td>
+                    <td>{o.affected_machines}</td>
+                    <td>{o.notes} <span style={{ color: 'var(--ink-muted)' }}>({o.reported_by})</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'k3' && (
+        <div className="card">
+          <div className="card-header">
+            <h2 className="card-title">Log Insiden Keselamatan Kerja (K3) & Eskalasi</h2>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tanggal & Area</th>
+                  <th>Tingkat</th>
+                  <th>Deskripsi & Tindakan</th>
+                  <th>Eskalasi</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.incidents.map((inc) => (
+                  <tr key={inc.id}>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 700 }}>{inc.incident_date}</div>
+                      <div style={{ fontSize: 12 }}>{inc.area} ({inc.machine_code || '-'})</div>
+                    </td>
+                    <td>
+                      <span className={`badge ${inc.severity === 'Tinggi' || inc.severity === 'Kritis' ? 'badge-danger' : 'badge-warn'}`}>
+                        {inc.severity}
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{inc.description}</strong>
+                      <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>{inc.action_taken}</div>
+                    </td>
+                    <td style={{ fontSize: 12 }}>{inc.escalated_to}</td>
+                    <td>
+                      <span className={`badge ${inc.status === 'Selesai' ? 'badge-ok' : 'badge-danger'}`}>{inc.status}</span>
+                    </td>
+                    <td>
+                      {inc.status !== 'Selesai' && (
+                        <button className="btn btn-outline btn-sm" onClick={() => resolveIncident(inc.id)}>
+                          <CheckCircle2 size={13} /> Selesai
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* PLN Outage Modal */}
+      {showOutageModal && (
+        <div className="modal-backdrop" onClick={() => setShowOutageModal(false)}>
+          <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={submitOutage}>
+            <div className="modal-header">
+              <h3 className="card-title">Catat Pemadaman PLN / MCB Trip</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowOutageModal(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field"><label>Tanggal</label><input type="date" value={outageForm.outage_date} onChange={(e) => setOutageForm({ ...outageForm, outage_date: e.target.value })} required /></div>
+                <div className="field"><label>Durasi (menit)</label><input type="number" min="1" value={outageForm.duration_minutes} onChange={(e) => setOutageForm({ ...outageForm, duration_minutes: e.target.value })} required /></div>
+                <div className="field"><label>Jam Mulai</label><input type="time" value={outageForm.start_time} onChange={(e) => setOutageForm({ ...outageForm, start_time: e.target.value })} /></div>
+                <div className="field"><label>Jam Selesai</label><input type="time" value={outageForm.end_time} onChange={(e) => setOutageForm({ ...outageForm, end_time: e.target.value })} /></div>
+              </div>
+              <div className="field"><label>Mesin Terhenti</label><input value={outageForm.affected_machines} onChange={(e) => setOutageForm({ ...outageForm, affected_machines: e.target.value })} /></div>
+              <div className="field"><label>Catatan</label><input value={outageForm.notes} onChange={(e) => setOutageForm({ ...outageForm, notes: e.target.value })} /></div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowOutageModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Log PLN</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* K3 Incident Modal */}
+      {showIncidentModal && (
+        <div className="modal-backdrop" onClick={() => setShowIncidentModal(false)}>
+          <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={submitIncident}>
+            <div className="modal-header">
+              <h3 className="card-title">Lapor Insiden Keselamatan Kerja (K3)</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowIncidentModal(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field"><label>Tanggal</label><input type="date" value={incForm.incident_date} onChange={(e) => setIncForm({ ...incForm, incident_date: e.target.value })} required /></div>
+                <div className="field">
+                  <label>Tingkat Keparahan</label>
+                  <select value={incForm.severity} onChange={(e) => setIncForm({ ...incForm, severity: e.target.value })}>
+                    <option value="Ringan">Ringan / Near Miss</option>
+                    <option value="Sedang">Sedang</option>
+                    <option value="Tinggi">Tinggi (Auto STOP Produksi)</option>
+                    <option value="Kritis">Kritis (Auto STOP Produksi)</option>
+                  </select>
+                </div>
+                <div className="field"><label>Area Kejadian</label><input value={incForm.area} onChange={(e) => setIncForm({ ...incForm, area: e.target.value })} /></div>
+                <div className="field"><label>Kode Mesin</label><input value={incForm.machine_code} onChange={(e) => setIncForm({ ...incForm, machine_code: e.target.value })} /></div>
+              </div>
+              <div className="field"><label>Kronologi Insiden</label><textarea rows="3" value={incForm.description} onChange={(e) => setIncForm({ ...incForm, description: e.target.value })} required /></div>
+              <div className="field"><label>Tindakan Pengamanan Segera</label><input value={incForm.action_taken} onChange={(e) => setIncForm({ ...incForm, action_taken: e.target.value })} /></div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                <input type="checkbox" checked={incForm.trigger_stop} onChange={(e) => setIncForm({ ...incForm, trigger_stop: e.target.checked })} />
+                <span>Aktifkan kunci <strong>STOP PRODUKSI</strong> segera</span>
+              </label>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowIncidentModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-danger">Kirim & Eskalasi K3</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}

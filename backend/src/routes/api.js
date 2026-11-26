@@ -1,0 +1,772 @@
+const express = require('express');
+const { getDb } = require('../db/database');
+const { verifyPin, signToken } = require('../middleware/auth');
+const {
+  solveAllFormulas,
+  calculateMixingBatch,
+  evaluateProductionBatch,
+  round,
+} = require('../services/formulaEngine');
+const {
+  getConfigMap,
+  getMaterialsMap,
+  computeProductionStats,
+  computeInventory,
+  computeSalesSummary,
+  computeMachineAndPowerSummary,
+  computeDashboard,
+  generateWhatsAppReport,
+} = require('../services/analyticsService');
+
+function addDays(dateStr, days) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function csvEscape(val) {
+  const str = val === null || val === undefined ? '' : String(val);
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function createApiRouter() {
+  const router = express.Router();
+
+  // Health Check
+  router.get('/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'MARTEN KPG Feed Mill Management API',
+      company: 'PT Kampung Papua Global (KPG)',
+      location: 'Wonorejo, Nabire',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Auth: List KPG users for role picker (no pin_hash exposed)
+  router.get('/auth/users', (_req, res) => {
+    const db = getDb();
+    const users = db
+      .prepare('SELECT id, username, full_name, role, title, authority_level, phone, certified_operator FROM users WHERE active = 1 ORDER BY id ASC')
+      .all();
+    res.json({ users });
+  });
+
+  // Auth: Login with username + PIN
+  router.post('/auth/login', (req, res) => {
+    const { username, pin } = req.body || {};
+    if (!username || !pin) {
+      return res.status(400).json({ error: 'Username dan PIN wajib diisi.' });
+    }
+    const db = getDb();
+    const user = db.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(String(username).trim());
+    if (!user || !verifyPin(pin, user.pin_hash)) {
+      return res.status(401).json({ error: 'Username atau PIN salah.' });
+    }
+    const safeUser = {
+      id: user.id,
+      username: user.username,
+      full_name: user.full_name,
+      role: user.role,
+      title: user.title,
+      authority_level: user.authority_level,
+      phone: user.phone,
+      certified_operator: Boolean(user.certified_operator),
+    };
+    const token = signToken(safeUser);
+    res.json({ token, user: safeUser });
+  });
+
+  router.get('/auth/me', (req, res) => {
+    res.json({ user: req.user || null });
+  });
+
+  // Executive Dashboard
+  router.get('/dashboard', (_req, res) => {
+    const db = getDb();
+    res.json(computeDashboard(db));
+  });
+
+  // System Config
+  router.get('/config', (_req, res) => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM system_config ORDER BY category ASC, key ASC').all();
+    res.json({ config: getConfigMap(db), items: rows });
+  });
+
+  router.patch('/config', (req, res) => {
+    const db = getDb();
+    const updates = req.body || {};
+    const stmt = db.prepare('UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?');
+    let updated = 0;
+    for (const [k, v] of Object.entries(updates)) {
+      const info = stmt.run(String(v), k);
+      updated += info.changes;
+    }
+    res.json({ updated, config: getConfigMap(db) });
+  });
+
+  // Formulas & Raw Materials
+  router.get('/formulas', (req, res) => {
+    const db = getDb();
+    const config = getConfigMap(db);
+    const materialsMap = getMaterialsMap(db);
+    const prodStats = computeProductionStats(db);
+
+    const overrideConfig = {
+      ...config,
+      active_scenario: req.query.scenario || config.active_scenario || 'B',
+      fish_preset: req.query.fish_preset || config.fish_preset || 'v3',
+      bekatul_ratio: req.query.bekatul_ratio !== undefined ? Number(req.query.bekatul_ratio) : Number(config.bekatul_ratio || 0.92),
+      lignobond_pct: req.query.lignobond_pct !== undefined ? Number(req.query.lignobond_pct) : Number(config.lignobond_pct || 0.10),
+      actual_yield_ratio: prodStats.valid_yield_pct / 100,
+    };
+
+    const result = solveAllFormulas(materialsMap, overrideConfig);
+    const materials = Object.values(materialsMap);
+    res.json({
+      ...result,
+      actual_yield_pct: prodStats.valid_yield_pct,
+      materials,
+    });
+  });
+
+  router.patch('/materials/:code', (req, res) => {
+    const db = getDb();
+    const code = String(req.params.code || '').toUpperCase();
+    const existing = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(code);
+    if (!existing) {
+      return res.status(404).json({ error: `Bahan baku ${code} tidak ditemukan.` });
+    }
+    const { price_per_kg, cp_pct, me_kcal, cf_pct, lys_pct, initial_stock_kg, notes } = req.body || {};
+    db.prepare(`
+      UPDATE raw_materials
+      SET price_per_kg = ?, cp_pct = ?, me_kcal = ?, cf_pct = ?, lys_pct = ?, initial_stock_kg = ?, notes = ?
+      WHERE code = ?
+    `).run(
+      price_per_kg !== undefined ? Number(price_per_kg) : existing.price_per_kg,
+      cp_pct !== undefined ? Number(cp_pct) : existing.cp_pct,
+      me_kcal !== undefined ? Number(me_kcal) : existing.me_kcal,
+      cf_pct !== undefined ? Number(cf_pct) : existing.cf_pct,
+      lys_pct !== undefined ? Number(lys_pct) : existing.lys_pct,
+      initial_stock_kg !== undefined ? Number(initial_stock_kg) : existing.initial_stock_kg,
+      notes !== undefined ? String(notes) : existing.notes,
+      code
+    );
+    const updated = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(code);
+    res.json({ material: updated });
+  });
+
+  // Reverse Mixing Calculator + Hot-Water Wet Mixing SOP
+  router.post('/formulas/mix', (req, res) => {
+    try {
+      const db = getDb();
+      const config = getConfigMap(db);
+      const materialsMap = getMaterialsMap(db);
+      const prodStats = computeProductionStats(db);
+      const body = req.body || {};
+
+      const formulaResult = solveAllFormulas(materialsMap, {
+        ...config,
+        active_scenario: body.scenario || config.active_scenario || 'B',
+        fish_preset: body.fish_preset || config.fish_preset || 'v3',
+        bekatul_ratio: body.bekatul_ratio !== undefined ? Number(body.bekatul_ratio) : Number(config.bekatul_ratio || 0.92),
+        actual_yield_ratio: prodStats.valid_yield_pct / 100,
+      });
+
+      const mix = calculateMixingBatch(formulaResult, {
+        variant: body.variant || 'Grower',
+        anchorCode: body.anchor_code || 'JAGUNG',
+        anchorKg: Number(body.anchor_kg ?? 40),
+        mode: body.mode || 'ingredient',
+        mixerCapacityKg: Number(config.mixer_capacity_kg || 100),
+        actualYieldRatio: prodStats.valid_yield_pct / 100,
+        useHotWaterSopLignobond: Boolean(body.use_hot_water_sop_lignobond),
+      });
+      res.json(mix);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // Production Logs
+  router.get('/production', (req, res) => {
+    const db = getDb();
+    const { variant, qc_status, limit } = req.query;
+    let sql = 'SELECT * FROM production_logs WHERE 1=1';
+    const params = [];
+    if (variant && variant !== 'ALL') {
+      sql += ' AND variant = ?';
+      params.push(variant);
+    }
+    if (qc_status && qc_status !== 'ALL') {
+      sql += ' AND qc_status LIKE ?';
+      params.push(`%${qc_status}%`);
+    }
+    sql += ' ORDER BY prod_date DESC, id DESC';
+    if (limit) {
+      sql += ' LIMIT ?';
+      params.push(Number(limit));
+    }
+    const logs = db.prepare(sql).all(...params);
+    const stats = computeProductionStats(db);
+    res.json({ stats, logs });
+  });
+
+  router.post('/production', (req, res) => {
+    const db = getDb();
+    const config = getConfigMap(db);
+    if (config.emergency_stop === '1') {
+      return res.status(423).json({
+        error: 'STOP PRODUKSI K3 sedang aktif! Cabut status Emergency Stop terlebih dahulu setelah area dinyatakan aman.',
+      });
+    }
+
+    const body = req.body || {};
+    const prodDate = body.prod_date || new Date().toISOString().slice(0, 10);
+    const expiryDate = body.expiry_date || addDays(prodDate, 90);
+    const session = body.session || 'Pagi';
+    const variant = body.variant || 'Grower';
+
+    const materialsMap = getMaterialsMap(db);
+    const prodStats = computeProductionStats(db);
+    const formulaResult = solveAllFormulas(materialsMap, {
+      ...config,
+      actual_yield_ratio: prodStats.valid_yield_pct / 100,
+    });
+
+    const evalRes = evaluateProductionBatch(body, formulaResult, config);
+    const countOnDate = db
+      .prepare('SELECT COUNT(*) AS cnt FROM production_logs WHERE prod_date = ?')
+      .get(prodDate).cnt;
+    const batchCode =
+      body.batch_code || `MRT-${prodDate.replace(/-/g, '')}-${String(countOnDate + 1).padStart(2, '0')}`;
+
+    const info = db
+      .prepare(`
+        INSERT INTO production_logs (
+          batch_code, prod_date, expiry_date, session, variant,
+          jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg,
+          total_input_kg, output_sak25, output_sak50, weighed_kg, effective_kg, yield_pct,
+          inhouse_sak25, sold_sak25, sample_sak25,
+          moisture_dough_pct, moisture_dry_pct, qc_status, water_temp_c, water_liters, conditioning_min,
+          formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        batchCode,
+        prodDate,
+        expiryDate,
+        session,
+        variant,
+        Number(body.jagung_kg || 0),
+        Number(body.dedak_kg || 0),
+        Number(body.tepung_ikan_kg || 0),
+        Number(body.mineral10_kg || 0),
+        Number(body.pigmix_kg || 0),
+        Number(body.lignobond_kg || 0),
+        evalRes.total_input_kg,
+        Number(body.output_sak25 || 0),
+        Number(body.output_sak50 || 0),
+        body.weighed_kg !== undefined && body.weighed_kg !== '' ? Number(body.weighed_kg) : null,
+        evalRes.effective_kg,
+        evalRes.yield_pct,
+        Number(body.inhouse_sak25 || 0),
+        Number(body.sold_sak25 || 0),
+        Number(body.sample_sak25 || 0),
+        body.moisture_dough_pct !== undefined && body.moisture_dough_pct !== '' ? Number(body.moisture_dough_pct) : null,
+        body.moisture_dry_pct !== undefined && body.moisture_dry_pct !== '' ? Number(body.moisture_dry_pct) : null,
+        evalRes.qc_status,
+        body.water_temp_c !== undefined && body.water_temp_c !== '' ? Number(body.water_temp_c) : null,
+        body.water_liters !== undefined && body.water_liters !== '' ? Number(body.water_liters) : null,
+        body.conditioning_min !== undefined && body.conditioning_min !== '' ? Number(body.conditioning_min) : null,
+        evalRes.formula_max_diff,
+        evalRes.formula_compliant,
+        evalRes.flag,
+        evalRes.valid_batch,
+        body.operator_name || req.user?.full_name || 'Gabriel',
+        body.notes || ''
+      );
+
+    const created = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ log: created });
+  });
+
+  router.delete('/production/:id', (req, res) => {
+    const db = getDb();
+    const info = db.prepare('DELETE FROM production_logs WHERE id = ?').run(Number(req.params.id));
+    if (!info.changes) return res.status(404).json({ error: 'Log produksi tidak ditemukan.' });
+    res.json({ deleted: true });
+  });
+
+  router.get('/production/export.csv', (_req, res) => {
+    const db = getDb();
+    const logs = db.prepare('SELECT * FROM production_logs ORDER BY prod_date ASC, id ASC').all();
+    const headers = [
+      'Batch Code', 'Tanggal', 'Kadaluarsa', 'Sesi', 'Varian',
+      'Jagung (kg)', 'Dedak (kg)', 'Tepung Ikan (kg)', 'Min-10 (kg)', 'Pigmix (kg)', 'Lignobond (kg)',
+      'Total Input (kg)', 'Hasil Sak 25kg', 'Hasil Efektif (kg)', 'Yield (%)',
+      'Kadar Air Adonan (%)', 'Kadar Air Kering (%)', 'QC Status', 'Kepatuhan Formula', 'Operator', 'Catatan',
+    ];
+    const lines = [headers.join(',')];
+    for (const r of logs) {
+      lines.push(
+        [
+          r.batch_code, r.prod_date, r.expiry_date, r.session, r.variant,
+          r.jagung_kg, r.dedak_kg, r.tepung_ikan_kg, r.mineral10_kg, r.pigmix_kg, r.lignobond_kg,
+          r.total_input_kg, r.output_sak25, r.effective_kg, r.yield_pct,
+          r.moisture_dough_pct, r.moisture_dry_pct, r.qc_status, r.formula_compliant ? 'OK' : 'Menyimpang',
+          r.operator_name, r.notes,
+        ]
+          .map(csvEscape)
+          .join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="log_produksi_marten_kpg.csv"');
+    res.send(lines.join('\n'));
+  });
+
+  // Inventory & Goods Receipts
+  router.get('/inventory', (req, res) => {
+    const db = getDb();
+    const variant = req.query.variant || 'Starter';
+    const inv = computeInventory(db, variant);
+    const receipts = db.prepare('SELECT * FROM stock_receipts ORDER BY receipt_date DESC, id DESC LIMIT 50').all();
+    res.json({ ...inv, receipts });
+  });
+
+  router.post('/inventory/receipts', (req, res) => {
+    const db = getDb();
+    const body = req.body || {};
+    const materialCode = String(body.material_code || '').toUpperCase();
+    const weightKg = Number(body.weight_kg || 0);
+    if (!materialCode || weightKg <= 0) {
+      return res.status(400).json({ error: 'Kode bahan dan berat (kg) > 0 wajib diisi.' });
+    }
+    const mat = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(materialCode);
+    if (!mat) {
+      return res.status(404).json({ error: `Bahan baku ${materialCode} tidak ditemukan.` });
+    }
+    const receiptDate = body.receipt_date || new Date().toISOString().slice(0, 10);
+    const sacks50 = body.sacks_50kg !== undefined && body.sacks_50kg !== '' ? Number(body.sacks_50kg) : round(weightKg / 50, 2);
+    const pricePerKg = body.price_per_kg !== undefined && body.price_per_kg !== '' ? Number(body.price_per_kg) : mat.price_per_kg;
+
+    const info = db
+      .prepare(`
+        INSERT INTO stock_receipts (receipt_date, material_code, sacks_50kg, weight_kg, price_per_kg, supplier, doc_number, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        receiptDate,
+        materialCode,
+        sacks50,
+        weightKg,
+        pricePerKg,
+        body.supplier || '',
+        body.doc_number || `RCV-${receiptDate.replace(/-/g, '')}`,
+        body.notes || '',
+        body.created_by || req.user?.full_name || 'Gabriel'
+      );
+
+    const created = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ receipt: created, inventory: computeInventory(db) });
+  });
+
+  router.post('/inventory/simulate', (req, res) => {
+    const db = getDb();
+    const body = req.body || {};
+    const targetSacks = Number(body.target_sacks || 400);
+    const sackWeightKg = Number(body.sack_weight_kg || 50);
+    const variant = body.variant || 'Grower';
+    const totalFeedKg = targetSacks * sackWeightKg;
+
+    const inv = computeInventory(db, variant);
+    const config = getConfigMap(db);
+    const materialsMap = getMaterialsMap(db);
+    const formulas = solveAllFormulas(materialsMap, config);
+    const v = formulas.variants[variant] || formulas.variants.Grower;
+    const bekatulRatio = Number(config.bekatul_ratio || 0.92);
+
+    const requirements = inv.items.map((item) => {
+      let pct = v.composition[item.code] || 0;
+      if (item.code === 'BEKATUL') {
+        pct = v.composition.DEDAK_CUSTOM * bekatulRatio;
+      }
+      const neededKg = round((totalFeedKg * pct) / 100, 1);
+      const deficitKg = round(Math.max(0, neededKg - item.current_kg), 1);
+      const estimatedCostRp = Math.round(deficitKg * item.price_per_kg);
+      return {
+        code: item.code,
+        name: item.name,
+        current_kg: item.current_kg,
+        needed_kg: neededKg,
+        deficit_kg: deficitKg,
+        deficit_sak50: round(deficitKg / 50, 1),
+        estimated_cost_rp: estimatedCostRp,
+        sufficient: deficitKg === 0,
+      };
+    });
+
+    const totalProcurementCostRp = requirements.reduce((s, r) => s + r.estimated_cost_rp, 0);
+    res.json({
+      variant: v.name,
+      target_sacks: targetSacks,
+      sack_weight_kg: sackWeightKg,
+      total_feed_kg: totalFeedKg,
+      requirements,
+      total_procurement_cost_rp: totalProcurementCostRp,
+    });
+  });
+
+  // Sales, Customers & Cash Ledger
+  router.get('/sales', (_req, res) => {
+    const db = getDb();
+    const summary = computeSalesSummary(db);
+    const customers = db.prepare('SELECT * FROM customers WHERE active = 1 ORDER BY tier ASC, name ASC').all();
+    res.json({ ...summary, customers });
+  });
+
+  router.post('/sales', (req, res) => {
+    const db = getDb();
+    const body = req.body || {};
+    const customerName = String(body.customer_name || '').trim();
+    if (!customerName) {
+      return res.status(400).json({ error: 'Nama pelanggan / keterangan transaksi wajib diisi.' });
+    }
+    const txType = body.tx_type || 'Order';
+    const txDate = body.tx_date || new Date().toISOString().slice(0, 10);
+    const sak25 = Number(body.sak_25kg || 0);
+    const sak50 = Number(body.sak_50kg || 0);
+    const price25 = Number(body.price_25kg ?? 270000);
+    const price50 = Number(body.price_50kg ?? 530000);
+
+    let totalAmount = Number(body.total_amount || 0);
+    let debit = 0;
+    let credit = 0;
+
+    if (txType === 'Order' || txType === 'Order Distributor') {
+      totalAmount = totalAmount > 0 ? totalAmount : sak25 * price25 + sak50 * price50;
+      debit = totalAmount;
+    } else if (txType === 'Ongkir' || txType === 'Operasional') {
+      credit = totalAmount > 0 ? totalAmount : Number(body.credit || 0);
+      totalAmount = credit;
+    } else {
+      // Marketing / Sampel
+      totalAmount = 0;
+      debit = 0;
+      credit = 0;
+    }
+
+    const info = db
+      .prepare(`
+        INSERT INTO sales_transactions (
+          tx_date, customer_id, customer_name, tx_type, variant,
+          sak_25kg, sak_50kg, price_25kg, price_50kg, total_amount,
+          debit, credit, payment_status, pic_name, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        txDate,
+        body.customer_id ? Number(body.customer_id) : null,
+        customerName,
+        txType,
+        body.variant || 'Grower',
+        sak25,
+        sak50,
+        price25,
+        price50,
+        totalAmount,
+        debit,
+        credit,
+        body.payment_status || (txType === 'Marketing' ? 'Sampel' : 'Lunas'),
+        body.pic_name || req.user?.full_name || 'Jidon',
+        body.notes || ''
+      );
+
+    const created = db.prepare('SELECT * FROM sales_transactions WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ transaction: created });
+  });
+
+  router.get('/customers', (_req, res) => {
+    const db = getDb();
+    const customers = db.prepare('SELECT * FROM customers WHERE active = 1 ORDER BY tier ASC, name ASC').all();
+    res.json({ customers });
+  });
+
+  router.post('/customers', (req, res) => {
+    const db = getDb();
+    const body = req.body || {};
+    if (!body.name) return res.status(400).json({ error: 'Nama pelanggan wajib diisi.' });
+    const info = db
+      .prepare(`
+        INSERT INTO customers (name, phone, location, tier, pig_count, monthly_need_sak25, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(body.name).trim(),
+        body.phone || '',
+        body.location || 'Nabire',
+        body.tier || 'P1',
+        Number(body.pig_count || 0),
+        Number(body.monthly_need_sak25 || 0),
+        body.notes || ''
+      );
+    const created = db.prepare('SELECT * FROM customers WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ customer: created });
+  });
+
+  // Purchase Requests (PR to Shanti with Authority Matrix)
+  router.get('/purchase-requests', (_req, res) => {
+    const db = getDb();
+    const config = getConfigMap(db);
+    const requests = db.prepare('SELECT * FROM purchase_requests ORDER BY req_date DESC, id DESC').all();
+    res.json({
+      theo_budget_limit_rp: Number(config.theo_budget_limit_rp || 2500000),
+      requests,
+    });
+  });
+
+  router.post('/purchase-requests', (req, res) => {
+    const db = getDb();
+    const config = getConfigMap(db);
+    const limit = Number(config.theo_budget_limit_rp || 2500000);
+    const body = req.body || {};
+    if (!body.item_name) return res.status(400).json({ error: 'Nama barang/jasa wajib diisi.' });
+
+    const estimatedCost = Number(body.estimated_cost || 0);
+    const approvalTier = estimatedCost > limit ? 'Pak Eng Go' : 'Theo';
+    const status = estimatedCost > limit ? 'Menunggu Eskalasi' : 'Diajukan';
+    const count = db.prepare('SELECT COUNT(*) AS cnt FROM purchase_requests').get().cnt;
+    const prNumber = `PR-KPG-2026-${String(count + 1).padStart(3, '0')}`;
+    const reqDate = body.req_date || new Date().toISOString().slice(0, 10);
+
+    const info = db
+      .prepare(`
+        INSERT INTO purchase_requests (
+          pr_number, req_date, item_name, category, quantity, unit,
+          estimated_cost, supplier, approval_tier, status, requested_by, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        prNumber,
+        reqDate,
+        String(body.item_name).trim(),
+        body.category || 'Bahan Baku',
+        Number(body.quantity || 1),
+        body.unit || 'unit',
+        estimatedCost,
+        body.supplier || '',
+        approvalTier,
+        status,
+        body.requested_by || req.user?.full_name || 'Gabriel',
+        body.notes || ''
+      );
+    const created = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ request: created });
+  });
+
+  router.patch('/purchase-requests/:id', (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'PR tidak ditemukan.' });
+    const { status, approved_by, notes } = req.body || {};
+    db.prepare('UPDATE purchase_requests SET status = ?, approved_by = ?, notes = ? WHERE id = ?').run(
+      status || existing.status,
+      approved_by !== undefined ? approved_by : existing.approved_by,
+      notes !== undefined ? notes : existing.notes,
+      id
+    );
+    res.json({ request: db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id) });
+  });
+
+  // Machines, PLN Outages, & K3 Safety
+  router.get('/machines', (_req, res) => {
+    const db = getDb();
+    res.json(computeMachineAndPowerSummary(db));
+  });
+
+  router.patch('/machines/:id', (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM machines WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Mesin tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE machines
+      SET status = ?, phase_assignment = ?, measured_amp_start = ?, measured_amp_idle = ?, measured_amp_load = ?,
+          schedule_slot = ?, last_maintenance = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      b.status ?? existing.status,
+      b.phase_assignment ?? existing.phase_assignment,
+      b.measured_amp_start !== undefined ? b.measured_amp_start : existing.measured_amp_start,
+      b.measured_amp_idle !== undefined ? b.measured_amp_idle : existing.measured_amp_idle,
+      b.measured_amp_load !== undefined ? b.measured_amp_load : existing.measured_amp_load,
+      b.schedule_slot ?? existing.schedule_slot,
+      b.last_maintenance ?? existing.last_maintenance,
+      b.notes ?? existing.notes,
+      id
+    );
+    res.json({ machine: db.prepare('SELECT * FROM machines WHERE id = ?').get(id) });
+  });
+
+  router.post('/pln-outages', (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    const duration = Number(b.duration_minutes || 0);
+    if (duration <= 0) return res.status(400).json({ error: 'Durasi padam (menit) harus > 0.' });
+    const info = db
+      .prepare(`
+        INSERT INTO pln_outages (outage_date, start_time, end_time, duration_minutes, affected_machines, notes, reported_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.outage_date || new Date().toISOString().slice(0, 10),
+        b.start_time || '12:00',
+        b.end_time || '13:00',
+        duration,
+        b.affected_machines || 'LET180B',
+        b.notes || '',
+        b.reported_by || req.user?.full_name || 'Gabriel'
+      );
+    const created = db.prepare('SELECT * FROM pln_outages WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ outage: created });
+  });
+
+  router.post('/safety-incidents', (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.description) return res.status(400).json({ error: 'Deskripsi insiden K3 wajib diisi.' });
+    const info = db
+      .prepare(`
+        INSERT INTO safety_incidents (incident_date, severity, area, machine_code, description, action_taken, escalated_to, status, reported_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.incident_date || new Date().toISOString().slice(0, 10),
+        b.severity || 'Sedang',
+        b.area || 'Area Produksi',
+        b.machine_code || '',
+        String(b.description).trim(),
+        b.action_taken || 'Produksi dihentikan sementara untuk pemeriksaan keselamatan.',
+        b.escalated_to || 'Theo, Dion, Pak Eng Go',
+        b.status || 'Terbuka',
+        b.reported_by || req.user?.full_name || 'Gabriel'
+      );
+    // If severity is Tinggi/Kritis, automatically trigger emergency stop
+    if (b.severity === 'Tinggi' || b.severity === 'Kritis' || b.trigger_stop) {
+      db.prepare("UPDATE system_config SET value = '1', updated_at = CURRENT_TIMESTAMP WHERE key = 'emergency_stop'").run();
+    }
+    const created = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ incident: created });
+  });
+
+  router.patch('/safety-incidents/:id', (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Insiden K3 tidak ditemukan.' });
+    const { status, action_taken } = req.body || {};
+    db.prepare('UPDATE safety_incidents SET status = ?, action_taken = ? WHERE id = ?').run(
+      status || existing.status,
+      action_taken !== undefined ? action_taken : existing.action_taken,
+      id
+    );
+    res.json({ incident: db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id) });
+  });
+
+  router.post('/emergency-stop', (req, res) => {
+    const db = getDb();
+    const active = req.body?.active ? '1' : '0';
+    db.prepare("UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'emergency_stop'").run(active);
+    res.json({ emergency_stop: active === '1' });
+  });
+
+  // 4W1H Handover & Operations Tasks
+  router.get('/tasks', (req, res) => {
+    const db = getDb();
+    const { phase, status } = req.query;
+    let sql = 'SELECT * FROM tasks_4w1h WHERE 1=1';
+    const params = [];
+    if (phase && phase !== 'ALL') {
+      sql += ' AND phase = ?';
+      params.push(phase);
+    }
+    if (status && status !== 'ALL') {
+      sql += ' AND status = ?';
+      params.push(status);
+    }
+    sql += ' ORDER BY task_no ASC, id ASC';
+    const tasks = db.prepare(sql).all(...params);
+    const contacts = db.prepare('SELECT * FROM contacts ORDER BY category ASC, id ASC').all();
+    res.json({ tasks, contacts });
+  });
+
+  router.post('/tasks', (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.what_task) return res.status(400).json({ error: 'Deskripsi tugas (WHAT) wajib diisi.' });
+    const maxNo = db.prepare('SELECT COALESCE(MAX(task_no), 0) AS m FROM tasks_4w1h').get().m;
+    const info = db
+      .prepare(`
+        INSERT INTO tasks_4w1h (task_no, phase, what_task, who_pj, who_executor, when_start, when_end, where_loc, why_reason, how_method, evidence, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        maxNo + 1,
+        b.phase || 'B. Produksi & Tambal Sulam',
+        String(b.what_task).trim(),
+        b.who_pj || 'Theo',
+        b.who_executor || 'Gabriel',
+        b.when_start || new Date().toISOString().slice(0, 10),
+        b.when_end || new Date().toISOString().slice(0, 10),
+        b.where_loc || 'Pabrik Wonorejo',
+        b.why_reason || '',
+        b.how_method || '',
+        b.evidence || '',
+        b.status || 'Belum'
+      );
+    res.status(201).json({ task: db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(info.lastInsertRowid) });
+  });
+
+  router.patch('/tasks/:id', (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Tugas 4W1H tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE tasks_4w1h
+      SET status = ?, evidence = ?, who_executor = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      b.status ?? existing.status,
+      b.evidence ?? existing.evidence,
+      b.who_executor ?? existing.who_executor,
+      id
+    );
+    res.json({ task: db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id) });
+  });
+
+  // Contacts
+  router.get('/contacts', (_req, res) => {
+    const db = getDb();
+    const contacts = db.prepare('SELECT * FROM contacts ORDER BY category ASC, id ASC').all();
+    res.json({ contacts });
+  });
+
+  // WhatsApp 17:00 WIT Evening Report Generator
+  router.get('/reports/whatsapp', (req, res) => {
+    const db = getDb();
+    res.json(generateWhatsAppReport(db, req.query.date || null));
+  });
+
+  return router;
+}
+
+module.exports = { createApiRouter };
