@@ -1,0 +1,9 @@
+node_modules
+backend/node_modules
+web/node_modules
+web/dist
+backend/data/*.db
+backend/data/*.db-*
+android
+.git
+*.log

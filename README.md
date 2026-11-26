@@ -50,7 +50,15 @@ marten-kpg/
 
 ## Cara Menjalankan
 
-### 1. Backend & Aplikasi Web
+### Opsi 1: Dengan Docker (Paling Cepat — Disarankan untuk VS Code / Laptop)
+```bash
+git clone https://github.com/yonesmontja/epabrik.git
+cd epabrik
+docker compose up -d --build
+```
+Server terpadu (Web + REST API + database SQLite persisten) langsung berjalan di `http://localhost:4000` (PIN bawaan akun tim KPG: `1234`).
+
+### Opsi 2: Manual dengan Node.js 22 (Tanpa Docker)
 ```bash
 # Install & jalankan pengujian backend
 cd backend

@@ -1,0 +1,18 @@
+services:
+  marten-kpg:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: marten-kpg-server
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - HOST=0.0.0.0
+      - MARTEN_DB_PATH=/app/backend/data/marten.db
+    volumes:
+      - marten_kpg_data:/app/backend/data
+    restart: unless-stopped
+
+volumes:
+  marten_kpg_data:
