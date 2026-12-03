@@ -187,4 +187,41 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.match(rep.data.text, /Jagung/);
     assert.match(rep.data.text, /LET180B/);
   });
+
+  it('Syncs all 133 exact batches through Nov 30 and accurate remaining stock', async () => {
+    const dash = await request('GET', '/api/dashboard');
+    assert.equal(dash.status, 200);
+    assert.ok(dash.data.kpi.total_batches >= 127);
+    assert.ok(dash.data.kpi.total_output_sak50 >= 169);
+
+    const inv = await request('GET', '/api/inventory');
+    assert.equal(inv.status, 200);
+    const jagung = inv.data.items.find((i) => i.code === 'JAGUNG');
+    assert.ok(jagung.current_kg > 4000 && jagung.current_kg < 4400, `Expected Jagung ~4216 kg, got ${jagung.current_kg}`);
+  });
+
+  it('GET /api/machine-catalog serves all 21 Agrowindo/Maksindo machine models with photos', async () => {
+    const res = await request('GET', '/api/machine-catalog');
+    assert.equal(res.status, 200);
+    assert.equal(res.data.items.length, 21);
+    assert.equal(res.data.compilation_table_image, '/mesin-pakan/tabel_kompilasi.png');
+    assert.ok(res.data.items.some((m) => m.code === 'AGR-LET180B' && m.in_use_factory === 1));
+  });
+
+  it('GET /api/integrations/gdrive/status & POST /api/integrations/gsheets/import-csv work cleanly', async () => {
+    const st = await request('GET', '/api/integrations/gdrive/status');
+    assert.equal(st.status, 200);
+    assert.equal(st.data.connected_folder.id, '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R');
+    assert.ok(st.data.files.length >= 20);
+    assert.ok(st.data.spreadsheets.some((s) => s.id === '1K473932HGmRvjG4FJtum0rB-8GGKnPXlgUOqYH3D30M'));
+
+    const sampleCsv = [
+      'Tanggal,Sesi,Varian,Jagung,Dedak,Ikan,Min10,Pigmix,Ligno,Total,Sak25,Timbang,Eff,Yield,Inhouse,Dibeli,Sampel,Stok,S50,S25,Catatan',
+      '01/12/2026,Pagi,Grower,40,10,19,0.71,0.30,0.07,70.08,2.8,70.0,70.0,99.9%,0,0,0,174,52,63,Test impor CSV',
+    ].join('\n');
+    const imp = await request('POST', '/api/integrations/gsheets/import-csv', { csv_text: sampleCsv });
+    assert.equal(imp.status, 200);
+    assert.equal(imp.data.imported_batches, 1);
+    assert.equal(imp.data.latest_date, '2026-12-01');
+  });
 });

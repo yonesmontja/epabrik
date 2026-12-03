@@ -221,14 +221,20 @@ class PlnOutage {
 class MartenStore extends ChangeNotifier {
   String serverUrl = 'http://10.0.2.2:4000';
   bool isSynced = false;
-  String syncStatus = 'Mode Offline Lapangan (Siap Sync)';
+  String syncStatus = 'Mode Offline Lapangan (Data s.d. 30 Nov 2026)';
   String activeOperator = 'Gabriel';
   bool emergencyStop = false;
 
-  // Baseline historical KPIs from real KPG records
-  double baseOutputSak50 = 137.7;
-  double baseFinishedSak25 = 114.3;
-  double validYieldPct = 97.9;
+  // Connected Google Drive Folder & Sheets IDs
+  final String gdriveFolderId = '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R';
+  final String gdriveFolderUrl =
+      'https://drive.google.com/drive/folders/1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R?usp=drive_link';
+  final String gsheetsKalkulatorId = '1K473932HGmRvjG4FJtum0rB-8GGKnPXlgUOqYH3D30M';
+
+  // Exact synced KPIs from Kalkulator_Bahan_Pakan_KPG_v3 (30 Nov 2026)
+  double baseOutputSak50 = 169.6;
+  double baseFinishedSak25 = 171.3;
+  double validYieldPct = 98.3;
   int plnPowerVa = 7700;
 
   // Prefill transfer from Mixing -> Produksi
@@ -239,6 +245,7 @@ class MartenStore extends ChangeNotifier {
   List<SalesEntry> sales = [];
   List<Task4W1H> tasks = [];
   List<PlnOutage> outages = [];
+  List<Map<String, String>> machineCatalog = [];
 
   MartenStore() {
     _loadDefaultSeed();
@@ -247,9 +254,32 @@ class MartenStore extends ChangeNotifier {
   void _loadDefaultSeed() {
     batches = [
       const ProductionBatch(
-        batchCode: 'MRT-20261121-57',
-        prodDate: '2026-11-21',
-        expiryDate: '2027-02-19',
+        batchCode: 'MRT-20261130-133',
+        prodDate: '2026-11-30',
+        expiryDate: '2027-02-28',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 40,
+        dedakKg: 10,
+        tepungIkanKg: 25,
+        mineral10Kg: 1.00,
+        pigmixKg: 0.45,
+        lignobondKg: 0.07,
+        totalInputKg: 76.52,
+        outputSak25: 2.0,
+        effectiveKg: 72.0,
+        yieldPct: 94.1,
+        moistureDoughPct: 27.5,
+        moistureDryPct: 10.6,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: false,
+        operatorName: 'Pit',
+        notes: 'Gabriel sakit, Jerry tidak hadir, Pit masuk. Mesin baru 4 roller banyak tepung & panas di sesi akhir.',
+      ),
+      const ProductionBatch(
+        batchCode: 'MRT-20261130-132',
+        prodDate: '2026-11-30',
+        expiryDate: '2027-02-28',
         session: 'Pagi',
         variant: 'Grower',
         jagungKg: 200,
@@ -260,93 +290,93 @@ class MartenStore extends ChangeNotifier {
         lignobondKg: 0.35,
         totalInputKg: 350.4,
         outputSak25: 10.0,
-        effectiveKg: 348.0,
-        yieldPct: 99.3,
-        moistureDoughPct: 27.0,
-        moistureDryPct: 10.4,
-        qcStatus: 'LOLOS (≤12%)',
-        formulaCompliant: true,
-        operatorName: 'Gabriel',
-        notes: '5 batch selesai + ±50 kg di mesin pengering & green house',
-      ),
-      const ProductionBatch(
-        batchCode: 'MRT-20261120-56',
-        prodDate: '2026-11-20',
-        expiryDate: '2027-02-18',
-        session: 'Pagi',
-        variant: 'Grower',
-        jagungKg: 320,
-        dedakKg: 80,
-        tepungIkanKg: 152,
-        mineral10Kg: 5.68,
-        pigmixKg: 2.40,
-        lignobondKg: 0.56,
-        totalInputKg: 560.6,
-        outputSak25: 16.0,
-        effectiveKg: 544.0,
-        yieldPct: 97.0,
-        moistureDoughPct: 27.0,
+        effectiveKg: 350.0,
+        yieldPct: 99.9,
+        moistureDoughPct: 27.5,
         moistureDryPct: 10.6,
         qcStatus: 'LOLOS (≤12%)',
         formulaCompliant: true,
-        operatorName: 'Gabriel',
-        notes: '8 batch (rekor harian 544 kg!) — lembur terukur',
+        operatorName: 'Pit',
+        notes: '5 batch pagi normal (termasuk 1 sak 25kg dibeli)',
       ),
       const ProductionBatch(
-        batchCode: 'MRT-20261119-55',
-        prodDate: '2026-11-19',
-        expiryDate: '2027-02-17',
+        batchCode: 'MRT-20261128-127',
+        prodDate: '2026-11-28',
+        expiryDate: '2027-02-26',
         session: 'Pagi',
         variant: 'Grower',
-        jagungKg: 200,
-        dedakKg: 50,
-        tepungIkanKg: 95,
-        mineral10Kg: 3.55,
-        pigmixKg: 1.50,
-        lignobondKg: 0.35,
-        totalInputKg: 350.4,
-        outputSak25: 10.0,
-        effectiveKg: 340.0,
-        yieldPct: 97.0,
+        jagungKg: 80,
+        dedakKg: 20,
+        tepungIkanKg: 38,
+        mineral10Kg: 1.42,
+        pigmixKg: 0.60,
+        lignobondKg: 0.14,
+        totalInputKg: 140.16,
+        outputSak25: 4.0,
+        effectiveKg: 140.0,
+        yieldPct: 99.9,
         moistureDoughPct: 27.5,
         moistureDryPct: 10.5,
         qcStatus: 'LOLOS (≤12%)',
         formulaCompliant: true,
         operatorName: 'Gabriel',
-        notes: '5 batch pagi; sore Bapak Suku Mee beli 1 sak @50kg',
+        notes: 'Listrik PLN padam sejak pukul 10.00 WIT hingga pukul 16.30 WIT (6,5 jam).',
       ),
       const ProductionBatch(
-        batchCode: 'MRT-20261118-54',
-        prodDate: '2026-11-18',
-        expiryDate: '2027-02-16',
+        batchCode: 'MRT-20261127-125',
+        prodDate: '2026-11-27',
+        expiryDate: '2027-02-25',
         session: 'Pagi',
         variant: 'Grower',
-        jagungKg: 160,
-        dedakKg: 40,
-        tepungIkanKg: 76,
-        mineral10Kg: 2.84,
-        pigmixKg: 1.20,
-        lignobondKg: 0.28,
-        totalInputKg: 280.3,
-        outputSak25: 8.0,
-        effectiveKg: 272.0,
-        yieldPct: 97.0,
-        moistureDoughPct: 27.5,
-        moistureDryPct: 10.6,
+        jagungKg: 200,
+        dedakKg: 50,
+        tepungIkanKg: 95,
+        mineral10Kg: 3.55,
+        pigmixKg: 1.50,
+        lignobondKg: 0.35,
+        totalInputKg: 350.4,
+        outputSak25: 10.0,
+        effectiveKg: 350.0,
+        yieldPct: 99.9,
+        moistureDoughPct: 27.0,
+        moistureDryPct: 10.5,
         qcStatus: 'LOLOS (≤12%)',
         formulaCompliant: true,
         operatorName: 'Gabriel',
-        notes: '4 batch pagi — SOP air panas pelet keras & kokoh',
+        notes: '5 batch pagi stabil (350 kg) — stok gudang 50 sak 50kg + 50 sak 25kg',
+      ),
+      const ProductionBatch(
+        batchCode: 'MRT-20261126-120',
+        prodDate: '2026-11-26',
+        expiryDate: '2027-02-24',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagungKg: 200,
+        dedakKg: 50,
+        tepungIkanKg: 95,
+        mineral10Kg: 3.55,
+        pigmixKg: 1.50,
+        lignobondKg: 0.35,
+        totalInputKg: 350.4,
+        outputSak25: 10.0,
+        effectiveKg: 350.0,
+        yieldPct: 99.9,
+        moistureDoughPct: 27.0,
+        moistureDryPct: 10.5,
+        qcStatus: 'LOLOS (≤12%)',
+        formulaCompliant: true,
+        operatorName: 'Gabriel',
+        notes: '5 batch pagi konsisten (350 kg/hari)',
       ),
     ];
 
     stocks = const [
-      StockItem(code: 'JAGUNG', name: 'Jagung Kuning', currentKg: 5496, avgDailyUseKg: 81.2, coverageDays: 67.7, reorderPointKg: 2599, status: 'Aman', maxFeedSak50: 202, pricePerKg: 6000),
-      StockItem(code: 'BEKATUL', name: 'Bekatul Murni', currentKg: 6248, avgDailyUseKg: 19.9, coverageDays: 314.0, reorderPointKg: 635, status: 'Aman', maxFeedSak50: 1216, pricePerKg: 3200),
-      StockItem(code: 'TEPUNG_IKAN', name: 'Tepung Ikan Banyuwangi', currentKg: 15196, avgDailyUseKg: 39.7, coverageDays: 382.0, reorderPointKg: 1270, status: 'Aman', maxFeedSak50: 920, pricePerKg: 6000),
-      StockItem(code: 'MINERAL10', name: 'Mineral-10', currentKg: 643, avgDailyUseKg: 1.5, coverageDays: 442.0, reorderPointKg: 47, status: 'Aman', maxFeedSak50: 1285, pricePerKg: 10400),
-      StockItem(code: 'PIGMIX', name: 'Pigmix', currentKg: 140, avgDailyUseKg: 0.7, coverageDays: 199.0, reorderPointKg: 22, status: 'Aman', maxFeedSak50: 559, pricePerKg: 39500),
-      StockItem(code: 'LIGNOBOND', name: 'Lignobond (Perekat)', currentKg: 58, avgDailyUseKg: 0.3, coverageDays: 182.0, reorderPointKg: 10, status: 'Aman', maxFeedSak50: 1166, pricePerKg: 40500),
+      StockItem(code: 'JAGUNG', name: 'Jagung Kuning', currentKg: 4216, avgDailyUseKg: 93.1, coverageDays: 45.0, reorderPointKg: 2978, status: 'Aman', maxFeedSak50: 155, pricePerKg: 6000),
+      StockItem(code: 'BEKATUL', name: 'Bekatul Murni', currentKg: 5953, avgDailyUseKg: 22.4, coverageDays: 265.0, reorderPointKg: 718, status: 'Aman', maxFeedSak50: 1158, pricePerKg: 3200),
+      StockItem(code: 'TEPUNG_IKAN', name: 'Tepung Ikan Banyuwangi', currentKg: 14582, avgDailyUseKg: 45.3, coverageDays: 321.0, reorderPointKg: 1450, status: 'Aman', maxFeedSak50: 883, pricePerKg: 6000),
+      StockItem(code: 'MINERAL10', name: 'Mineral-10', currentKg: 620, avgDailyUseKg: 1.7, coverageDays: 371.0, reorderPointKg: 53, status: 'Aman', maxFeedSak50: 1239, pricePerKg: 10400),
+      StockItem(code: 'PIGMIX', name: 'Pigmix', currentKg: 130, avgDailyUseKg: 0.8, coverageDays: 166.0, reorderPointKg: 25, status: 'Aman', maxFeedSak50: 520, pricePerKg: 39500),
+      StockItem(code: 'LIGNOBOND', name: 'Lignobond (Perekat)', currentKg: 56, avgDailyUseKg: 0.3, coverageDays: 175.0, reorderPointKg: 10, status: 'Aman', maxFeedSak50: 1121, pricePerKg: 40500),
     ];
 
     sales = const [
@@ -362,8 +392,8 @@ class MartenStore extends ChangeNotifier {
 
     tasks = const [
       Task4W1H(id: 1, taskNo: 1, phase: 'A. Serah Terima', whatTask: 'Briefing kondisi pabrik, target, formula & stok', whoPj: 'Dion', whoExecutor: 'Theo', whenEnd: '2026-11-14', status: 'Selesai'),
-      Task4W1H(id: 2, taskNo: 2, phase: 'A. Serah Terima', whatTask: 'Walk-through pabrik, panel listrik & titik risiko K3', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-11-17', status: 'Proses'),
-      Task4W1H(id: 7, taskNo: 7, phase: 'B. Produksi', whatTask: 'Aktifkan log produksi harian 100% hari kerja', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Proses'),
+      Task4W1H(id: 4, taskNo: 4, phase: 'A. Serah Terima', whatTask: 'Konektor GDrive 03_Pabrik_Pakan & Kalkulator v3 aktif', whoPj: 'Dion', whoExecutor: 'Theo', whenEnd: '2026-11-27', status: 'Selesai'),
+      Task4W1H(id: 7, taskNo: 7, phase: 'B. Produksi', whatTask: 'Log produksi harian 133 batch tercatat s.d. 30 Nov', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Selesai'),
       Task4W1H(id: 8, taskNo: 8, phase: 'B. Produksi', whatTask: 'Ukur arus tiap mesin (clamp meter) beban penuh', whoPj: 'Theo', whoExecutor: 'Gabriel + Teknisi', whenEnd: '2026-11-19', status: 'Proses'),
       Task4W1H(id: 9, taskNo: 9, phase: 'B. Produksi', whatTask: 'Jadwal giliran mesin PLN 7.700 VA (LET180B prioritas)', whoPj: 'Theo', whoExecutor: 'Gabriel', whenEnd: '2026-12-05', status: 'Selesai'),
       Task4W1H(id: 10, taskNo: 10, phase: 'B. Produksi', whatTask: 'Pasang katrol listrik angkat karung (cegah insiden)', whoPj: 'Theo', whoExecutor: 'Gabriel, Pit', whenEnd: '2026-11-27', status: 'Proses'),
@@ -375,10 +405,39 @@ class MartenStore extends ChangeNotifier {
     ];
 
     outages = const [
+      PlnOutage(date: '2026-11-28', startTime: '10:00', endTime: '16:30', durationMinutes: 390, machines: 'LET180B, LET160B-1, AGR-MVT100', notes: 'Padam PLN 6,5 jam (LOG PRODUKSI 28 Nov)'),
       PlnOutage(date: '2026-11-19', startTime: '10:20', endTime: '11:05', durationMinutes: 45, machines: 'LET160B-1, DRYER-01', notes: 'MCB trip beban puncak'),
       PlnOutage(date: '2026-11-15', startTime: '13:15', endTime: '14:45', durationMinutes: 90, machines: 'LET180B', notes: 'Padam mendadak siang'),
       PlnOutage(date: '2026-09-30', startTime: '11:00', endTime: '16:00', durationMinutes: 300, machines: 'LET180B, AGR-MVT100', notes: 'Padam 5 jam; lanjut sesi malam'),
     ];
+
+    machineCatalog = const [
+      {'code': 'AGR-LET180B', 'name': 'Pelet 4 Roller Listrik (Aktif)', 'spec': '5,5 kW 220V · ±250 kg/jam · 4 roller', 'price': 'Rp 6.990.000'},
+      {'code': 'AGR-LET160B', 'name': 'Pelet 3 Roller Listrik (Aktif #1/#2)', 'spec': '5,5 kW 220V · 200-250 kg/jam · 3 roller', 'price': 'Rp 6.450.000'},
+      {'code': 'AGR-MVT100', 'name': 'Mixer Vertikal Stainless (Aktif)', 'spec': '3,0 kW 220V · 100 kg/proses', 'price': 'Rp 7.990.000'},
+      {'code': 'AGR-HMR90', 'name': 'Hammer Mill Jagung (Stasiun S2)', 'spec': '3,0 kW 220V · ±600 kg/jam · 24 hammer', 'price': 'Rp 4.990.000'},
+      {'code': 'AGR-MH50', 'name': 'Mixer Horizontal Kering & Basah', 'spec': '3,0 kW 220V · 50 kg/proses', 'price': 'Rp 9.900.000'},
+      {'code': 'AGR-LET180B-D', 'name': 'Pelet 4 Roller Diesel 8 HP', 'spec': 'Diesel 8 HP · ±250 kg/jam (bebas PLN)', 'price': 'Rp 15.290.000'},
+      {'code': 'AGR-LET210', 'name': 'Pelet 3-Fasa 380V (Upgrade 23 kVA)', 'spec': '7,5 kW 380V · 220-260 kg/jam', 'price': 'Rp 15.900.000'},
+      {'code': 'AGR-LET300', 'name': 'Pelet Industri 3-Fasa 1 Ton/Jam', 'spec': '22 kW 380V · 800-1000 kg/jam', 'price': 'Rp 39.000.000'},
+      {'code': 'AGR-LET400', 'name': 'Pelet Komersial 3-Fasa 2 Ton/Jam', 'spec': '37 kW 380V · 1500-2000 kg/jam', 'price': 'Rp 64.900.000'},
+    ];
+  }
+
+  Future<String> triggerGoogleSheetsSyncViaServer() async {
+    try {
+      final res = await http
+          .post(Uri.parse('$serverUrl/api/integrations/gsheets/sync'))
+          .timeout(const Duration(seconds: 15));
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode != 200) {
+        return body['error']?.toString() ?? 'Gagal sinkron Google Sheets';
+      }
+      await syncWithServer();
+      return body['summary']?.toString() ?? 'Sinkron Google Sheets berhasil!';
+    } catch (e) {
+      return 'Server tidak terjangkau ($serverUrl). Pastikan terhubung ke Wi-Fi server pabrik.';
+    }
   }
 
   Future<void> initPreferences() async {

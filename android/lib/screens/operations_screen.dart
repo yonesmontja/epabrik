@@ -266,17 +266,30 @@ class _OperationsScreenState extends State<OperationsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Giliran Mesin (PLN 7.700 VA)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                            SizedBox(height: 6),
-                            Text('• LET180B (Prioritas Utama) — Fasa R · Operator: Gabriel, Pit', style: TextStyle(fontSize: 12.5)),
-                            Text('• LET160B #1 & #2 — Bergantian (Fasa S/T setelah 23 kVA)', style: TextStyle(fontSize: 12.5)),
-                            Text('• Mixer AGR-MVT100 (100 kg) — Di luar jam pelet utama', style: TextStyle(fontSize: 12.5)),
-                            Text('• Flexible Conveyor — Perhatian K3! Dilarang operasi sendirian', style: TextStyle(fontSize: 12.5, color: MartenTheme.danger, fontWeight: FontWeight.w700)),
+                            Text('Katalog Mesin Agrowindo / Maksindo (mesin_pakan)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                            SizedBox(height: 4),
+                            Text('Vendor: Maksindo Cakung — Mas Edi (0812-3314-4166)', style: TextStyle(fontSize: 11.5, color: MartenTheme.inkMuted)),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
+                    ...store.machineCatalog.map(
+                      (m) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Card(
+                          child: ListTile(
+                            title: Text('${m['code']} · ${m['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            subtitle: Text(m['spec'] ?? '', style: const TextStyle(fontSize: 11.5)),
+                            trailing: Text(
+                              m['price'] ?? '',
+                              style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w800, fontSize: 12, color: MartenTheme.amber),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     ...store.outages.map(
                       (o) => Padding(
                         padding: const EdgeInsets.only(bottom: 8),
@@ -292,7 +305,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                   ],
                 ),
 
-                // Tab 3: 4W1H Tasks & Server Sync Settings
+                // Tab 3: 4W1H Tasks, GDrive Connector & Server Sync Settings
                 ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
@@ -302,9 +315,14 @@ class _OperationsScreenState extends State<OperationsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Sinkronisasi Server Pabrik MARTEN', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                            const Text('Konektor Google Drive & Sinkronisasi Server', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
                             const SizedBox(height: 4),
                             Text(store.syncStatus, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Folder GDrive: 03_Pabrik_Pakan (${store.gdriveFolderId.substring(0, 12)}…)',
+                              style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: MartenTheme.forest),
+                            ),
                             const SizedBox(height: 10),
                             TextField(
                               controller: _urlCtrl,
@@ -316,24 +334,43 @@ class _OperationsScreenState extends State<OperationsScreen> {
                               decoration: const InputDecoration(labelText: 'Nama Operator Aktif'),
                             ),
                             const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton.icon(
-                                style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
-                                onPressed: () async {
-                                  await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
-                                  final ok = await store.syncWithServer();
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(ok ? 'Sinkronisasi server berhasil!' : 'Mode Offline aktif — data tetap aman di perangkat.'),
-                                      backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.sync_rounded),
-                                label: const Text('Simpan & Sinkronkan Sekarang'),
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                      final ok = await store.syncWithServer();
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(ok ? 'Sinkronisasi server berhasil!' : 'Mode Offline aktif — data tetap aman di perangkat.'),
+                                          backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.sync_rounded, size: 16),
+                                    label: const Text('Sync Server', style: TextStyle(fontSize: 12.5)),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                      final msg = await store.triggerGoogleSheetsSyncViaServer();
+                                      messenger.showSnackBar(
+                                        SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.cloud_download_rounded, size: 16),
+                                    label: const Text('Sync GSheets', style: TextStyle(fontSize: 12.5)),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),

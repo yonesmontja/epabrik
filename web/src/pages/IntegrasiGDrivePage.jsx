@@ -1,0 +1,453 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Cloud,
+  RefreshCw,
+  ExternalLink,
+  Upload,
+  Settings,
+  CheckCircle2,
+  FolderOpen,
+  FileSpreadsheet,
+  Search,
+  Copy,
+} from 'lucide-react';
+import { apiRequest } from '../api/client';
+
+const APPS_SCRIPT_SNIPPET = `function doGet(e) {
+  var action = e.parameter.action || 'listFolder';
+  if (action === 'listFolder') {
+    var folder = DriveApp.getFolderById(e.parameter.folderId);
+    var files = [];
+    var it = folder.getFiles();
+    while (it.hasNext()) {
+      var f = it.next();
+      files.push({
+        id: f.getId(), name: f.getName(), mimeType: f.getMimeType(),
+        size: f.getSize(), modifiedTime: f.getLastUpdated().toISOString(),
+        webViewLink: f.getUrl()
+      });
+    }
+    return ContentService.createTextOutput(JSON.stringify({ files: files })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (action === 'readKalkulator') {
+    var ss = SpreadsheetApp.openById(e.parameter.sheetId);
+    var logSheet = ss.getSheetByName('LOG PRODUKSI');
+    var stokSheet = ss.getSheetByName('STOK');
+    return ContentService.createTextOutput(JSON.stringify({
+      log_produksi: logSheet ? logSheet.getDataRange().getDisplayValues() : [],
+      stok: stokSheet ? stokSheet.getDataRange().getDisplayValues() : []
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}`;
+
+export default function IntegrasiGDrivePage({ onNotify }) {
+  const [status, setStatus] = useState(null);
+  const [tab, setTab] = useState('files');
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('ALL');
+  const [syncingSheets, setSyncingSheets] = useState(false);
+  const [refreshingFolder, setRefreshingFolder] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [importingCsv, setImportingCsv] = useState(false);
+
+  const [cfgForm, setCfgForm] = useState({
+    gdrive_folder_id: '',
+    gsheets_kalkulator_id: '',
+    gsheets_sales_id: '',
+    gdrive_apps_script_url: '',
+    google_api_key: '',
+  });
+
+  async function loadStatus() {
+    try {
+      const data = await apiRequest('/integrations/gdrive/status');
+      setStatus(data);
+      setCfgForm({
+        gdrive_folder_id: data.connected_folder?.id || '',
+        gsheets_kalkulator_id: data.spreadsheets?.[0]?.id || '',
+        gsheets_sales_id: data.spreadsheets?.[1]?.id || '',
+        gdrive_apps_script_url: data.transports?.apps_script_url || '',
+        google_api_key: '',
+      });
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  useEffect(() => {
+    loadStatus();
+  }, []);
+
+  async function handleSyncSheets() {
+    setSyncingSheets(true);
+    try {
+      const res = await apiRequest('/integrations/gsheets/sync', { method: 'POST' });
+      onNotify?.(res.summary || 'Sinkronisasi Google Sheets berhasil!');
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setSyncingSheets(false);
+    }
+  }
+
+  async function handleRefreshFolder() {
+    setRefreshingFolder(true);
+    try {
+      const res = await apiRequest('/integrations/gdrive/refresh-folder', { method: 'POST' });
+      onNotify?.(`Daftar folder GDrive diperbarui: ${res.count} file via ${res.transport}`);
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setRefreshingFolder(false);
+    }
+  }
+
+  async function handleCsvImport(e) {
+    e.preventDefault();
+    setImportingCsv(true);
+    try {
+      const res = await apiRequest('/integrations/gsheets/import-csv', {
+        method: 'POST',
+        body: { csv_text: csvText },
+      });
+      onNotify?.(res.summary);
+      setCsvText('');
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setImportingCsv(false);
+    }
+  }
+
+  function handleFileUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setCsvText(String(reader.result || ''));
+    reader.readAsText(file);
+  }
+
+  async function handleSaveConfig(e) {
+    e.preventDefault();
+    try {
+      const payload = {
+        gdrive_folder_id: cfgForm.gdrive_folder_id,
+        gsheets_kalkulator_id: cfgForm.gsheets_kalkulator_id,
+        gsheets_sales_id: cfgForm.gsheets_sales_id,
+        gdrive_apps_script_url: cfgForm.gdrive_apps_script_url,
+      };
+      if (cfgForm.google_api_key.trim()) {
+        payload.google_api_key = cfgForm.google_api_key.trim();
+      }
+      await apiRequest('/integrations/gdrive/config', { method: 'PATCH', body: payload });
+      onNotify?.('Konfigurasi konektor Google Drive & Sheets disimpan!');
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  if (!status) return <div className="card">Memuat konektor Google Drive & Google Sheets...</div>;
+
+  const categories = ['ALL', ...Array.from(new Set(status.files.map((f) => f.category)))];
+  const filteredFiles = status.files.filter((f) => {
+    const matchCat = category === 'ALL' || f.category === category;
+    const matchQuery = !search.trim() || f.name.toLowerCase().includes(search.toLowerCase());
+    return matchCat && matchQuery;
+  });
+
+  return (
+    <>
+      {/* Connected Folder Header Banner */}
+      <div className="card" style={{ background: 'linear-gradient(125deg, #16362a 0%, #235742 100%)', color: '#ffffff' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <FolderOpen size={20} color="#ffd799" />
+              <h2 style={{ color: '#ffffff', fontSize: 18, fontWeight: 800 }}>
+                Konektor Google Drive — {status.connected_folder.name}
+              </h2>
+            </div>
+            <div className="mono" style={{ fontSize: 12, color: 'rgba(255,255,255,0.78)' }}>
+              Folder ID: {status.connected_folder.id} · {status.connected_folder.file_count} file terindeks
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              <span className="badge badge-ok">
+                {status.transports.gsheets_cli
+                  ? 'Mode Live CLI Terhubung'
+                  : status.transports.has_apps_script
+                  ? 'Apps Script Bridge Aktif'
+                  : status.transports.has_api_key
+                  ? 'Drive API v3 Aktif'
+                  : 'Mode HTTPS CSV + Snapshot (Siap Pasang Bridge)'}
+              </span>
+              <a
+                href={status.connected_folder.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-outline btn-sm"
+                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
+              >
+                <ExternalLink size={14} /> Buka Folder GDrive
+              </a>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-outline btn-sm" onClick={handleRefreshFolder} disabled={refreshingFolder} style={{ background: '#fff' }}>
+              <RefreshCw size={14} /> {refreshingFolder ? 'Memuat Folder...' : 'Refresh Daftar Folder'}
+            </button>
+            <button className="btn btn-amber btn-sm" onClick={handleSyncSheets} disabled={syncingSheets}>
+              <Cloud size={15} /> {syncingSheets ? 'Menyinkronkan...' : 'Sync Sekarang dari Google Sheets'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Linked Core Spreadsheets */}
+      <div className="grid-3">
+        {status.spreadsheets.map((ss) => (
+          <div key={ss.key} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                <FileSpreadsheet size={17} color="#1f6f4a" />
+                <strong style={{ fontSize: 13.5 }}>{ss.name}</strong>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{ss.role}</p>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{ss.id.slice(0, 14)}…</span>
+              <a href={ss.url} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                <ExternalLink size={13} /> Buka Sheet
+              </a>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Sub-navigation Tabs */}
+      <div className="tabs">
+        <button className={`tab-btn ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>
+          Isi Folder GDrive ({status.files.length})
+        </button>
+        <button className={`tab-btn ${tab === 'import' ? 'active' : ''}`} onClick={() => setTab('import')}>
+          Impor Manual CSV / TSV
+        </button>
+        <button className={`tab-btn ${tab === 'config' ? 'active' : ''}`} onClick={() => setTab('config')}>
+          Pengaturan Konektor & Apps Script (Docker)
+        </button>
+        <button className={`tab-btn ${tab === 'logs' ? 'active' : ''}`} onClick={() => setTab('logs')}>
+          Riwayat Sync ({status.sync_logs.length})
+        </button>
+      </div>
+
+      {tab === 'files' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h3 className="card-title">Daftar File Folder `03_Pabrik_Pakan` (Google Drive)</h3>
+              <p className="card-desc">Klik tombol Buka untuk mengakses dokumen, spreadsheet, layout pabrik, atau penawaran mesin langsung di Google Drive.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative' }}>
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari file (mis. Kalkulator, Mesin)..."
+                  style={{ padding: '7px 10px 7px 30px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13, width: 240 }}
+                />
+                <Search size={14} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--ink-muted)' }} />
+              </div>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                style={{ padding: '7px 10px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13 }}
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>{c === 'ALL' ? 'Semua Kategori' : c}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="table-wrap" style={{ maxHeight: 480 }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama File</th>
+                  <th>Kategori</th>
+                  <th className="text-right">Ukuran</th>
+                  <th>Diubah</th>
+                  <th>Tautan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredFiles.map((f) => (
+                  <tr key={f.file_id}>
+                    <td style={{ fontWeight: 600 }}>{f.name}</td>
+                    <td><span className="badge badge-neutral">{f.category}</span></td>
+                    <td className="text-right mono" style={{ fontSize: 12 }}>
+                      {f.size_bytes > 0 ? `${(f.size_bytes / 1024).toFixed(1)} KB` : '—'}
+                    </td>
+                    <td className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      {(f.modified_time || '').slice(0, 10) || '—'}
+                    </td>
+                    <td>
+                      <a href={f.web_url} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                        <ExternalLink size={13} /> Buka
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'import' && (
+        <form className="card" onSubmit={handleCsvImport}>
+          <div className="card-header">
+            <div>
+              <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Upload size={17} color="#173b2d" /> Impor Langsung CSV / Copy-Paste dari Tab `LOG PRODUKSI`
+              </h3>
+              <p className="card-desc">
+                Jika Google Sheets bersifat privat saat berjalan di Docker offline, ekspor tab `LOG PRODUKSI` ke CSV (File → Download → CSV) lalu unggah atau tempel di bawah ini.
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="field">
+              <label>Pilih File `.csv` / `.tsv` (opsional)</label>
+              <input type="file" accept=".csv,.tsv,.txt" onChange={handleFileUpload} />
+            </div>
+            <div className="field">
+              <label>Atau Tempel Isi CSV / Copy-Paste Baris dari Google Sheets</label>
+              <textarea
+                rows="8"
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                placeholder="28/09/2026,Malam,Legacy v1,38.40,16.00,24.00,0.80,0.40,0.40,80.00,3.0,80.0,..."
+                className="mono"
+                style={{ fontSize: 12 }}
+              />
+            </div>
+            <div>
+              <button type="submit" className="btn btn-primary" disabled={importingCsv || !csvText.trim()}>
+                <Upload size={15} /> {importingCsv ? 'Mengimpor...' : 'Impor ke Database Produksi'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {tab === 'config' && (
+        <div className="grid-2">
+          <form className="card" onSubmit={handleSaveConfig}>
+            <div className="card-header">
+              <div>
+                <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Settings size={17} color="#173b2d" /> Konfigurasi ID Folder & Konektor Live
+                </h3>
+                <p className="card-desc">Terhubung permanen ke folder GDrive & spreadsheet KPG.</p>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="field">
+                <label>Google Drive Folder ID</label>
+                <input value={cfgForm.gdrive_folder_id} onChange={(e) => setCfgForm({ ...cfgForm, gdrive_folder_id: e.target.value })} className="mono" />
+              </div>
+              <div className="field">
+                <label>Spreadsheet ID — Kalkulator_Bahan_Pakan_KPG_v3</label>
+                <input value={cfgForm.gsheets_kalkulator_id} onChange={(e) => setCfgForm({ ...cfgForm, gsheets_kalkulator_id: e.target.value })} className="mono" />
+              </div>
+              <div className="field">
+                <label>Spreadsheet ID — Laporan penjualan Pakan</label>
+                <input value={cfgForm.gsheets_sales_id} onChange={(e) => setCfgForm({ ...cfgForm, gsheets_sales_id: e.target.value })} className="mono" />
+              </div>
+              <div className="field">
+                <label>Google Apps Script Bridge URL (Untuk Folder/Sheet Privat di Docker)</label>
+                <input
+                  value={cfgForm.gdrive_apps_script_url}
+                  onChange={(e) => setCfgForm({ ...cfgForm, gdrive_apps_script_url: e.target.value })}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                />
+              </div>
+              <div className="field">
+                <label>Google Drive API Key (Opsional — untuk folder link-shared)</label>
+                <input
+                  type="password"
+                  value={cfgForm.google_api_key}
+                  onChange={(e) => setCfgForm({ ...cfgForm, google_api_key: e.target.value })}
+                  placeholder={status.transports.has_api_key ? '•••••••• (sudah tersimpan)' : 'AIza...'}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary">Simpan Pengaturan Konektor</button>
+            </div>
+          </form>
+
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Bridge Apps Script (1 Menit untuk Docker Laptop)</h3>
+                <p className="card-desc">
+                  Buka <strong>script.google.com</strong> dengan akun Google KPG, tempel kode ini, klik <strong>Deploy → Web App (Anyone)</strong>, lalu tempel URL-nya di kolom kiri agar Docker di laptop Anda bisa Sync langsung ke folder & spreadsheet privat!
+                </p>
+              </div>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(APPS_SCRIPT_SNIPPET);
+                  onNotify?.('Kode Apps Script disalin ke clipboard!');
+                }}
+              >
+                <Copy size={13} /> Salin
+              </button>
+            </div>
+            <pre className="wa-preview" style={{ fontSize: 11.5 }}>{APPS_SCRIPT_SNIPPET}</pre>
+          </div>
+        </div>
+      )}
+
+      {tab === 'logs' && (
+        <div className="card">
+          <div className="card-header">
+            <h3 className="card-title">Riwayat Sinkronisasi Google Drive & Google Sheets</h3>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Sumber</th>
+                  <th>Jalur</th>
+                  <th className="text-right">Baris</th>
+                  <th>Status & Ringkasan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {status.sync_logs.map((l) => (
+                  <tr key={l.id}>
+                    <td className="mono" style={{ fontSize: 12 }}>{l.synced_at}</td>
+                    <td style={{ fontWeight: 600 }}>{l.source}</td>
+                    <td><span className="badge badge-info mono">{l.transport}</span></td>
+                    <td className="text-right mono">{l.rows_processed}</td>
+                    <td>
+                      <span className="badge badge-ok" style={{ marginRight: 6 }}><CheckCircle2 size={12} /> {l.status}</span>
+                      <span style={{ fontSize: 12.5 }}>{l.summary}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

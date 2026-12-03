@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   Flame,
   Plus,
+  ShoppingCart,
+  Image as ImageIcon,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, formatRp } from '../api/client';
 
 const SOP_STEPS = [
   {
@@ -41,6 +43,9 @@ const SOP_STEPS = [
 
 export default function MesinK3Page({ onEmergencyChange, onNotify }) {
   const [data, setData] = useState(null);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogCat, setCatalogCat] = useState('ALL');
+  const [lightboxImg, setLightboxImg] = useState(null);
   const [tab, setTab] = useState('machines');
 
   // Interactive SOP & Conditioning Timer (default 15 minutes = 900s)
@@ -73,8 +78,32 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
 
   async function load() {
     try {
-      const res = await apiRequest('/machines');
-      setData(res);
+      const [mRes, cRes] = await Promise.all([
+        apiRequest('/machines'),
+        apiRequest('/machine-catalog'),
+      ]);
+      setData(mRes);
+      setCatalog(cRes);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleRequestMachinePr(item) {
+    try {
+      const res = await apiRequest('/purchase-requests', {
+        method: 'POST',
+        body: {
+          item_name: `${item.name} (${item.code})`,
+          category: 'Mesin Pakan',
+          quantity: 1,
+          unit: 'unit',
+          estimated_cost: item.price_rp,
+          supplier: item.vendor_name || 'Toko Mesin Maksindo Cakung (Mas Edi)',
+          notes: `Kapasitas ${item.capacity_spec} · Daya ${item.power_spec} ${item.voltage} · ${item.detail_spec}`,
+        },
+      });
+      onNotify?.(`PR ${res.request.pr_number} dibuat untuk ${item.code} (jalur: ${res.request.approval_tier})`);
     } catch (err) {
       onNotify?.(err.message, true);
     }
@@ -166,6 +195,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
 
   const mins = String(Math.floor(timerSec / 60)).padStart(2, '0');
   const secs = String(timerSec % 60).padStart(2, '0');
+  const catalogItems = (catalog?.items || []).filter((item) => catalogCat === 'ALL' || item.category === catalogCat);
 
   return (
     <>
@@ -206,10 +236,13 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div className="tabs">
           <button className={`tab-btn ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>
-            Mesin & Giliran Fasa ({data.machines.length})
+            Mesin Aktif ({data.machines.length})
+          </button>
+          <button className={`tab-btn ${tab === 'catalog' ? 'active' : ''}`} onClick={() => setTab('catalog')}>
+            Katalog Mesin & Line ({catalog?.items?.length || 21})
           </button>
           <button className={`tab-btn ${tab === 'sop' ? 'active' : ''}`} onClick={() => setTab('sop')}>
-            SOP Pengadukan Basah & Timer Pemeraman
+            SOP Air Panas & Timer
           </button>
           <button className={`tab-btn ${tab === 'pln' ? 'active' : ''}`} onClick={() => setTab('pln')}>
             Log Padam PLN ({data.outages.length})
@@ -237,7 +270,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                 <Wrench size={17} color="#173b2d" /> Daftar Mesin Pabrik MARTEN & Jadwal Giliran PLN
               </h2>
               <p className="card-desc">
-                Pada daya 7.700 VA hanya 1 motor besar boleh menyala sekaligus (LET180B prioritas). Jerry (uji coba) dilarang mengoperasikan mesin utama sendirian.
+                Pada daya 7.700 VA hanya 1 motor besar boleh menyala sekaligus (LET180B prioritas). Klik foto mesin untuk memperbesar brosur teknis.
               </p>
             </div>
           </div>
@@ -257,9 +290,21 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                 {data.machines.map((m) => (
                   <tr key={m.id}>
                     <td>
-                      <div className="mono" style={{ fontWeight: 700 }}>{m.code}</div>
-                      <div style={{ fontWeight: 600 }}>{m.name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{m.notes}</div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {m.image_path ? (
+                          <img
+                            src={m.image_path}
+                            alt={m.name}
+                            onClick={() => setLightboxImg({ src: m.image_path, title: m.name })}
+                            style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border-subtle)', cursor: 'pointer', flexShrink: 0 }}
+                          />
+                        ) : null}
+                        <div>
+                          <div className="mono" style={{ fontWeight: 700 }}>{m.code} · {m.rated_kw} kW</div>
+                          <div style={{ fontWeight: 600 }}>{m.name}</div>
+                          <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{m.notes}</div>
+                        </div>
+                      </div>
                     </td>
                     <td className="mono" style={{ fontSize: 12 }}>{m.phase_assignment}</td>
                     <td className="text-right mono">
@@ -268,7 +313,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                     <td><strong>{m.allowed_operators}</strong></td>
                     <td style={{ fontSize: 12.5 }}>{m.schedule_slot}</td>
                     <td>
-                      <span className={`badge ${m.status === 'Aktif' ? 'badge-ok' : m.status === 'Perhatian K3' ? 'badge-danger' : 'badge-warn'}`}>
+                      <span className={`badge ${m.status === 'Aktif' ? 'badge-ok' : m.status.includes('Perhatian') ? 'badge-danger' : 'badge-warn'}`}>
                         {m.status}
                       </span>
                     </td>
@@ -276,6 +321,121 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'catalog' && catalog && (
+        <>
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <ImageIcon size={17} color="#173b2d" /> Matriks Stasiun S0–S3 (Line Babi & Line Ayam) — Tabel Kompilasi
+                </h2>
+                <p className="card-desc">
+                  Sumber: paket spesifikasi `mesin_pakan.zip` · Vendor: <strong>{catalog.vendor_info.name}</strong> ({catalog.vendor_info.contact_person} — <span className="mono">{catalog.vendor_info.phone}</span>)
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-outline btn-sm" onClick={() => setLightboxImg({ src: catalog.vendor_card_image, title: 'Kontak Showroom Maksindo Cakung (Mas Edi)' })}>
+                  Info Showroom Maksindo
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => setLightboxImg({ src: catalog.compilation_table_image, title: 'Tabel Kompilasi Mesin Line Babi & Ayam' })}>
+                  Perbesar Tabel
+                </button>
+              </div>
+            </div>
+            <img
+              src={catalog.compilation_table_image}
+              alt="Tabel Kompilasi Mesin Pakan Line Babi dan Ayam"
+              onClick={() => setLightboxImg({ src: catalog.compilation_table_image, title: 'Tabel Kompilasi Mesin Line Babi & Ayam' })}
+              style={{ width: '100%', borderRadius: 10, border: '1px solid var(--border-subtle)', cursor: 'zoom-in' }}
+            />
+          </div>
+
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <h3 className="card-title">Katalog 21 Spesifikasi Mesin Agrowindo / Maksindo</h3>
+                <p className="card-desc">Klik foto brosur untuk melihat spesifikasi detail; klik Ajukan FORM_PR untuk membuat pengajuan pembelian otomatis.</p>
+              </div>
+              <select
+                value={catalogCat}
+                onChange={(e) => setCatalogCat(e.target.value)}
+                style={{ padding: '7px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: 13 }}
+              >
+                <option value="ALL">Semua Kategori ({catalog.items.length})</option>
+                <option value="Hammer Mill">Hammer Mill (Penepung)</option>
+                <option value="Mixer">Mixer (Vertikal & Horizontal)</option>
+                <option value="Pelet Listrik">Pelet Listrik 220V</option>
+                <option value="Pelet Listrik 3-Fasa">Pelet Listrik 380V (3-Fasa)</option>
+                <option value="Pelet Diesel">Pelet Diesel</option>
+              </select>
+            </div>
+
+            <div className="grid-3">
+              {catalogItems.map((item) => (
+                <div
+                  key={item.code}
+                  style={{
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 12,
+                    overflow: 'hidden',
+                    background: 'var(--bg-surface)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <div
+                    onClick={() => setLightboxImg({ src: item.image_path, title: `${item.name} — ${formatRp(item.price_rp)}` })}
+                    style={{ height: 190, background: '#faf8f4', display: 'grid', placeItems: 'center', cursor: 'zoom-in', borderBottom: '1px solid var(--border-subtle)', position: 'relative' }}
+                  >
+                    <img src={item.image_path} alt={item.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                    {item.in_use_factory === 1 && (
+                      <span className="badge badge-ok" style={{ position: 'absolute', top: 8, right: 8 }}>
+                        Terpasang di Pabrik
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand-forest)' }}>{item.code}</span>
+                      <span className="badge badge-neutral">{item.category}</span>
+                    </div>
+                    <strong style={{ fontSize: 13.5, lineHeight: 1.3 }}>{item.name}</strong>
+                    <div className="mono" style={{ fontSize: 16, fontWeight: 800, color: 'var(--brand-amber)' }}>
+                      {formatRp(item.price_rp)}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <div>Kapasitas: <strong>{item.capacity_spec}</strong></div>
+                      <div>Daya: <strong>{item.power_spec}</strong> ({item.voltage})</div>
+                      <div>Dimensi / Berat: {item.dimensions} · {item.weight_kg}</div>
+                      <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>{item.detail_spec}</div>
+                    </div>
+                    <div style={{ marginTop: 'auto', paddingTop: 10 }}>
+                      <button className="btn btn-outline btn-sm" style={{ width: '100%' }} onClick={() => handleRequestMachinePr(item)}>
+                        <ShoppingCart size={13} /> Ajukan FORM_PR
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {lightboxImg && (
+        <div className="modal-backdrop" onClick={() => setLightboxImg(null)}>
+          <div className="modal-card" style={{ maxWidth: 860 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 className="card-title">{lightboxImg.title}</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLightboxImg(null)}>✕</button>
+            </div>
+            <div className="modal-body" style={{ alignItems: 'center', background: '#faf8f4' }}>
+              <img src={lightboxImg.src} alt={lightboxImg.title} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: 8 }} />
+            </div>
           </div>
         </div>
       )}

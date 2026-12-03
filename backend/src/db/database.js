@@ -31,6 +31,13 @@ function setDb(customDb) {
   dbInstance = customDb;
 }
 
+function ensureColumn(db, table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 function initSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -191,6 +198,27 @@ function initSchema(db) {
       allowed_operators TEXT DEFAULT 'Gabriel, Pit',
       schedule_slot TEXT DEFAULT '',
       last_maintenance TEXT DEFAULT '',
+      image_path TEXT DEFAULT '',
+      notes TEXT DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS machine_catalog (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      station TEXT DEFAULT '',
+      brand TEXT DEFAULT 'Agrowindo / Maksindo',
+      power_spec TEXT DEFAULT '',
+      voltage TEXT DEFAULT '220V',
+      capacity_spec TEXT DEFAULT '',
+      detail_spec TEXT DEFAULT '',
+      dimensions TEXT DEFAULT '',
+      weight_kg TEXT DEFAULT '',
+      price_rp INTEGER DEFAULT 0,
+      image_path TEXT DEFAULT '',
+      in_use_factory INTEGER DEFAULT 0,
+      vendor_name TEXT DEFAULT 'Toko Mesin Maksindo Cakung (Mas Edi - 0812-3314-4166)',
       notes TEXT DEFAULT ''
     );
 
@@ -245,7 +273,31 @@ function initSchema(db) {
       phone TEXT DEFAULT '',
       notes TEXT DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS gdrive_files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      file_id TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER DEFAULT 0,
+      modified_time TEXT DEFAULT '',
+      web_url TEXT NOT NULL,
+      category TEXT DEFAULT 'Dokumen',
+      synced_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS sync_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      synced_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      source TEXT NOT NULL,
+      transport TEXT NOT NULL,
+      status TEXT NOT NULL,
+      rows_processed INTEGER DEFAULT 0,
+      summary TEXT DEFAULT ''
+    );
   `);
+
+  ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");
 }
 
 module.exports = {

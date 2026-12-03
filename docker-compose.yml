@@ -10,6 +10,8 @@ services:
       - PORT=4000
       - HOST=0.0.0.0
       - MARTEN_DB_PATH=/app/backend/data/marten.db
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - GDRIVE_APPS_SCRIPT_URL=${GDRIVE_APPS_SCRIPT_URL:-}
     volumes:
       - marten_kpg_data:/app/backend/data
     restart: unless-stopped

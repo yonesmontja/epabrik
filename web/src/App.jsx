@@ -11,6 +11,7 @@ import {
   LogOut,
   Menu,
   ShieldAlert,
+  Cloud,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -21,6 +22,7 @@ import StokPage from './pages/StokPage';
 import PenjualanPage from './pages/PenjualanPage';
 import MesinK3Page from './pages/MesinK3Page';
 import Tugas4W1HPage from './pages/Tugas4W1HPage';
+import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import WhatsAppModal from './components/WhatsAppModal';
 
 const NAV_ITEMS = [
@@ -29,8 +31,9 @@ const NAV_ITEMS = [
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
   { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
   { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
-  { id: 'mesin', label: 'Mesin, PLN & K3 SOP', subtitle: 'PLN 7.7/23 kVA, Timer & K3', icon: Wrench, group: 'Komersial & Tata Kelola' },
+  { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, Katalog Mesin & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Wewenang & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
+  { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
 ];
 
 export default function App() {
@@ -193,6 +196,7 @@ export default function App() {
             <MesinK3Page onEmergencyChange={setEmergencyStop} onNotify={notify} />
           )}
           {activePage === 'tugas' && <Tugas4W1HPage onNotify={notify} />}
+          {activePage === 'gdrive' && <IntegrasiGDrivePage onNotify={notify} />}
         </main>
       </div>
 

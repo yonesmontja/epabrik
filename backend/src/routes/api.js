@@ -17,6 +17,12 @@ const {
   computeDashboard,
   generateWhatsAppReport,
 } = require('../services/analyticsService');
+const {
+  refreshDriveFolder,
+  syncFromGoogleSheets,
+  importProductionCsv,
+  getConnectorStatus,
+} = require('../services/googleConnector');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -764,6 +770,100 @@ function createApiRouter() {
   router.get('/reports/whatsapp', (req, res) => {
     const db = getDb();
     res.json(generateWhatsAppReport(db, req.query.date || null));
+  });
+
+  // Machine Catalog (21 models from mesin_pakan.zip + tabel kompilasi)
+  router.get('/machine-catalog', (req, res) => {
+    const db = getDb();
+    const { category } = req.query;
+    let sql = 'SELECT * FROM machine_catalog WHERE 1=1';
+    const params = [];
+    if (category && category !== 'ALL') {
+      sql += ' AND category = ?';
+      params.push(category);
+    }
+    sql += ' ORDER BY in_use_factory DESC, id ASC';
+    const items = db.prepare(sql).all(...params);
+    res.json({
+      compilation_table_image: '/mesin-pakan/tabel_kompilasi.png',
+      vendor_card_image: '/mesin-pakan/vendor_maksindo_cakung.jpg',
+      vendor_info: {
+        name: 'Toko Mesin Maksindo Cakung (Jakarta Timur)',
+        contact_person: 'Mas Edi',
+        phone: '0812-3314-4166',
+      },
+      items,
+    });
+  });
+
+  // Google Drive Folder & Google Sheets Connector
+  router.get('/integrations/gdrive/status', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const status = await getConnectorStatus(db);
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/integrations/gdrive/config', async (req, res, next) => {
+    try {
+      const db = getDb();
+      const allowed = [
+        'gdrive_folder_id',
+        'gsheets_kalkulator_id',
+        'gsheets_sales_id',
+        'gsheets_4w1h_id',
+        'gdrive_apps_script_url',
+        'google_api_key',
+      ];
+      const stmt = db.prepare('UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?');
+      for (const k of allowed) {
+        if (req.body && req.body[k] !== undefined) {
+          stmt.run(String(req.body[k]).trim(), k);
+        }
+      }
+      const status = await getConnectorStatus(db);
+      res.json({ saved: true, ...status });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/integrations/gdrive/refresh-folder', async (_req, res) => {
+    try {
+      const db = getDb();
+      const result = await refreshDriveFolder(db);
+      const status = await getConnectorStatus(db);
+      res.json({ ...result, status });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/sync', async (_req, res) => {
+    try {
+      const db = getDb();
+      const result = await syncFromGoogleSheets(db);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/import-csv', (req, res) => {
+    try {
+      const db = getDb();
+      const csvText = req.body?.csv_text || '';
+      if (!csvText.trim()) {
+        return res.status(400).json({ error: 'Tempelkan isi CSV/TSV dari tab LOG PRODUKSI terlebih dahulu.' });
+      }
+      const result = importProductionCsv(db, csvText);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
   });
 
   return router;

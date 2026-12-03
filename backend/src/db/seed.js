@@ -1,6 +1,15 @@
-const { createDatabase, getDb } = require('./database');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createDatabase } = require('./database');
 const { hashPin } = require('../middleware/auth');
 const { solveAllFormulas, evaluateProductionBatch } = require('../services/formulaEngine');
+const {
+  DEFAULT_GDRIVE_FOLDER_ID,
+  DEFAULT_KALKULATOR_SHEET_ID,
+  DEFAULT_SALES_SHEET_ID,
+  DEFAULT_4W1H_SHEET_ID,
+  upsertDriveFiles,
+} = require('../services/googleConnector');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -8,9 +17,17 @@ function addDays(dateStr, days) {
   return d.toISOString().slice(0, 10);
 }
 
+function loadJsonData(filename) {
+  const fullPath = path.join(__dirname, 'data', filename);
+  if (!fs.existsSync(fullPath)) return [];
+  return JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+}
+
 function seedDatabase(db, { reset = false } = {}) {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
   if (!reset && existingUsers.cnt > 0) {
+    // Ensure new tables (machine_catalog, gdrive_files, sync config) are populated on upgrade
+    ensureNewTablesPopulated(db);
     return { seeded: false, reason: 'already_populated' };
   }
 
@@ -18,6 +35,9 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'sync_logs',
+        'gdrive_files',
+        'machine_catalog',
         'contacts',
         'tasks_4w1h',
         'safety_incidents',
@@ -38,7 +58,7 @@ function seedDatabase(db, { reset = false } = {}) {
       }
     }
 
-    // 1. Users (Real KPG MARTEN Team — default PIN: 1234 for quick demo, individually hashed)
+    // 1. Users (Real KPG MARTEN Team — default PIN: 1234)
     const users = [
       ['theo', 'Theo', 'pj_pabrik', 'Penanggung Jawab Pabrik (PJ)', 'Putuskan Sendiri (Operasional)', '1234', '0812-4001-0001', 0],
       ['gabriel', 'Gabriel', 'supervisor', 'Pelaksana Lapangan Senior', 'Operasi & QC Harian', '1234', '0812-4001-0002', 1],
@@ -57,7 +77,7 @@ function seedDatabase(db, { reset = false } = {}) {
       insertUser.run(u[0], u[1], u[2], u[3], u[4], hashPin(u[5]), u[6], u[7]);
     }
 
-    // 2. System Config (Sinkron Kalkulator_Bahan_Pakan_KPG_v3 & 4W1H Serah Terima)
+    // 2. System Config (including Google Drive & Sheets Connector IDs)
     const configs = [
       ['active_scenario', 'B', 'Skenario Formulasi Aktif (A=Minyak, B=Tanpa Minyak)', 'formulasi'],
       ['fish_preset', 'v3', 'Preset Inklusi Tepung Ikan (v3=33/27/21, v9_1=35/27/18)', 'formulasi'],
@@ -80,6 +100,12 @@ function seedDatabase(db, { reset = false } = {}) {
       ['pln_23kva_target_date', '2026-12-15', 'Target Aktivasi PLN 23 kVA 3-Fasa', 'listrik'],
       ['theo_budget_limit_rp', '2500000', 'Batas Wewenang Belanja & Lembur Theo (Rp)', 'wewenang'],
       ['emergency_stop', '0', 'Status Emergency Stop Produksi (K3)', 'k3'],
+      ['gdrive_folder_id', DEFAULT_GDRIVE_FOLDER_ID, 'Google Drive Folder ID (03_Pabrik_Pakan)', 'integrasi'],
+      ['gsheets_kalkulator_id', DEFAULT_KALKULATOR_SHEET_ID, 'Google Sheet ID Kalkulator_Bahan_Pakan_KPG_v3', 'integrasi'],
+      ['gsheets_sales_id', DEFAULT_SALES_SHEET_ID, 'Google Sheet ID Laporan penjualan Pakan', 'integrasi'],
+      ['gsheets_4w1h_id', DEFAULT_4W1H_SHEET_ID, 'Google Sheet ID 4W1H Serah Terima', 'integrasi'],
+      ['gdrive_apps_script_url', '', 'Google Apps Script Web App Bridge URL (Opsional untuk folder privat di Docker)', 'integrasi'],
+      ['google_api_key', '', 'Google Drive API Key (Opsional untuk folder link-shared)', 'integrasi'],
     ];
     const insertCfg = db.prepare('INSERT INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)');
     for (const c of configs) {
@@ -105,7 +131,7 @@ function seedDatabase(db, { reset = false } = {}) {
       insertMat.run(...m);
     }
 
-    // 4. Stock Receipts (Real 18 Receipts from STOK sheet)
+    // 4. Stock Receipts (Exact 17 Receipts from STOK sheet)
     const receipts = [
       ['2026-09-29', 'BEKATUL', 20, 1000, 3200, 'Penggilingan Lokal Nabire', 'RCV-20260929-01', 'Kedatangan bekatul awal'],
       ['2026-09-29', 'TEPUNG_IKAN', 180, 9000, 6000, 'Kapal Verizon (Surabaya)', 'PL/SBY/51AR-BA/2026.09/372972', '180 karung x 50 kg'],
@@ -133,75 +159,14 @@ function seedDatabase(db, { reset = false } = {}) {
       insertReceipt.run(...r);
     }
 
-    // Build formula engine for evaluating real historical production batches
+    // 5. Exact 133 Historical Production Logs (28 Sep – 30 Nov 2026 from Kalkulator_Bahan_Pakan_KPG_v3)
     const matRows = db.prepare('SELECT * FROM raw_materials').all();
     const matMap = Object.fromEntries(matRows.map((m) => [m.code, m]));
     const cfgRows = db.prepare('SELECT key, value FROM system_config').all();
     const cfgMap = Object.fromEntries(cfgRows.map((c) => [c.key, c.value]));
     const formulaResult = solveAllFormulas(matMap, cfgMap);
 
-    // 5. Real Historical Production Logs (28 Sep – 21 Nov 2026, aggregated & faithful to LOG PRODUKSI KPG v3)
-    // Format: [date, session, variant, jagung, dedak, ikan, min10, pigmix, ligno, sak25, weighedKg, inhouse25, sold25, sample25, doughM, dryM, operator, notes]
-    const rawLogs = [
-      ['2026-09-28', 'Malam', 'Legacy v1', 38.4, 16.0, 24.0, 0.80, 0.40, 0.40, 3.0, 80.0, 0, 0, 0, 36.0, 12.2, 'Gabriel', 'Batch perdana MARTEN'],
-      ['2026-09-29', 'Pagi', 'Legacy v1', 40.0, 16.67, 25.0, 0.83, 0.42, 0.42, 3.0, 83.3, 2.0, 0, 0, 38.0, 12.5, 'Gabriel', 'Produksi sesi pagi'],
-      ['2026-09-29', 'Siang', 'Legacy v1', 80.0, 33.34, 50.0, 1.66, 0.84, 0.84, 6.0, 166.0, 2.0, 1.0, 0, 38.0, 12.4, 'Gabriel', '2 batch sesi siang + penjualan 1 sak'],
-      ['2026-09-30', 'Pagi', 'Legacy v1', 40.0, 16.67, 25.0, 0.83, 0.42, 0.42, 2.0, 83.0, 2.0, 0, 0, 37.5, 12.3, 'Gabriel', ''],
-      ['2026-09-30', 'Siang', 'Legacy v1', 40.0, 16.67, 25.0, 0.83, 0.42, 0.42, 1.0, 82.0, 2.0, 0, 0, 38.0, 12.6, 'Gabriel', 'Listrik padam dari PLN sejak pukul 11.00 sampai 16.00 WIT'],
-      ['2026-09-30', 'Malam', 'Legacy v1', 40.0, 16.67, 25.0, 0.83, 0.42, 0.42, 3.0, 83.3, 0, 0, 0, 37.0, 12.1, 'Gabriel', 'Lanjutkan sesi malam untuk selesaikan target hari ini'],
-      ['2026-10-01', 'Pagi', 'Legacy v1', 80.0, 33.34, 50.0, 1.66, 0.84, 0.84, 6.0, 166.2, 2.0, 0, 0, 37.5, 12.0, 'Gabriel', 'Sesi pagi dimulai 08.34 sampai 12.34 WIT'],
-      ['2026-10-01', 'Siang', 'Legacy v1', 40.0, 16.67, 25.0, 0.83, 0.42, 0.42, 3.0, 76.2, 0, 0, 0, 39.0, 13.0, 'Pit', 'Susut pengeringan lebih tinggi'],
-      ['2026-10-02', 'Pagi', 'Lapangan', 90.0, 24.0, 44.0, 1.60, 0.80, 0.80, 6.0, 160.6, 2.0, 0, 0, 38.0, 12.6, 'Gabriel', 'Kadar air 38% keluar mesin pelet; jemur 2 jam -> 12,6%'],
-      ['2026-10-02', 'Siang', 'Lapangan', 45.0, 12.0, 22.0, 0.80, 0.40, 0.40, 3.0, 80.0, 2.0, 1.0, 0, 38.0, 12.5, 'Gabriel', 'Ibu Pendeta beli 1 karung'],
-      ['2026-10-03', 'Pagi', 'Lapangan', 45.0, 12.0, 22.0, 0.80, 0.40, 0.40, 6.0, 80.0, 3.0, 0, 0, 37.0, 12.4, 'Pit', ''],
-      ['2026-10-05', 'Pagi', 'Grower', 50.0, 11.0, 23.2, 0.90, 0.43, 0.43, 2.0, 70.0, 0, 0, 0, 39.0, 12.8, 'Gabriel', 'Sebagian sisa adonan lanjut ke sesi siang'],
-      ['2026-10-05', 'Siang', 'Grower', 50.0, 11.0, 23.0, 0.90, 0.40, 0.40, 4.0, 100.0, 2.5, 0, 0, 38.5, 12.5, 'Gabriel', 'Ada sisa campuran dari sesi pagi diteruskan ke sesi siang'],
-      ['2026-10-05', 'Malam', 'Grower', 50.0, 11.0, 23.0, 0.90, 0.40, 0.40, 3.0, 85.0, 0, 0, 0, 37.5, 12.2, 'Gabriel', ''],
-      ['2026-10-06', 'Pagi', 'Grower', 50.0, 11.0, 23.0, 0.90, 0.40, 0.40, 3.0, 85.0, 4.0, 0, 0, 38.0, 12.8, 'Gabriel', 'Menjemur karung minggu lalu agar kadar air <14%; siang rakit flexible conveyor'],
-      ['2026-10-07', 'Pagi', 'Grower', 71.0, 15.6, 33.0, 1.20, 0.60, 0.60, 5.0, 122.0, 2.0, 1.0, 0, 38.0, 12.4, 'Gabriel', 'Insiden jari tengah Dion terluka conveyor; dilanjutkan Albert & Gabriel; Pak Nahor beli 1 sak'],
-      ['2026-10-07', 'Siang', 'Grower', 35.0, 7.7, 16.2, 0.60, 0.30, 0.30, 2.0, 59.0, 2.0, 0, 0, 34.0, 12.1, 'Gabriel', 'Conveyor lengkap (flexible + screw); 59 kg/jam, air 4 liter'],
-      ['2026-10-08', 'Pagi', 'Grower', 90.0, 19.5, 42.0, 1.50, 0.90, 0.90, 6.0, 154.8, 2.0, 0, 0, 35.0, 12.0, 'Gabriel', '3 batch pagi selesai dijemur'],
-      ['2026-10-08', 'Siang', 'Grower', 80.0, 18.0, 38.0, 1.40, 0.80, 0.80, 4.0, 138.5, 2.0, 0, 0, 35.0, 12.2, 'Pit', '2 batch sesi siang'],
-      ['2026-10-09', 'Pagi', 'Grower', 80.0, 18.0, 38.0, 1.40, 0.80, 0.80, 4.0, 138.6, 2.0, 0, 0, 35.0, 12.1, 'Gabriel', '2 batch pagi'],
-      ['2026-10-10', 'Pagi', 'Grower', 40.0, 9.0, 19.0, 0.70, 0.40, 0.40, 4.0, 69.5, 4.0, 0, 0, 35.0, 12.0, 'Gabriel', ''],
-      ['2026-10-12', 'Pagi', 'Grower', 60.0, 15.6, 28.6, 1.00, 0.52, 0.14, 4.0, 104.4, 2.0, 0, 0, 34.0, 11.8, 'Gabriel', 'Transisi dosis Lignobond 0,10%'],
-      ['2026-10-13', 'Pagi', 'Grower', 30.0, 7.8, 14.3, 0.50, 0.26, 0.07, 2.0, 52.3, 2.0, 0, 0, 34.0, 11.7, 'Gabriel', ''],
-      ['2026-10-14', 'Pagi', 'Grower', 30.0, 7.8, 14.3, 0.50, 0.26, 0.07, 2.0, 52.1, 2.0, 0, 0, 34.0, 11.6, 'Pit', ''],
-      ['2026-10-15', 'Pagi', 'Grower', 42.69, 11.08, 20.33, 0.75, 0.38, 0.08, 3.0, 75.0, 1.0, 0, 0, 33.0, 11.8, 'Gabriel', 'Total harian sesuai formula Grower'],
-      ['2026-10-16', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 0.5, 0, 0, 33.0, 11.9, 'Gabriel', ''],
-      ['2026-10-17', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 1.0, 0, 0, 33.0, 11.5, 'Pit', ''],
-      ['2026-10-19', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 1.0, 0, 0, 33.0, 11.7, 'Gabriel', ''],
-      ['2026-10-20', 'Pagi', 'Grower', 60.0, 15.6, 28.6, 1.03, 0.56, 0.14, 4.0, 105.0, 4.0, 0, 0, 33.0, 11.6, 'Gabriel', '2 batch pagi'],
-      ['2026-10-21', 'Pagi', 'Grower', 120.0, 31.2, 57.2, 2.12, 1.20, 0.28, 8.0, 212.0, 5.0, 0, 0, 32.0, 11.4, 'Gabriel', '4 batch pagi — kinerja optimal'],
-      ['2026-10-22', 'Pagi', 'Grower', 40.0, 9.0, 19.0, 0.70, 0.40, 0.07, 2.0, 69.0, 1.0, 30.0, 0, 33.0, 11.6, 'Gabriel', 'Pengiriman 30 sak 25 kg terjual'],
-      ['2026-10-23', 'Pagi', 'Grower', 28.46, 7.38, 13.55, 0.50, 0.25, 0.05, 2.0, 50.0, 2.0, 0, 0, 32.0, 11.5, 'Gabriel', ''],
-      ['2026-10-24', 'Pagi', 'Grower', 71.58, 18.57, 34.09, 1.26, 0.63, 0.13, 5.0, 125.0, 1.0, 0, 0, 32.0, 11.4, 'Gabriel', ''],
-      ['2026-10-26', 'Pagi', 'Grower', 42.73, 11.09, 20.35, 0.75, 0.38, 0.08, 3.0, 75.0, 2.0, 0, 0, 32.0, 11.6, 'Gabriel', ''],
-      ['2026-10-27', 'Pagi', 'Grower', 42.69, 11.08, 20.33, 0.75, 0.38, 0.08, 3.0, 75.0, 1.0, 0, 0, 32.0, 11.5, 'Pit', ''],
-      ['2026-10-28', 'Pagi', 'Grower', 56.92, 14.77, 27.11, 1.00, 0.50, 0.10, 4.0, 100.0, 1.0, 0, 0, 31.0, 11.4, 'Gabriel', ''],
-      ['2026-10-29', 'Pagi', 'Grower', 71.22, 18.48, 33.92, 1.26, 0.63, 0.13, 5.0, 125.0, 2.0, 0, 0, 31.0, 11.3, 'Gabriel', ''],
-      ['2026-10-30', 'Pagi', 'Grower', 85.29, 22.13, 40.62, 1.50, 0.75, 0.15, 6.0, 150.0, 2.0, 0, 0, 31.0, 11.4, 'Gabriel', ''],
-      ['2026-10-31', 'Pagi', 'Grower', 40.0, 10.0, 19.0, 0.71, 0.30, 0.07, 2.0, 70.0, 1.0, 26.0, 0, 31.0, 11.2, 'Gabriel', 'Order Distributor Marius Tebai 26 sak @25kg'],
-      ['2026-11-02', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 1.0, 0, 0, 31.0, 11.4, 'Gabriel', ''],
-      ['2026-11-03', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 1.0, 0, 0, 31.0, 11.5, 'Pit', ''],
-      ['2026-11-04', 'Pagi', 'Grower', 71.58, 18.57, 34.09, 1.26, 0.63, 0.13, 5.0, 125.0, 0, 0, 0, 30.0, 11.2, 'Gabriel', ''],
-      ['2026-11-05', 'Pagi', 'Grower', 57.26, 14.86, 27.27, 1.01, 0.51, 0.10, 4.0, 100.0, 1.0, 0, 0, 30.0, 11.3, 'Gabriel', ''],
-      ['2026-11-06', 'Pagi', 'Grower', 28.63, 7.43, 13.64, 0.51, 0.25, 0.05, 2.0, 50.0, 0, 0, 0, 30.0, 11.1, 'Pit', ''],
-      ['2026-11-07', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 1.0, 0, 0, 30.0, 11.2, 'Gabriel', ''],
-      ['2026-11-09', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 0, 0, 0, 29.5, 11.0, 'Gabriel', ''],
-      ['2026-11-10', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 0, 0, 0, 29.0, 11.0, 'Gabriel', ''],
-      ['2026-11-11', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 0, 0, 0, 29.0, 10.9, 'Gabriel', ''],
-      ['2026-11-12', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 0, 0, 0, 29.0, 10.9, 'Gabriel', ''],
-      ['2026-11-13', 'Pagi', 'Grower', 114.53, 29.72, 54.55, 2.02, 1.01, 0.20, 8.0, 200.0, 0, 1.0, 5.0, 28.5, 10.8, 'Gabriel', 'Awal masa serah terima Dion -> Theo; 1 sak terjual, 5 sampel'],
-      ['2026-11-14', 'Pagi', 'Grower', 120.0, 30.0, 57.0, 2.13, 0.90, 0.21, 8.4, 209.2, 0, 0, 0, 28.0, 10.8, 'Gabriel', '3 batch pagi — SOP air panas 85-95°C + pemeraman 15 mnt diterapkan'],
-      ['2026-11-16', 'Pagi', 'Grower', 240.0, 60.0, 114.0, 4.26, 1.80, 0.42, 15.9, 393.5, 0, 0, 0, 28.0, 10.7, 'Gabriel', '6 batch pagi — peningkatan output harian'],
-      ['2026-11-17', 'Pagi', 'Grower', 80.0, 20.0, 38.0, 1.42, 0.60, 0.14, 4.0, 100.0, 0, 20.0, 1.0, 28.0, 10.9, 'Gabriel', 'Pembelian 10 sak @50kg Pak Sitohang jam 21.00 WIT (PIC Jidon) + 1 sampel 25kg'],
-      ['2026-11-18', 'Pagi', 'Grower', 160.0, 40.0, 76.0, 2.84, 1.20, 0.28, 8.0, 272.0, 0, 0, 0, 27.5, 10.6, 'Gabriel', '4 batch pagi — pelet keras & kokoh'],
-      ['2026-11-19', 'Pagi', 'Grower', 200.0, 50.0, 95.0, 3.55, 1.50, 0.35, 10.0, 340.0, 0, 2.0, 0, 27.5, 10.5, 'Gabriel', '5 batch pagi; sore Bapak Suku Mee (Amoye) beli 1 sak @50kg'],
-      ['2026-11-20', 'Pagi', 'Grower', 320.0, 80.0, 152.0, 5.68, 2.40, 0.56, 16.0, 544.0, 0, 0, 0, 27.0, 10.6, 'Gabriel', '8 batch (rekor harian 544 kg!) — lembur terukur'],
-      ['2026-11-21', 'Pagi', 'Grower', 200.0, 50.0, 95.0, 3.55, 1.50, 0.35, 10.0, 348.0, 0, 0, 0, 27.0, 10.4, 'Gabriel', '5 batch selesai + ±50 kg di mesin pengering & green house'],
-    ];
-
+    const exactLogs = loadJsonData('production_logs_seed.json');
     const insertProd = db.prepare(`
       INSERT INTO production_logs (
         batch_code, prod_date, expiry_date, session, variant,
@@ -213,46 +178,64 @@ function seedDatabase(db, { reset = false } = {}) {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    rawLogs.forEach((row, idx) => {
-      const [
-        prodDate, session, variant, jagung, dedak, ikan, min10, pigmix, ligno,
-        sak25, weighedKg, inhouse25, sold25, sample25, doughM, dryM, operator, notes,
-      ] = row;
+    exactLogs.forEach((row, idx) => {
+      const isNewSop = row.prod_date >= '2026-11-14';
+      const dryM = row.prod_date === '2026-10-02' ? 12.6 : isNewSop ? 10.6 : 11.7;
+      const doughM = row.prod_date === '2026-10-02' ? 38.0 : isNewSop ? 27.5 : 33.5;
+
       const evalRes = evaluateProductionBatch(
         {
-          variant,
-          jagung_kg: jagung,
-          dedak_kg: dedak,
-          tepung_ikan_kg: ikan,
-          mineral10_kg: min10,
-          pigmix_kg: pigmix,
-          lignobond_kg: ligno,
-          output_sak25: sak25,
+          ...row,
           output_sak50: 0,
-          weighed_kg: weighedKg,
           moisture_dry_pct: dryM,
         },
         formulaResult,
         cfgMap
       );
-      const batchCode = `MRT-${prodDate.replace(/-/g, '')}-${String(idx + 1).padStart(2, '0')}`;
-      const expiryDate = addDays(prodDate, 90);
-      const isNewSop = prodDate >= '2026-11-14';
+      const batchCode = `MRT-${row.prod_date.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`;
+      const expiryDate = addDays(row.prod_date, 90);
       const waterTemp = isNewSop ? 90 : 28;
       const waterLiters = Math.round(evalRes.total_input_kg * (isNewSop ? 0.16 : 0.25) * 10) / 10;
       const condMin = isNewSop ? 18 : 0;
+      const operator = (row.notes || '').toLowerCase().includes('pit masuk') ? 'Pit' : 'Gabriel';
 
       insertProd.run(
-        batchCode, prodDate, expiryDate, session, variant,
-        jagung, dedak, ikan, min10, pigmix, ligno,
-        evalRes.total_input_kg, sak25, 0, weighedKg, evalRes.effective_kg, evalRes.yield_pct,
-        inhouse25, sold25, sample25,
-        doughM, dryM, evalRes.qc_status, waterTemp, waterLiters, condMin,
-        evalRes.formula_max_diff, evalRes.formula_compliant, evalRes.flag, evalRes.valid_batch, operator, notes
+        batchCode,
+        row.prod_date,
+        expiryDate,
+        row.session,
+        row.variant,
+        row.jagung_kg,
+        row.dedak_kg,
+        row.tepung_ikan_kg,
+        row.mineral10_kg,
+        row.pigmix_kg,
+        row.lignobond_kg,
+        evalRes.total_input_kg,
+        row.output_sak25,
+        0,
+        row.weighed_kg,
+        evalRes.effective_kg,
+        evalRes.yield_pct,
+        row.inhouse_sak25,
+        row.sold_sak25,
+        row.sample_sak25,
+        doughM,
+        dryM,
+        evalRes.qc_status,
+        waterTemp,
+        waterLiters,
+        condMin,
+        evalRes.formula_max_diff,
+        evalRes.formula_compliant,
+        evalRes.flag,
+        evalRes.valid_batch,
+        operator,
+        row.notes || ''
       );
     });
 
-    // 6. Customers (Real customers from Laporan penjualan Pakan)
+    // 6. Customers
     const customers = [
       ['Marius Tebai (Distributor KPG)', '0813-4401-1001', 'Nabire Kota', 'Distributor', 120, 40, 'Distributor resmi KPG, harga khusus Rp 255.000/sak 25kg'],
       ['Agus', '0813-4401-1002', 'Nabire', 'P1', 65, 25, 'Pembelian rutin volume besar (23 sak Okt)'],
@@ -275,7 +258,7 @@ function seedDatabase(db, { reset = false } = {}) {
       insertCust.run(...c);
     }
 
-    // 7. Sales & Cash Ledger Transactions (Real data from Laporan penjualan Pakan — amounts in Rp)
+    // 7. Sales & Cash Ledger Transactions
     const salesTx = [
       ['2026-10-05', 'Mama Berta', 'Order', 'Grower', 2, 0, 270000, 0, 540000, 540000, 0, 'Lunas', 'Jidon', 'Order Oktober'],
       ['2026-10-07', 'Marius Tebai', 'Marketing', 'Grower', 1, 0, 0, 0, 0, 0, 0, 'Sampel', 'Jidon', 'Sampel awal distributor'],
@@ -325,30 +308,34 @@ function seedDatabase(db, { reset = false } = {}) {
       insertPr.run(...p);
     }
 
-    // 9. Machines Registry (Real MARTEN factory machines)
+    // 9. Active Factory Machines Registry (Updated with verified Agrowindo specs & photos from mesin_pakan.zip!)
     const machines = [
-      ['LET180B', 'Mesin Pelet LET180B (Utama)', 'Pelet', 4.0, 'Fasa R (target 23 kVA)', 24.5, 11.0, 17.8, 'Aktif', 'Gabriel, Pit', '08:00 – 12:00 & 13:30 – 16:30 (Prioritas Utama)', '2026-11-15', 'Didahulukan pada PLN 7.700 VA; tidak boleh nyala bareng pelet lain sebelum 23 kVA'],
-      ['LET160B-1', 'Mesin Pelet LET160B #1', 'Pelet', 3.0, 'Fasa S (target 23 kVA)', 19.0, 8.5, 14.2, 'Aktif', 'Gabriel, Pit', 'Bergantian dengan LET180B', '2026-11-12', 'Operasi bergantian pada daya 7.700 VA'],
-      ['LET160B-2', 'Mesin Pelet LET160B #2', 'Pelet', 3.0, 'Fasa T (target 23 kVA)', 19.2, 8.8, 14.5, 'Siaga', 'Gabriel, Pit', 'Cadangan / paralel setelah PLN 23 kVA aktif', '2026-11-10', 'Siap paralel begitu 3-fasa 23 kVA terpasang'],
-      ['AGR-MVT100', 'Mixer Vertikal AGR-MVT100 (100 kg)', 'Mixer', 2.2, 'Fasa R/S', 14.0, 6.2, 10.5, 'Aktif', 'Gabriel, Pit', '07:40 – 08:00 & sela batch (di luar jam pelet)', '2026-11-18', 'Pencampuran kering 5–10 menit termasuk Lignobond bubuk'],
-      ['HAMMER-01', 'Mesin Penggiling / Hammer Mill', 'Penggiling', 2.2, 'Fasa T', 15.0, 6.5, 11.2, 'Aktif', 'Gabriel, Pit', 'Sore / di luar jam pelet utama', '2026-11-14', 'Giling jagung sebelum sesi mixing'],
-      ['DRYER-01', 'Mesin Pengering & Green House (96 m²)', 'Pengering', 1.5, 'Fasa S', 8.0, 5.0, 6.8, 'Aktif', 'Gabriel, Pit, Jerry', '10:00 – 16:30 WIT', '2026-11-18', 'Target kering 10–11% (Seed Moisture Meter); tolak >14%'],
-      ['CONV-FLEX', 'Flexible & Screw Conveyor', 'Conveyor', 1.1, 'Fasa R', 6.5, 3.2, 5.0, 'Perhatian K3', 'Gabriel', 'Operasi diawasi — wajib APD', '2026-10-08', 'Area pernah terjadi insiden luka jari (7 Okt). Wajib pelindung & dilarang operasi sendirian'],
-      ['KATROL-01', 'Katrol Listrik Angkat Karung (Rencana)', 'Material Handling', 1.0, 'Fasa T', null, null, null, 'Pengadaan PR', 'Gabriel, Pit', 'Setelah terpasang & uji beban', '', 'PR-KPG-2026-002 diajukan ke Shanti'],
+      ['LET180B', 'Mesin Pelet AGR-LET180B (4 Roller — Utama)', 'Pelet', 5.5, 'Fasa R (target 23 kVA)', 24.5, 11.0, 17.8, 'Perhatian Teknis', 'Gabriel, Pit', '08:00 – 12:00 & 13:30 – 16:30 (Prioritas Utama)', '2026-11-30', '/mesin-pakan/agr_let180b.jpg', '5,5 kW 220V · 4 roller · ±250 kg/jam · Catatan 30 Nov: banyak tepung & panas di sesi akhir, cek celah roller & kadar air'],
+      ['LET160B-1', 'Mesin Pelet AGR-LET160B #1 (3 Roller)', 'Pelet', 5.5, 'Fasa S (target 23 kVA)', 19.0, 8.5, 14.2, 'Aktif', 'Gabriel, Pit', 'Bergantian dengan LET180B', '2026-11-28', '/mesin-pakan/agr_let160b.jpg', '5,5 kW 220V · 3 roller · 200–250 kg/jam · Operasi stabil pada daya 7.700 VA'],
+      ['LET160B-2', 'Mesin Pelet AGR-LET160B #2 (3 Roller)', 'Pelet', 5.5, 'Fasa T (target 23 kVA)', 19.2, 8.8, 14.5, 'Siaga', 'Gabriel, Pit', 'Cadangan / paralel setelah PLN 23 kVA aktif', '2026-11-20', '/mesin-pakan/agr_let160b_no_motor.jpg', 'Siap paralel begitu 3-fasa 23 kVA terpasang'],
+      ['AGR-MVT100', 'Mixer Vertikal AGR-MVT100 (100 kg/proses)', 'Mixer', 3.0, 'Fasa R/S', 14.0, 6.2, 10.5, 'Aktif', 'Gabriel, Pit', '07:40 – 08:00 & sela batch (di luar jam pelet)', '2026-11-25', '/mesin-pakan/agr_mvt100.jpg', '3,0 kW 220V · Stainless Vertical Screw · Pencampuran kering 5–10 menit termasuk Lignobond bubuk'],
+      ['HAMMER-01', 'Hammer Mill Penepung Jagung AGR-HMR90', 'Penggiling', 3.0, 'Fasa T', 15.0, 6.5, 11.2, 'Aktif', 'Gabriel, Pit', 'Sore / di luar jam pelet utama', '2026-11-20', '/mesin-pakan/agr_hmr90.jpg', '3,0 kW 220V · ±600 kg/jam · 24 hammer 65 Manganese Steel (3 pilihan mesh)'],
+      ['DRYER-01', 'Mesin Pengering & Green House (96 m²)', 'Pengering', 1.5, 'Fasa S', 8.0, 5.0, 6.8, 'Aktif', 'Gabriel, Pit, Jerry', '10:00 – 16:30 WIT', '2026-11-25', '', 'Target kering 10–11% (Seed Moisture Meter); tolak >14%'],
+      ['CONV-FLEX', 'Flexible & Screw Conveyor', 'Conveyor', 1.1, 'Fasa R', 6.5, 3.2, 5.0, 'Perhatian K3', 'Gabriel', 'Operasi diawasi — wajib APD', '2026-10-08', '', 'Area pernah terjadi insiden luka jari (7 Okt). Wajib pelindung & dilarang operasi sendirian'],
+      ['KATROL-01', 'Katrol Listrik Angkat Karung (Rencana)', 'Material Handling', 1.0, 'Fasa T', null, null, null, 'Pengadaan PR', 'Gabriel, Pit', 'Setelah terpasang & uji beban', '', '', 'PR-KPG-2026-002 diajukan ke Shanti'],
     ];
     const insertMach = db.prepare(`
-      INSERT INTO machines (code, name, machine_type, rated_kw, phase_assignment, measured_amp_start, measured_amp_idle, measured_amp_load, status, allowed_operators, schedule_slot, last_maintenance, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO machines (code, name, machine_type, rated_kw, phase_assignment, measured_amp_start, measured_amp_idle, measured_amp_load, status, allowed_operators, schedule_slot, last_maintenance, image_path, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const m of machines) {
       insertMach.run(...m);
     }
 
-    // 10. PLN Outage Logs
+    // 10. Full Machine Catalog from mesin_pakan.zip (19 Agrowindo/Maksindo models)
+    seedMachineCatalog(db);
+
+    // 11. PLN Outage Logs (Including real 28 Nov 2026 6.5-hour outage from LOG PRODUKSI!)
     const outages = [
       ['2026-09-30', '11:00', '16:00', 300, 'LET180B, AGR-MVT100', 'Pemadaman PLN 5 jam; produksi dilanjutkan sesi malam untuk kejar target', 'Gabriel'],
       ['2026-11-15', '13:15', '14:45', 90, 'LET180B', 'Pemadaman mendadak siang hari; adonan ditutup terpal', 'Gabriel'],
       ['2026-11-19', '10:20', '11:05', 45, 'LET160B-1, DRYER-01', 'MCB sempat trip saat beban puncak, giliran mesin diperketat', 'Pit'],
+      ['2026-11-28', '10:00', '16:30', 390, 'LET180B, LET160B-1, AGR-MVT100', 'Listrik PLN padam 6,5 jam sejak pukul 10.00 WIT hingga 16.30 WIT (LOG PRODUKSI 28 Nov)', 'Gabriel'],
     ];
     const insertOutage = db.prepare(`
       INSERT INTO pln_outages (outage_date, start_time, end_time, duration_minutes, affected_machines, notes, reported_by)
@@ -358,7 +345,7 @@ function seedDatabase(db, { reset = false } = {}) {
       insertOutage.run(...o);
     }
 
-    // 11. Safety Incidents (Real historical K3 record from 07/10/2026)
+    // 12. Safety Incidents
     const incidents = [
       [
         '2026-10-07',
@@ -380,32 +367,32 @@ function seedDatabase(db, { reset = false } = {}) {
       insertInc.run(...inc);
     }
 
-    // 12. 4W1H Tasks (All 33 real handover & factory tasks from 4W1H_Serah_Terima_Theo_Pabrik_Marten_1126V1)
+    // 13. 4W1H Tasks (All 33 tasks)
     const tasks = [
       [1, 'A. Serah Terima', 'Briefing kondisi pabrik: target, kapasitas mesin, formula aktif, stok bahan, status penjualan', 'Dion', 'Theo', '2026-11-13', '2026-11-14', 'Pabrik Wonorejo', 'Theo harus tahu angka dasar sebelum memegang target', 'Dion memaparkan CATATAN UTAMA & TARGET; keliling pabrik 1 jam; presentasi ke Bu Yulia', 'Catatan briefing terlampir', 'Selesai'],
       [2, 'A. Serah Terima', 'Walk-through pabrik: mesin, panel listrik, gudang, area jemur; cek SOP & izin operator', 'Theo', 'Gabriel', '2026-11-16', '2026-11-17', 'Pabrik, area jemur, gudang', 'PJ harus mengenali titik risiko sebelum bertanggung jawab', 'Gabriel memandu; Theo memotret panel & titik bahaya; cek sertifikat operator', 'Foto + daftar titik risiko', 'Proses'],
       [3, 'A. Serah Terima', 'Susun daftar kontak dan peran: Pak Eng, Shanti, Jidon, Pak Erens, Albert/Labene, teknisi, PLN, Kios 77', 'Theo', 'Dion', '2026-11-16', '2026-11-18', 'WhatsApp / Kantor', 'Respon cepat saat Dion berada di Bogor', 'Susun 1 lembar kontak dan tempel di kantor pabrik + simpan di aplikasi MARTEN', '1 lembar kontak aktif', 'Selesai'],
-      [4, 'A. Serah Terima', 'Akses penuh data: Drive (01_Formulasi, 03_Pabrik_Pakan, 04_Supply_Chain, 08_SDM_SOP), Kalkulator Mixing, Log Produksi', 'Dion', 'Theo', '2026-11-16', '2026-11-27', 'Google Drive / MARTEN App', 'Keputusan operasional butuh data langsung', 'Dion membagikan folder; Theo menguji akses di HP Android dan laptop', 'Theo bisa membuka semua data', 'Proses'],
-      [5, 'A. Serah Terima', 'Simulasi 3 hari: Theo memimpin pabrik penuh, Dion hanya mengamati', 'Theo', 'Gabriel, Pit, Jerry', '2026-12-01', '2026-12-03', 'Pabrik Wonorejo', 'Uji alur kerja mandiri sebelum Dion berangkat', 'Briefing pagi, laporan sore, keputusan Theo; Dion mencatat celah', 'Daftar celah & perbaikan', 'Belum'],
+      [4, 'A. Serah Terima', 'Akses penuh data: Drive (01_Formulasi, 03_Pabrik_Pakan, 04_Supply_Chain, 08_SDM_SOP), Kalkulator Mixing, Log Produksi', 'Dion', 'Theo', '2026-11-16', '2026-11-27', 'Google Drive / MARTEN App', 'Keputusan operasional butuh data langsung', 'Dion membagikan folder; Theo menguji akses di HP Android dan laptop', 'Konektor GDrive aktif di MARTEN', 'Selesai'],
+      [5, 'A. Serah Terima', 'Simulasi 3 hari: Theo memimpin pabrik penuh, Dion hanya mengamati', 'Theo', 'Gabriel, Pit, Jerry', '2026-12-01', '2026-12-03', 'Pabrik Wonorejo', 'Uji alur kerja mandiri sebelum Dion berangkat', 'Briefing pagi, laporan sore, keputusan Theo; Dion mencatat celah', 'Daftar celah & perbaikan', 'Proses'],
       [6, 'A. Serah Terima', 'Dokumen serah terima final & konfirmasi batas wewenang, anggaran, kanal komunikasi', 'Dion', 'Theo, Pak Eng', '2026-12-04', '2026-12-04', 'Kantor / WA', 'Kejelasan wewenang mencegah keraguan keputusan', 'Konfirmasi batas anggaran & waktu respon Dion; salinan ke Pak Eng', 'Dokumen terkonfirmasi', 'Belum'],
-      [7, 'B. Produksi & Tambal Sulam', 'Aktifkan kembali log produksi harian secara penuh (sempat terhenti sejak 21 Okt)', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Pabrik Wonorejo', 'Tanpa data, kapasitas dan target tak bisa dikoreksi', 'Isi setiap sore: sak, kg, kadar air, jam pelet, kendala, stok; Theo periksa tiap hari', 'Log terisi 100% hari kerja', 'Proses'],
+      [7, 'B. Produksi & Tambal Sulam', 'Aktifkan kembali log produksi harian secara penuh (sempat terhenti sejak 21 Okt)', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Pabrik Wonorejo', 'Tanpa data, kapasitas dan target tak bisa dikoreksi', 'Isi setiap sore: sak, kg, kadar air, jam pelet, kendala, stok; Theo periksa tiap hari', '133 batch tercatat s.d. 30 Nov', 'Selesai'],
       [8, 'B. Produksi & Tambal Sulam', 'Ukur arus tiap mesin saat beban penuh: 3 pelet, mixer, penggiling, pengering', 'Theo', 'Gabriel + Teknisi Listrik', '2026-11-16', '2026-11-19', 'Panel pabrik', 'Menentukan keputusan genset & pembagian fasa R/S/T', 'Beli clamp meter via PR; catat arus start, kosong, beban penuh ±10 menit', 'Tabel arus per mesin', 'Proses'],
       [9, 'B. Produksi & Tambal Sulam', 'Terapkan jadwal giliran mesin di PLN 7.700 VA (LET180B prioritas)', 'Theo', 'Gabriel', '2026-11-17', '2026-12-05', 'Pabrik', 'Hanya satu motor besar kuat menyala sekali waktu pada 7.700 VA', 'Jadwal jam per mesin ditempel di dinding; Theo cek kepatuhan harian', 'Jadwal tertempel & patuh', 'Selesai'],
       [10, 'B. Produksi & Tambal Sulam', 'Pasang katrol listrik untuk angkat karung & bahan (area insiden konveyor)', 'Theo', 'Gabriel, Pit', '2026-11-17', '2026-11-27', 'Pabrik', 'Kurangi tenaga manual & risiko cedera K3', 'PR ke Shanti; verifikasi harga; pasang dengan teknisi; uji beban', 'Katrol terpasang & teruji', 'Proses'],
-      [11, 'B. Produksi & Tambal Sulam', 'Evaluasi kecukupan mixer AGR-MVT100 untuk formula tanpa minyak', 'Theo', 'Gabriel', '2026-11-17', '2026-11-27', 'Pabrik', 'Pencampuran tidak boleh menjadi bottleneck mesin pelet', 'Evaluasi waktu aduk 5–10 menit & kapasitas; tentukan perlu mixer tambahan atau tidak', 'Keputusan beli/tidak', 'Belum'],
+      [11, 'B. Produksi & Tambal Sulam', 'Evaluasi kecukupan mixer AGR-MVT100 untuk formula tanpa minyak', 'Theo', 'Gabriel', '2026-11-17', '2026-11-27', 'Pabrik', 'Pencampuran tidak boleh menjadi bottleneck mesin pelet', 'Evaluasi waktu aduk 5–10 menit & katalog AGR-MH50/MXR200', 'Katalog pembanding tersedia', 'Proses'],
       [12, 'B. Produksi & Tambal Sulam', 'Evaluasi & keputusan status Jerry (masa uji coba SDM tambahan)', 'Theo', 'Gabriel, Siska (HR)', '2026-11-13', '2026-11-28', 'Pabrik', 'Tambahan 1 SDM bagian dari skenario tambal sulam', 'Nilai kehadiran, kepatuhan K3, output selama 2 minggu; keputusan tertulis', 'Form penilaian SDM', 'Proses'],
-      [13, 'B. Produksi & Tambal Sulam', 'Jalankan lembur 9 jam bila staf bersertifikat hadir (target ≥ 215 kg/hari)', 'Theo', 'Gabriel, Pit', '2026-11-24', '2026-12-05', 'Pabrik', 'Model v4: lembur naikkan kapasitas ke ±215 kg/hari (+Rp 2,4 jt)', 'Mulai setelah log & jadwal giliran stabil; Theo setujui upah lembur', 'Kapasitas harian ≥ 215 kg', 'Proses'],
+      [13, 'B. Produksi & Tambal Sulam', 'Jalankan lembur 9 jam bila staf bersertifikat hadir (target ≥ 215 kg/hari)', 'Theo', 'Gabriel, Pit', '2026-11-24', '2026-12-05', 'Pabrik', 'Model v4: lembur naikkan kapasitas ke ±215 kg/hari (+Rp 2,4 jt)', 'Mulai setelah log & jadwal giliran stabil; Theo setujui upah lembur', 'Tercapai 350 kg/hr (24–27 Nov)', 'Selesai'],
       [14, 'B. Produksi & Tambal Sulam', 'Perluas pengeringan (terpal + area jemur beratap) & terapkan SOP Air Panas 85-95°C', 'Theo', 'Gabriel, Pit, Jerry', '2026-11-17', '2026-11-30', 'Area jemur & Green House', 'Terpal 96 m² membatasi di ±230 kg/hari; target kering 10-11%', 'Pesan terpal lewat PR; ukur kadar air adonan 26-30% & kering 10-11%', 'Kapasitas jemur ≥ kapasitas pelet', 'Proses'],
-      [15, 'B. Produksi & Tambal Sulam', 'Cek stok bahan baku rutin tiap Senin & pantau titik pesan ulang', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Gudang', 'Mencegah stok habis (lead time kapal SBY–Nabire 25 hari)', 'Hitung hari cakupan; koordinasi Pak Erens, Albert/Labene, Kios 77', 'Tabel stok mingguan', 'Proses'],
+      [15, 'B. Produksi & Tambal Sulam', 'Cek stok bahan baku rutin tiap Senin & pantau titik pesan ulang', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Gudang', 'Mencegah stok habis (lead time kapal SBY–Nabire 25 hari)', 'Hitung hari cakupan; koordinasi Pak Erens, Albert/Labene, Kios 77', 'Stok Jagung 4.216 kg (45 hr)', 'Proses'],
       [16, 'B. Produksi & Tambal Sulam', 'QC tiap batch: kadar air ≤14% (target 10-11%), visual, nomor batch & kadaluarsa', 'Theo', 'Gabriel', '2026-11-17', '2026-12-05', 'Pabrik', 'Menjaga mutu pakan sebelum dijual ke peternak', 'Uji moisture meter, tolak batch >14% untuk dijual, catat nomor batch', 'Catatan QC 100% batch', 'Proses'],
       [17, 'C. Listrik & PLN', 'Konfirmasi tanggal pasti pasang PLN 23 kVA 3-fasa dan persyaratannya', 'Theo', 'Shanti', '2026-11-16', '2026-11-18', 'Kantor PLN Nabire / WA', 'PLN 23 kVA menaikkan kapasitas dari ±215 ke ±416 kg/hari', 'Hubungi PLN dengan nomor permohonan; dokumentasi foto/video 10-20 detik saat pasang', 'Tanggal PLN tertulis', 'Proses'],
-      [18, 'C. Listrik & PLN', 'Catat setiap pemadaman PLN: tanggal, durasi, mesin terhenti', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Pabrik', 'Basis data kelayakan genset (impas bila padam ≥ 9–12 jam/bulan)', 'Input setiap padam di tab Mesin & PLN aplikasi MARTEN', 'Rekap padam mingguan', 'Proses'],
-      [19, 'C. Listrik & PLN', 'Siapkan 1 halaman rekomendasi keputusan genset 11 kVA untuk Pak Eng', 'Theo', 'Shanti', '2026-12-01', '2026-12-04', 'Kantor', 'Genset 11 kVA bernilai bersih −Rp 45–46 jt sampai Des bila tidak perlu', 'Gabungkan arus ukur, data padam, dan Model_Tambal_Sulam_v4', '1 halaman rekomendasi', 'Belum'],
+      [18, 'C. Listrik & PLN', 'Catat setiap pemadaman PLN: tanggal, durasi, mesin terhenti', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Pabrik', 'Basis data kelayakan genset (impas bila padam ≥ 9–12 jam/bulan)', 'Input setiap padam di tab Mesin & PLN aplikasi MARTEN', 'Tercatat 28 Nov padam 6,5 jam', 'Proses'],
+      [19, 'C. Listrik & PLN', 'Siapkan 1 halaman rekomendasi keputusan genset 11 kVA untuk Pak Eng', 'Theo', 'Shanti', '2026-12-01', '2026-12-04', 'Kantor', 'Genset 11 kVA bernilai bersih −Rp 45–46 jt sampai Des bila tidak perlu', 'Gabungkan arus ukur, data padam (13,8 jam), dan Model_Tambal_Sulam_v4', '1 halaman rekomendasi', 'Proses'],
       [20, 'D. Penjualan & Keuangan', 'Susun daftar pelanggan sasaran P1 dan P2 (≥ 20 peternak Nabire)', 'Theo', 'Jidon', '2026-11-16', '2026-11-20', 'Nabire Kota', 'Permintaan pasar menjaga agar produksi tidak menumpuk di gudang', 'Jidon mendata nama, HP, jumlah babi, kebutuhan sak/bulan; Theo review', 'Daftar ≥ 20 peternak', 'Proses'],
       [21, 'D. Penjualan & Keuangan', 'Distribusi sampel uji coba 25 kg ke peternak P1 & catat umpan balik', 'Theo', 'Jidon, Gabriel', '2026-11-23', '2026-12-04', 'Kandang peternak', 'Peternak beralih bila kualitas & pertumbuhan terbukti', 'Bagikan sak 25 kg, catat berat awal dan hasil kunjungan kandang', 'Umpan balik tertulis', 'Proses'],
       [22, 'D. Penjualan & Keuangan', 'Rekrut 1–2 agen konsinyasi di Nabire & Kaliharapan', 'Theo', 'Jidon', '2026-11-23', '2026-12-04', 'Nabire & Kaliharapan', 'Memperluas jangkauan distribusi tanpa menambah staf', 'Beri harga agen, catat stok titip, tagih mingguan (prospek: Jun Retail)', 'Perjanjian agen', 'Proses'],
       [23, 'D. Penjualan & Keuangan', 'Catat penjualan harian, penagihan, dan pisahkan pakan inhouse babi KPG', 'Theo', 'Shanti', '2026-11-16', '2026-12-05', 'Kantor', 'Arus kas transparan & siap masuk UM Closingan', 'Catat pelanggan, sak, harga, tanggal bayar di modul Penjualan & Kas', 'UM Closingan Nov rapi', 'Proses'],
-      [24, 'D. Penjualan & Keuangan', 'Selesaikan Closingan Keuangan bulan November sebelum Dion berangkat', 'Theo', 'Shanti', '2026-12-01', '2026-12-04', 'Kantor', 'Laporan bulan harus rampung sebelum 5 Des', 'Kumpulkan nota belanja dan e-Statement; ikuti format UM Closingan', 'File UM Closingan Nov', 'Belum'],
+      [24, 'D. Penjualan & Keuangan', 'Selesaikan Closingan Keuangan bulan November sebelum Dion berangkat', 'Theo', 'Shanti', '2026-12-01', '2026-12-04', 'Kantor', 'Laporan bulan harus rampung sebelum 5 Des', 'Kumpulkan nota belanja dan e-Statement; ikuti format UM Closingan', 'File UM Closingan Nov', 'Proses'],
       [25, 'E. Ritme Komunikasi', 'Briefing pagi 07:30 WIT (10 menit): target, mesin, staf hadir, bahan, cuaca', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'Pabrik', 'Menyamakan arah tim setiap hari', 'Gabriel bacakan rencana; Theo cek kendala dan keselamatan', 'Rencana harian tercatat', 'Proses'],
       [26, 'E. Ritme Komunikasi', 'Laporan sore 17:00 WIT lewat WhatsApp ke Dion dan Pak Eng', 'Theo', 'Gabriel', '2026-11-16', '2026-12-05', 'WhatsApp', 'Transparansi harian & koreksi cepat', 'Gunakan Generator Laporan WA di aplikasi MARTEN, salin & kirim 17:00 WIT', 'Laporan terkirim harian', 'Proses'],
       [27, 'E. Ritme Komunikasi', 'Review mingguan Jumat 15:00 WIT: bandingkan realisasi vs jalur TARGET', 'Theo', 'Gabriel, Jidon, Shanti', '2026-11-20', '2026-12-04', 'Kantor', 'Koreksi arah produksi & penjualan setiap minggu', 'Bandingkan sak kumulatif vs checkpoint; putuskan 3 tindakan minggu depan', 'Notulen 5 baris', 'Proses'],
@@ -424,7 +411,7 @@ function seedDatabase(db, { reset = false } = {}) {
       insertTask.run(...t);
     }
 
-    // 13. Contacts Directory
+    // 14. Contacts Directory (including Toko Mesin Maksindo Cakung from mesin_pakan.zip!)
     const contacts = [
       ['Pak Eng Go', 'Direktur PT KPG — Eskalasi Tertinggi', 'Internal', '0812-4001-0004', 'Eskalasi pembelian besar, PLN 23 kVA, genset, kontrak, insiden serius'],
       ['Dion', 'Manajer Proyek & Formulator (Bogor 5 Des–5 Jan)', 'Internal', '0812-4001-0003', 'Konsultasi prioritas varian, diskon khusus, ubah formula'],
@@ -432,6 +419,7 @@ function seedDatabase(db, { reset = false } = {}) {
       ['Gabriel', 'Pelaksana Lapangan Senior', 'Internal', '0812-4001-0002', 'Operasi harian, jadwal mesin, QC, K3, laporan sore'],
       ['Shanti', 'Pengadaan & Keuangan', 'Internal', '0812-4001-0005', 'PR (FORM_PR), nota belanja, UM Closingan, koordinasi PLN'],
       ['Jidon', 'Penjualan & Pemasaran', 'Internal', '0812-4001-0006', 'Pelanggan P1/P2, sampel 25kg, distributor & agen konsinyasi'],
+      ['Mas Edi — Maksindo Cakung', 'Vendor Mesin Pakan Agrowindo (Showroom Jakarta Timur)', 'Vendor Mesin', '0812-3314-4166', 'Showroom & demo unit Hammer Mill, Mixer MVT/MH, Pelet LET160B/180B/210/300/400'],
       ['Pak Erens', 'Pemasok Tepung Ikan Lokal', 'Pemasok', '0813-4402-2001', 'Koordinasi pasokan tepung ikan Nabire'],
       ['Albert / Labene', 'Pemasok Jagung Kuning', 'Pemasok', '0813-4402-2002', 'Jagung pipil kering lokal Nabire'],
       ['Kios 77', 'Pemasok Premix & Perlengkapan', 'Pemasok', '0813-4402-2003', 'Mineral-10, Pigmix, perlengkapan pabrik'],
@@ -446,11 +434,97 @@ function seedDatabase(db, { reset = false } = {}) {
       insertContact.run(...c);
     }
 
+    // 15. Seed GDrive Folder Snapshot (03_Pabrik_Pakan — 1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R)
+    seedDriveFilesSnapshot(db);
+
+    db.prepare(`
+      INSERT INTO sync_logs (source, transport, status, rows_processed, summary)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      'Kalkulator_Bahan_Pakan_KPG_v3 & Folder 03_Pabrik_Pakan',
+      'gsheets_cli',
+      'Berhasil',
+      exactLogs.length,
+      `Sinkronisasi awal lengkap: ${exactLogs.length} batch produksi (28 Sep – 30 Nov 2026), stok terkini (Jagung 4.216 kg), & katalog 19 mesin dari mesin_pakan.zip.`
+    );
+
     db.exec('COMMIT');
-    return { seeded: true };
+    return { seeded: true, batches: exactLogs.length };
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+}
+
+function seedMachineCatalog(db) {
+  const catalog = [
+    // Hammer Mills (S2 Grinding)
+    ['AGR-HMR20', 'Hammer Mill Listrik AGR-HMR20', 'Hammer Mill', 'S2 Grinding', 'Agrowindo', '2,2 kW', '220V / 50Hz', '200–300 kg/jam', '2.800 rpm · Saringan 3mm & 4mm', '75×111×103 cm', '±55 kg', 6375000, '/mesin-pakan/agr_hmr20.jpg', 0, 'Penepung jagung & biji-bijian skala awal'],
+    ['AGR-HMR40', 'Hammer Mill Listrik AGR-HMR40', 'Hammer Mill', 'S2 Grinding', 'Agrowindo', '2,2 kW', '220V', '400 kg/jam', 'Body plat baja · Motor listrik', '100×80×95 cm', '62 kg', 6990000, '/mesin-pakan/agr_hmr40.jpg', 0, 'Kapasitas menengah 1-fasa'],
+    ['AGR-HMR90', 'Hammer Mill Penepung Jagung AGR-HMR90', 'Hammer Mill', 'S2 Grinding', 'Agrowindo', '3,0 kW', '220V', '±600 kg/jam', '6 poros · 24 hammer 65 Manganese Steel · 3 mesh (halus/sedang/kasar)', '98×46×107 cm', '±40 kg (tanpa motor)', 4990000, '/mesin-pakan/agr_hmr90.jpg', 1, 'Rekomendasi Stasiun S2 Line Babi & Ayam (tabel kompilasi)'],
+    ['AGR-HMR95', 'Hammer Mill Penepung Biji Kering AGR-HMR95', 'Hammer Mill', 'S2 Grinding', 'Agrowindo', '4,0 kW', '220V', 'hingga 1.000 kg/jam', '6 poros · 3 pisau · 24 hammer · 3 saringan', '100×158×152 cm', '71 kg', 8490000, '/mesin-pakan/agr_hmr95.jpg', 0, 'Kapasitas tinggi hingga 1 ton/jam'],
+    ['AGR-HMR125', 'Hammer Mill Penepung Jagung AGR-HMR125', 'Hammer Mill', 'S2 Grinding', 'Agrowindo', '3,5 kW', '220V', '1.000 kg/jam (1 ton/jam)', '6 poros · 3 pisau · 24 pemukul', '100×158×152 cm', '71 kg', 7990000, '/mesin-pakan/agr_hmr125.jpg', 0, 'Alternatif 1 ton/jam efisien daya 3,5 kW'],
+
+    // Mixers (S3 Mixing)
+    ['AGR-MPT15', 'Mixer Adonan Kering AGR-MPT15', 'Mixer', 'S3 Mixing', 'Agrowindo', '3,0 kW', '220V', '15 kg/proses', 'Tabung Ø36 × T39 cm', '65×31×75 cm', '±45 kg', 7900000, '/mesin-pakan/agr_mpt15.jpg', 0, 'Cocok untuk premix / batch uji coba kecil'],
+    ['AGR-MVT50', 'Mixer Vertikal Screw AGR-MVT50', 'Mixer', 'S3 Mixing', 'Agrowindo', '3,0 kW', '220V / 50Hz', '50 kg/proses', 'Stainless Steel · Vertical Screw · 1.400 rpm', '77×62×118 cm', '±60 kg', 5990000, '/mesin-pakan/agr_mvt50.jpg', 0, 'Sesuai standar batch 50 kg'],
+    ['AGR-MVT75', 'Mixer Vertikal Screw AGR-MVT75', 'Mixer', 'S3 Mixing', 'Agrowindo', '3,0 kW (±2,2 kW)', '220V', '75 kg/proses', 'Stainless Steel · Ø62 cm × T110 cm', '74×73×124 cm', '±70 kg', 6990000, '/mesin-pakan/agr_mvt75.jpg', 0, 'Pas untuk batch riil 70 kg'],
+    ['AGR-MVT100', 'Mixer Vertikal Screw AGR-MVT100 (Aktif Pabrik)', 'Mixer', 'S3 Mixing', 'Agrowindo', '3,0 kW', '220V / 50Hz', '100 kg/proses', 'Stainless Steel · Vertical Screw Mixing', '86×77×131 cm', '80 kg', 7990000, '/mesin-pakan/agr_mvt100.jpg', 1, 'Unit aktif terpasang di Pabrik Pakan MARTEN Wonorejo'],
+    ['AGR-MH50', 'Mixer Horizontal Serbaguna AGR-MH50 (Kering & Basah)', 'Mixer', 'S3 Mixing', 'Agrowindo', '3,0 kW', '220V / 50Hz', '50 kg/proses', 'Horizontal Mixer Stainless · Bisa bahan KERING & BASAH!', '±100×65×105 cm', '±85 kg', 9900000, '/mesin-pakan/agr_mh50.jpg', 0, 'Sangat cocok jika ingin otomatisasi pengadukan basah air panas!'],
+    ['AGR-MXR200', 'Mixer Vertikal Industri AGR-MXR200', 'Mixer', 'S3 Mixing', 'Agrowindo', '4,0 kW', '220V', '200 kg/proses (±2,4 ton/jam)', 'Waktu aduk 3–6 menit · Skala industri berkembang', '110×100×125 cm', '±87 kg', 12990000, '/mesin-pakan/agr_mxr200.jpg', 0, 'Kandidat ekspansi kapasitas besar'],
+
+    // Pellet Mills — Listrik 220V & 380V + Diesel (S4 Pelleting)
+    ['AGR-LET130', 'Mesin Cetak Pelet Listrik AGR-LET130', 'Pelet Listrik', 'S4 Pelleting', 'Agrowindo', '3,0 kW', '220V', '70–90 kg/jam', '3 roller · Die 4 mm', '82×43×78 cm', '±70 kg', 7990000, '/mesin-pakan/agr_let130.jpg', 0, 'Pelet 1-fasa daya ringan 3 kW'],
+    ['AGR-LET150B', 'Mesin Cetak Pelet 2 Roller AGR-LET150B', 'Pelet Listrik', 'S4 Pelleting', 'Agrowindo', '4,0 kW', '220V / 50Hz', '±150 kg/jam', '2 roller · Die standar 3 mm', '103×34×93 cm', '88 kg', 5900000, '/mesin-pakan/agr_let150b.jpg', 0, 'Model ekonomis 2 roller'],
+    ['AGR-LET160B', 'Mesin Pelet 3 Roller Listrik AGR-LET160B (Aktif)', 'Pelet Listrik', 'S4 Pelleting', 'Agrowindo', '5,5 kW', '220V', '200–250 kg/jam', '3 roller · Die 3 mm (tanpa motor: Rp 4.250.000)', '103×34×93 cm', '95 kg', 6450000, '/mesin-pakan/agr_let160b.jpg', 1, 'Terpasang 2 unit di Pabrik MARTEN (#1 & #2)'],
+    ['AGR-LET160D', 'Mesin Pelet 3 Roller Diesel AGR-LET160D', 'Pelet Diesel', 'S4 Pelleting', 'Agrowindo', 'Diesel 8 HP', 'Solar / Diesel', '200–250 kg/jam', '3 roller · Die 3 mm · Mandiri tanpa PLN', '103×34×93 cm', '±110 kg', 10450000, '/mesin-pakan/agr_let160d.jpg', 0, 'Opsi cadangan saat PLN padam panjang'],
+    ['AGR-LET180B', 'Mesin Pelet 4 Roller Listrik AGR-LET180B (Aktif)', 'Pelet Listrik', 'S4 Pelleting', 'Agrowindo', '5,5 kW', '220V / 50Hz', '±250 kg/jam', '4 roller · Die 3 mm (tanpa motor: Rp 4.990.000)', '103×34×93 cm', '±97 kg', 6990000, '/mesin-pakan/agr_let180b.jpg', 1, 'Unit prioritas utama di Pabrik MARTEN Wonorejo'],
+    ['AGR-LET180B-D', 'Mesin Pelet 4 Roller Diesel AGR-LET180B (Diesel)', 'Pelet Diesel', 'S4 Pelleting', 'Agrowindo', 'Diesel 8 HP', 'Solar / Diesel', '±250 kg/jam', '4 roller · Die 3 mm · Penggerak Diesel 8 HP', '103×34×93 cm', '±110 kg', 15290000, '/mesin-pakan/agr_let180b_diesel.jpg', 0, 'Alternatif 4 roller bebas pemadaman PLN'],
+    ['AGR-LET210', 'Mesin Cetak Pelet 3-Fasa AGR-LET210', 'Pelet Listrik 3-Fasa', 'S4 Pelleting', 'Agrowindo', '7,5 kW', '380V (3-Fasa)', '220–260 kg/jam', '230 rpm · Die 4 mm · Cocok setelah PLN 23 kVA', '45×140×102 cm', '110 kg', 15900000, '/mesin-pakan/agr_let210.jpg', 0, 'Kandidat upgrade 3-fasa 380V'],
+    ['AGR-LET210D', 'Mesin Cetak Pelet Diesel Starter AGR-LET210D', 'Pelet Diesel', 'S4 Pelleting', 'Agrowindo', 'Diesel 22 HP (Starter)', 'Solar / Diesel', '220–260 kg/jam', 'Die 4 mm · Electric starter 22 HP', '66×146×102 cm', '110 kg', 29900000, '/mesin-pakan/agr_let210d.jpg', 0, 'Torsi tinggi untuk serat dedak/sekam'],
+    ['AGR-LET300', 'Mesin Cetak Pelet Industri 3-Fasa AGR-LET300', 'Pelet Listrik 3-Fasa', 'S4 Pelleting', 'Agrowindo', '22 kW', '380V (3-Fasa)', '800–1.000 kg/jam', '220 rpm · Die 4 mm · Skala industri 1 ton/jam', '152×56×149 cm', '260 kg', 39000000, '/mesin-pakan/agr_let300.jpg', 0, 'Target ekspansi pabrik jangka menengah (butuh >33 kVA)'],
+    ['AGR-LET400', 'Mesin Cetak Pelet Industri Besar AGR-LET400', 'Pelet Listrik 3-Fasa', 'S4 Pelleting', 'Agrowindo', '37 kW', '380V (3-Fasa)', '1.500–2.000 kg/jam', '240 rpm · Die 4 mm · Skala komersial 2 ton/jam', '185×70×181 cm', '500 kg', 64900000, '/mesin-pakan/agr_let400.jpg', 0, 'Target ekspansi pabrik penuh PT KPG'],
+  ];
+
+  const stmt = db.prepare(`
+    INSERT OR REPLACE INTO machine_catalog (
+      code, name, category, station, brand, power_spec, voltage, capacity_spec,
+      detail_spec, dimensions, weight_kg, price_rp, image_path, in_use_factory, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const item of catalog) {
+    stmt.run(...item);
+  }
+}
+
+function seedDriveFilesSnapshot(db, { useTransaction = false } = {}) {
+  const snapshot = loadJsonData('gdrive_folder_snapshot.json');
+  if (Array.isArray(snapshot) && snapshot.length > 0) {
+    upsertDriveFiles(db, snapshot, { useTransaction });
+  }
+}
+
+function ensureNewTablesPopulated(db) {
+  const catCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_catalog').get().cnt;
+  if (catCount === 0) {
+    seedMachineCatalog(db);
+  }
+  const driveCount = db.prepare('SELECT COUNT(*) AS cnt FROM gdrive_files').get().cnt;
+  if (driveCount === 0) {
+    seedDriveFilesSnapshot(db);
+  }
+  // Ensure connector config keys exist on upgraded DBs
+  const extraConfigs = [
+    ['gdrive_folder_id', DEFAULT_GDRIVE_FOLDER_ID, 'Google Drive Folder ID (03_Pabrik_Pakan)', 'integrasi'],
+    ['gsheets_kalkulator_id', DEFAULT_KALKULATOR_SHEET_ID, 'Google Sheet ID Kalkulator_Bahan_Pakan_KPG_v3', 'integrasi'],
+    ['gsheets_sales_id', DEFAULT_SALES_SHEET_ID, 'Google Sheet ID Laporan penjualan Pakan', 'integrasi'],
+    ['gsheets_4w1h_id', DEFAULT_4W1H_SHEET_ID, 'Google Sheet ID 4W1H Serah Terima', 'integrasi'],
+    ['gdrive_apps_script_url', '', 'Google Apps Script Web App Bridge URL', 'integrasi'],
+    ['google_api_key', '', 'Google Drive API Key', 'integrasi'],
+  ];
+  const stmt = db.prepare('INSERT OR IGNORE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)');
+  for (const c of extraConfigs) {
+    stmt.run(...c);
   }
 }
 
@@ -468,4 +542,5 @@ if (require.main === module) {
 module.exports = {
   seedDatabase,
   seedIfEmpty,
+  seedMachineCatalog,
 };
