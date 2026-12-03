@@ -23,6 +23,10 @@ const {
   importProductionCsv,
   getConnectorStatus,
 } = require('../services/googleConnector');
+const {
+  getLiveStesContext,
+  generateStesMarkdown,
+} = require('../services/stesService');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -864,6 +868,49 @@ function createApiRouter() {
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
+  });
+
+  // Living STES Documentation (Dokumen 1: Software Engineering Blueprint + Dokumen 2: STES Useful Knowledge Mokyr)
+  router.get('/stes', (_req, res) => {
+    const db = getDb();
+    res.json(getLiveStesContext(db));
+  });
+
+  router.post('/stes/revisions', (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.version || !b.title || !b.changes_summary) {
+      return res.status(400).json({ error: 'Versi, judul, dan ringkasan perubahan STES wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO stes_revisions (version, doc_key, title, changes_summary, author)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(b.version).trim(),
+        b.doc_key || 'ALL',
+        String(b.title).trim(),
+        String(b.changes_summary).trim(),
+        b.author || req.user?.full_name || 'Tim Riset STES PT KPG'
+      );
+    const created = db.prepare('SELECT * FROM stes_revisions WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ revision: created });
+  });
+
+  router.get('/stes/export.md', (req, res) => {
+    const db = getDb();
+    const docKey = String(req.query.doc || 'ALL').toUpperCase();
+    const md = generateStesMarkdown(db, docKey);
+    const filename =
+      docKey === 'DOC_1'
+        ? 'STES_Dokumen1_Blueprint_Software_Engineering_MARTEN_KPG.md'
+        : docKey === 'DOC_2'
+        ? 'STES_Dokumen2_Useful_Knowledge_Mokyr_MARTEN_KPG.md'
+        : 'STES_Monograf_Lengkap_MARTEN_KPG.md';
+    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(md);
   });
 
   return router;

@@ -147,18 +147,21 @@ class _OperationsScreenState extends State<OperationsScreen> {
   Widget build(BuildContext context) {
     final store = widget.store;
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Column(
         children: [
           Container(
             color: MartenTheme.surface,
             child: const TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               labelColor: MartenTheme.forest,
               indicatorColor: MartenTheme.forest,
               tabs: [
                 Tab(text: 'Penjualan'),
                 Tab(text: 'Mesin & PLN'),
                 Tab(text: '4W1H & Sync'),
+                Tab(text: 'Dokumen STES'),
               ],
             ),
           ),
@@ -410,6 +413,120 @@ class _OperationsScreenState extends State<OperationsScreen> {
                     }),
                   ],
                 ),
+
+                // Tab 4: Dokumen STES (Blueprint Disertasi SE & Useful Knowledge Joel Mokyr)
+                ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Card(
+                      color: MartenTheme.forest,
+                      child: Padding(
+                        padding: const EdgeInsets.all(15),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'LIVING DOCUMENT STES · v1.2.0',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                                color: Color(0xFFFFD799),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            const Text(
+                              'Sains, Teknologi, Entrepreneurship & Sosial — MARTEN PT KPG',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Tersinkronisasi live: ${store.batches.length} batch sampel lokal (${store.baseOutputSak50.toStringAsFixed(1)} sak @50kg total · yield ${store.validYieldPct.toStringAsFixed(1)}%), kas ${formatRupiah(store.totalCashBalance)}, katalog ${store.machineCatalog.length} mesin, PLN ${store.plnPowerVa} VA (${store.totalOutageHours} jam padam).',
+                              style: const TextStyle(fontSize: 12, color: Color(0xFFE0ECE5), height: 1.45),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text(
+                              'DOKUMEN 1: Blueprint Software Engineering (Disertasi)',
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: MartenTheme.forest),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              '• Metodologi: Design Science Research (Hevner et al., 2004) & evaluasi ISO/IEC 25010.\n'
+                              '• Arsitektur C4: React 18 SPA + Flutter 3.50 Offline-First + Node.js 22 Express + SQLite WAL (16 tabel) + Konektor GDrive/GSheets 4-tier.\n'
+                              '• Engine Formulasi Deterministik: Sistem 2 persamaan linier 2 variabel (kesetimbangan massa & target ME 3.100 kkal/kg) untuk Starter, Grower, dan Finisher.\n'
+                              '• Keamanan K3: State Machine HTTP 423 Locked saat Emergency Stop aktif + verifikasi operator bersertifikat.\n'
+                              '• Diagram vektor lengkap (6 diagram SVG) & ekspor Markdown/PDF tersedia di portal Web menu Dokumen STES.',
+                              style: TextStyle(fontSize: 12, height: 1.5, color: MartenTheme.ink),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text(
+                              'DOKUMEN 2: STES & Useful Knowledge (Joel Mokyr — Nobel Ekonomi 2025)',
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: MartenTheme.amber),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              'Mengoperasionalkan kerangka Useful Knowledge Joel Mokyr (Penerima Nobel Ekonomi 2025): pertumbuhan ekonomi berkelanjutan terhindar dari diminishing returns ketika Ω-knowledge (sains nutrisi NRC 2012, termodinamika gelatinisasi pati 70°C, kelistrikan 3-fasa) berko-evolusi dengan λ-knowledge (SOP Mixing Air Panas 600 ml/kg, pelleting 4-roller LET180B, manajemen stok lead-time kapal 25 hari, pemberdayaan SDM lokal Papua & sertifikasi K3, serta unit economics GPM ~41,8%).',
+                              style: TextStyle(fontSize: 12, height: 1.5, color: MartenTheme.ink),
+                            ),
+                            SizedBox(height: 8),
+                            Text(
+                              '4 Pilar STES MARTEN PT KPG:\n'
+                              '1. Sains (Ω): Nutrisi babi NRC 2012, CP/ME/Lys SID, stabilitas kadar air <14%.\n'
+                              '2. Teknologi (λ): Alur S0–S6, Hammer Mill HMR90, Mixer MVT100, Pellet LET180B/160B, upgrade PLN 7,7 → 23 kVA.\n'
+                              '3. Entrepreneurship: HPP bahan Rp 5.818/kg vs harga jual Rp 10.000/kg, skema agen & PR berjenjang.\n'
+                              '4. Sosial: Pelatihan operator bersertifikat (Gabriel, Pit), magang aman (Jerry), & ketahanan pakan ternak Nabire, Papua Tengah.',
+                              style: TextStyle(fontSize: 12, height: 1.5, color: MartenTheme.inkMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text(
+                              'Rujukan Utama Useful Knowledge (Mokyr, 2025)',
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                            ),
+                            SizedBox(height: 6),
+                            Text(
+                              '[1] Mokyr Working Paper (down.aefweb.net/WorkingPapers/w672.pdf)\n'
+                              '[2] Nobel Prize Economic Sciences 2025 Popular Info (nobelprize.org)\n'
+                              '[3] Official Nobel Prize Announcement 2025 (x.com/NobelPrize)\n'
+                              '[4] Fordham Institute: Useful Knowledge & Truth-Seeking\n'
+                              '[5] Lecture Video: Useful Knowledge Framework (YouTube)',
+                              style: TextStyle(fontSize: 11.5, height: 1.5, color: MartenTheme.inkMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -418,3 +535,4 @@ class _OperationsScreenState extends State<OperationsScreen> {
     );
   }
 }
+

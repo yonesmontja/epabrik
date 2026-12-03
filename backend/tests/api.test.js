@@ -224,4 +224,28 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(imp.data.imported_batches, 1);
     assert.equal(imp.data.latest_date, '2026-12-01');
   });
+
+  it('GET /api/stes & /api/stes/export.md serve live dissertation blueprint and Mokyr STES monograph', async () => {
+    const stes = await request('GET', '/api/stes');
+    assert.equal(stes.status, 200);
+    assert.ok(stes.data.references.length >= 9);
+    assert.ok(stes.data.revisions.length >= 3);
+    assert.match(stes.data.meta.mokyr_framework_note, /Joel Mokyr/);
+
+    const rev = await request('POST', '/api/stes/revisions', {
+      version: 'v1.2.1',
+      doc_key: 'DOC_1',
+      title: 'Validasi Diagram ERD & Sequence',
+      changes_summary: 'Penambahan uji otomatis ekspor Markdown STES.',
+      author: 'Yones',
+    });
+    assert.equal(rev.status, 201);
+
+    const mdRes = await fetch(`${baseUrl}/api/stes/export.md?doc=ALL`);
+    assert.equal(mdRes.status, 200);
+    const mdText = await mdRes.text();
+    assert.match(mdText, /DOKUMEN STES 1/);
+    assert.match(mdText, /DOKUMEN STES 2/);
+    assert.match(mdText, /Joel Mokyr/);
+  });
 });

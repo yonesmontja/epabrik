@@ -295,6 +295,16 @@ function initSchema(db) {
       rows_processed INTEGER DEFAULT 0,
       summary TEXT DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS stes_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      version TEXT NOT NULL,
+      doc_key TEXT NOT NULL DEFAULT 'ALL',
+      title TEXT NOT NULL,
+      changes_summary TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT 'Tim Riset & Rekayasa PT KPG',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");

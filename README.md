@@ -46,6 +46,15 @@ marten-kpg/
 7. **Serah Terima 4W1H, Wewenang & Kontak Darurat**
    - Papan 33 tugas 4W1H (Fase A–F), Peta Batas Wewenang (Theo / Dion / Pak Eng Go), Ritme Komunikasi (07:30, 17:00, Jumat 15:00), dan direktori kontak pemasok & PLN Nabire.
 
+8. **Konektor Google Drive, Sync Google Sheets & Katalog 21 Mesin Pakan**
+   - Terhubung langsung ke folder Google Drive `03_Pabrik_Pakan` (107 file terindeks) dan spreadsheet `Kalkulator_Bahan_Pakan_KPG_v3` (133 log produksi eksak s.d. 30 Nov 2026 & stok terkini) melalui 4 jalur adaptif (Apps Script Bridge, Drive API v3, Plugin CLI, & impor CSV).
+   - Katalog lengkap 21 model mesin Agrowindo/Maksindo (Hammer Mill, Mixer Vertikal/Horizontal, Pelet Listrik 1-Fasa/3-Fasa & Diesel) lengkap dengan foto dan spesifikasi dari `mesin_pakan.zip`.
+
+9. **Menu Khusus Dokumen STES (*Living Document* untuk Riset & Publikasi Ilmiah)**
+   - **Dokumen 1 — Blueprint Arsitektur & Rekayasa Perangkat Lunak (Setingkat Disertasi)**: Metodologi *Design Science Research* (Hevner et al., 2004), diagram vektor SVG (C4 Architecture, ERD 16 tabel, Pipeline Matematis Solver ME, Sequence Sync Offline-First & K3 HTTP 423 State Machine), serta matriks kualitas ISO/IEC 25010.
+   - **Dokumen 2 — Monograf STES & *Useful Knowledge* (Joel Mokyr — Nobel Ekonomi 2025)**: Konsep Sains ($\Omega$-knowledge), Teknologi ($\lambda$-knowledge: mesin pelet, kelistrikan 7,7→23 kVA, sistem bahan baku), Entrepreneurship (HPP/GPM, kas, PR), dan Sosial (pemberdayaan SDM Papua & K3) yang menjadi tulang punggung unit usaha Pabrik Pakan MARTEN PT KPG.
+   - **Auto-Update & Ekspor Akademik**: Seluruh metrik tabel diperbarui otomatis dari database pabrik, mendukung log revisi versi (*living changelog*), cetak PDF akademik, dan ekspor 1-klik ke `.md` (`GET /api/stes/export.md`).
+
 ---
 
 ## Cara Menjalankan

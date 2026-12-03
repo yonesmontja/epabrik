@@ -10,6 +10,7 @@ const {
   DEFAULT_4W1H_SHEET_ID,
   upsertDriveFiles,
 } = require('../services/googleConnector');
+const { ensureDefaultStesRevisions } = require('../services/stesService');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -26,7 +27,7 @@ function loadJsonData(filename) {
 function seedDatabase(db, { reset = false } = {}) {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
   if (!reset && existingUsers.cnt > 0) {
-    // Ensure new tables (machine_catalog, gdrive_files, sync config) are populated on upgrade
+    // Ensure new tables (machine_catalog, gdrive_files, stes_revisions, sync config) are populated on upgrade
     ensureNewTablesPopulated(db);
     return { seeded: false, reason: 'already_populated' };
   }
@@ -35,6 +36,7 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'stes_revisions',
         'sync_logs',
         'gdrive_files',
         'machine_catalog',
@@ -437,6 +439,9 @@ function seedDatabase(db, { reset = false } = {}) {
     // 15. Seed GDrive Folder Snapshot (03_Pabrik_Pakan — 1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R)
     seedDriveFilesSnapshot(db);
 
+    // 16. Seed STES Living Document Revision History
+    ensureDefaultStesRevisions(db);
+
     db.prepare(`
       INSERT INTO sync_logs (source, transport, status, rows_processed, summary)
       VALUES (?, ?, ?, ?, ?)
@@ -513,6 +518,7 @@ function ensureNewTablesPopulated(db) {
   if (driveCount === 0) {
     seedDriveFilesSnapshot(db);
   }
+  ensureDefaultStesRevisions(db);
   // Ensure connector config keys exist on upgraded DBs
   const extraConfigs = [
     ['gdrive_folder_id', DEFAULT_GDRIVE_FOLDER_ID, 'Google Drive Folder ID (03_Pabrik_Pakan)', 'integrasi'],

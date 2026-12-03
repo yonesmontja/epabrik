@@ -12,6 +12,7 @@ import {
   Menu,
   ShieldAlert,
   Cloud,
+  BookOpen,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -23,6 +24,7 @@ import PenjualanPage from './pages/PenjualanPage';
 import MesinK3Page from './pages/MesinK3Page';
 import Tugas4W1HPage from './pages/Tugas4W1HPage';
 import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
+import DokumenStesPage from './pages/DokumenStesPage';
 import WhatsAppModal from './components/WhatsAppModal';
 
 const NAV_ITEMS = [
@@ -34,6 +36,7 @@ const NAV_ITEMS = [
   { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, Katalog Mesin & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Wewenang & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
   { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
+  { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },
 ];
 
 export default function App() {
@@ -89,7 +92,7 @@ export default function App() {
     setAuth(null);
   }
 
-  const groups = ['Operasional Utama', 'Komersial & Tata Kelola'];
+  const groups = ['Operasional Utama', 'Komersial & Tata Kelola', 'Riset & Dokumen STES'];
 
   return (
     <div className="app-shell">
@@ -197,6 +200,7 @@ export default function App() {
           )}
           {activePage === 'tugas' && <Tugas4W1HPage onNotify={notify} />}
           {activePage === 'gdrive' && <IntegrasiGDrivePage onNotify={notify} />}
+          {activePage === 'stes' && <DokumenStesPage currentUser={auth.user} onNotify={notify} />}
         </main>
       </div>
 
