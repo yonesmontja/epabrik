@@ -741,6 +741,386 @@ async function getConnectorStatus(db) {
   };
 }
 
+function normalizeRibuanRp(raw) {
+  const n = parseNumber(raw);
+  if (!n || n <= 0) return 0;
+  return n < 10000 ? Math.round(n * 1000) : Math.round(n);
+}
+
+/**
+ * Parses 2D grid rows from Laporan penjualan Pakan (Sheet1)
+ */
+function parseSalesSheetGrid(rows) {
+  const entries = [];
+  const monthToDate = {
+    september: '2026-09-28',
+    october: '2026-10-15',
+    oktober: '2026-10-15',
+    november: '2026-11-15',
+    december: '2026-12-05',
+    desember: '2026-12-05',
+  };
+  let lastDate = '2026-10-15';
+
+  for (const r of rows || []) {
+    if (!r || r.length < 5) continue;
+    const rawDate = String(r[1] || r[0] || '').trim();
+    const lowDate = rawDate.toLowerCase();
+    const name = String(r[2] || '').trim();
+    const misc = String(r[3] || '').trim();
+    const ket = String(r[4] || '').trim();
+    if (lowDate === 'tgl' || lowDate === 'tanggal' || name.toLowerCase() === 'nama' || ket.toLowerCase() === 'keterangan') {
+      continue;
+    }
+
+    const parsedDate = parseDateId(rawDate) || monthToDate[lowDate] || null;
+    if (parsedDate) lastDate = parsedDate;
+    const txDate = parsedDate || lastDate;
+    const sak25 = parseNumber(r[5]) || 0;
+    const sak50 = parseNumber(r[6]) || 0;
+    const price25 = normalizeRibuanRp(r[7]);
+    const price50 = normalizeRibuanRp(r[8]);
+    const totalRp = normalizeRibuanRp(r[9]);
+    const debitRp = normalizeRibuanRp(r[10]);
+    const creditRp = normalizeRibuanRp(r[11]);
+    const note = String(r[13] || '').trim();
+
+    const customerName = name || misc;
+    if (!customerName && debitRp === 0 && creditRp === 0 && sak25 === 0 && sak50 === 0) continue;
+
+    let txType = ket || (creditRp > 0 ? 'Operasional' : 'Order');
+    if (customerName.toLowerCase().includes('bensin') || customerName.toLowerCase().includes('ban')) {
+      txType = ket || 'Operasional';
+    }
+    const status = txType.toLowerCase().includes('marketing') || note.toLowerCase().includes('sample')
+      ? 'Sampel'
+      : 'Lunas';
+
+    entries.push({
+      tx_date: txDate,
+      customer_name: customerName || txType,
+      tx_type: txType,
+      sak_25kg: sak25,
+      sak_50kg: sak50,
+      price_25kg: price25,
+      price_50kg: price50,
+      total_rp: totalRp || debitRp || creditRp,
+      debit_rp: debitRp,
+      credit_rp: creditRp,
+      payment_status: status,
+      notes: [misc && name ? misc : '', note].filter(Boolean).join(' · '),
+    });
+  }
+  return entries;
+}
+
+/**
+ * Parses 2D grid rows from 4W1H_Serah_Terima_Theo_Pabrik_Marten_1126V1 (tab 4W1H)
+ */
+function parse4W1HSheetGrid(rows) {
+  const tasks = [];
+  for (const r of rows || []) {
+    if (!r || r.length < 11) continue;
+    const taskNo = parseNumber(r[0]);
+    if (!taskNo || !Number.isInteger(taskNo) || taskNo <= 0) continue;
+    const phase = String(r[1] || '').trim();
+    const what = String(r[2] || '').trim();
+    if (!what) continue;
+    const rawStatus = String(r[11] || 'Belum').trim();
+    const status = /selesai/i.test(rawStatus)
+      ? 'Selesai'
+      : /proses|jalan|progress/i.test(rawStatus)
+      ? 'Proses'
+      : 'Belum';
+
+    tasks.push({
+      task_no: taskNo,
+      phase: phase || 'Operasional',
+      what_task: what,
+      who_pj: String(r[3] || 'Theo').trim(),
+      who_executor: String(r[4] || 'Gabriel').trim(),
+      when_start: String(r[5] || '').trim(),
+      when_end: String(r[6] || '').trim(),
+      where_loc: String(r[7] || 'Pabrik Wonorejo').trim(),
+      why_reason: String(r[8] || '').trim(),
+      how_method: String(r[9] || '').trim(),
+      evidence: String(r[10] || '').trim(),
+      status,
+    });
+  }
+  return tasks;
+}
+
+async function fetchSheetGrid(db, { sheetId, sheetName, range, appsScriptAction }) {
+  const cfg = getConfigMap(db);
+  const appsScriptUrl = (cfg.gdrive_apps_script_url || process.env.GDRIVE_APPS_SCRIPT_URL || '').trim();
+
+  if (appsScriptUrl && appsScriptAction) {
+    try {
+      const res = await fetch(`${appsScriptUrl}?action=${encodeURIComponent(appsScriptAction)}&sheetId=${encodeURIComponent(sheetId)}`, {
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const grid = Array.isArray(data.rows) ? data.rows : Array.isArray(data) ? data : null;
+        if (grid) return { grid, transport: 'apps_script' };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  if (await hasCli('gsheets')) {
+    try {
+      const { stdout } = await execFileAsync('gsheets', ['readonly', 'read', sheetId, range], {
+        timeout: 15000,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      return { grid: parseTsv(stdout), transport: 'gsheets_cli' };
+    } catch {
+      // fall through
+    }
+  }
+
+  const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
+  const res = await fetch(csvUrl, { signal: AbortSignal.timeout(12000) });
+  const text = await res.text();
+  if (!res.ok || text.trim().startsWith('<!DOCTYPE') || text.includes('accounts.google.com')) {
+    throw new Error(`Spreadsheet "${sheetName}" bersifat privat — aktifkan link-sharing atau pasang Apps Script Bridge URL.`);
+  }
+  return { grid: parseCsv(text), transport: 'gsheets_csv_https' };
+}
+
+/**
+ * Pull sync for Laporan penjualan Pakan
+ */
+async function syncSalesFromGoogleSheets(db) {
+  const cfg = getConfigMap(db);
+  const sheetId = cfg.gsheets_sales_id || DEFAULT_SALES_SHEET_ID;
+  const { grid, transport } = await fetchSheetGrid(db, {
+    sheetId,
+    sheetName: 'Sheet1',
+    range: 'Sheet1!A1:P200',
+    appsScriptAction: 'readSales',
+  });
+  const parsed = parseSalesSheetGrid(grid);
+  if (!parsed.length) {
+    throw new Error('Tidak ditemukan transaksi valid di Laporan penjualan Pakan.');
+  }
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    db.exec('DELETE FROM sales_transactions');
+    db.exec("DELETE FROM sqlite_sequence WHERE name='sales_transactions'");
+    const insertStmt = db.prepare(`
+      INSERT INTO sales_transactions (
+        tx_date, customer_name, tx_type, variant, sak_25kg, sak_50kg,
+        price_25kg, price_50kg, total_amount, debit, credit,
+        payment_status, pic_name, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const row of parsed) {
+      insertStmt.run(
+        row.tx_date,
+        row.customer_name,
+        row.tx_type,
+        'Grower',
+        row.sak_25kg,
+        row.sak_50kg,
+        row.price_25kg,
+        row.price_50kg,
+        row.total_rp,
+        row.debit_rp,
+        row.credit_rp,
+        row.payment_status,
+        'Jidon',
+        row.notes
+      );
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const summary = `Sinkronisasi Penjualan berhasil: ${parsed.length} baris transaksi kas dari Laporan penjualan Pakan.`;
+  recordSyncLog(db, {
+    source: `Laporan penjualan Pakan (${sheetId})`,
+    transport,
+    status: 'Berhasil',
+    rows_processed: parsed.length,
+    summary,
+  });
+  return { transport, imported_sales: parsed.length, summary };
+}
+
+/**
+ * Pull sync for 4W1H_Serah_Terima_Theo_Pabrik_Marten_1126V1
+ */
+async function sync4W1HFromGoogleSheets(db) {
+  const cfg = getConfigMap(db);
+  const sheetId = cfg.gsheets_4w1h_id || DEFAULT_4W1H_SHEET_ID;
+  const { grid, transport } = await fetchSheetGrid(db, {
+    sheetId,
+    sheetName: '4W1H',
+    range: '4W1H!A1:L120',
+    appsScriptAction: 'read4W1H',
+  });
+  const parsed = parse4W1HSheetGrid(grid);
+  if (!parsed.length) {
+    throw new Error('Tidak ditemukan tugas 4W1H yang valid di Google Sheets.');
+  }
+
+  db.exec('BEGIN TRANSACTION');
+  try {
+    const existingByNo = new Map(
+      db.prepare('SELECT id, task_no FROM tasks_4w1h').all().map((t) => [t.task_no, t.id])
+    );
+    const updateStmt = db.prepare(`
+      UPDATE tasks_4w1h
+      SET phase = ?, what_task = ?, who_pj = ?, who_executor = ?, when_start = ?, when_end = ?,
+          where_loc = ?, why_reason = ?, how_method = ?, evidence = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE task_no = ?
+    `);
+    const insertStmt = db.prepare(`
+      INSERT INTO tasks_4w1h (
+        task_no, phase, what_task, who_pj, who_executor, when_start, when_end,
+        where_loc, why_reason, how_method, evidence, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const t of parsed) {
+      if (existingByNo.has(t.task_no)) {
+        updateStmt.run(
+          t.phase, t.what_task, t.who_pj, t.who_executor, t.when_start, t.when_end,
+          t.where_loc, t.why_reason, t.how_method, t.evidence, t.status, t.task_no
+        );
+      } else {
+        insertStmt.run(
+          t.task_no, t.phase, t.what_task, t.who_pj, t.who_executor, t.when_start, t.when_end,
+          t.where_loc, t.why_reason, t.how_method, t.evidence, t.status
+        );
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  const doneCount = parsed.filter((t) => t.status === 'Selesai').length;
+  const summary = `Sinkronisasi 4W1H berhasil: ${parsed.length} tugas (${doneCount} selesai).`;
+  recordSyncLog(db, {
+    source: `4W1H Serah Terima (${sheetId})`,
+    transport,
+    status: 'Berhasil',
+    rows_processed: parsed.length,
+    summary,
+  });
+  return { transport, imported_tasks: parsed.length, done_count: doneCount, summary };
+}
+
+/**
+ * Sync ALL 3 KPG Google Spreadsheets (Kalkulator + Penjualan + 4W1H) in one run
+ */
+async function syncAllGoogleSheets(db) {
+  const results = {};
+  const errors = [];
+
+  try {
+    results.kalkulator = await syncFromGoogleSheets(db);
+  } catch (err) {
+    errors.push(`Kalkulator: ${err.message}`);
+  }
+  try {
+    results.sales = await syncSalesFromGoogleSheets(db);
+  } catch (err) {
+    errors.push(`Penjualan: ${err.message}`);
+  }
+  try {
+    results.tasks_4w1h = await sync4W1HFromGoogleSheets(db);
+  } catch (err) {
+    errors.push(`4W1H: ${err.message}`);
+  }
+
+  const okCount = Object.keys(results).length;
+  if (okCount === 0) {
+    throw new Error(`Semua sinkronisasi gagal: ${errors.join(' | ')}`);
+  }
+
+  return {
+    synced_sheets: okCount,
+    results,
+    errors,
+    summary: `Sync 3-Sheet selesai (${okCount}/3 berhasil)${errors.length ? ` · Catatan: ${errors.join('; ')}` : '.'}`,
+  };
+}
+
+/**
+ * 2-Way Push to Google Sheets via Apps Script Bridge doPost(e)
+ * Supports pushing production batch, stock receipt, or sales transaction
+ */
+async function pushToGoogleSheets(db, { type = 'production', payload = null } = {}) {
+  const cfg = getConfigMap(db);
+  const appsScriptUrl = (cfg.gdrive_apps_script_url || process.env.GDRIVE_APPS_SCRIPT_URL || '').trim();
+  if (!appsScriptUrl) {
+    return {
+      pushed: false,
+      skipped: true,
+      reason: 'Apps Script Bridge URL belum diisi di Pengaturan Konektor (data tetap tersimpan aman di database lokal).',
+    };
+  }
+
+  const targetSheetId =
+    type === 'sale'
+      ? cfg.gsheets_sales_id || DEFAULT_SALES_SHEET_ID
+      : cfg.gsheets_kalkulator_id || DEFAULT_KALKULATOR_SHEET_ID;
+
+  let bodyPayload = payload;
+  if (!bodyPayload) {
+    if (type === 'production') {
+      bodyPayload = db.prepare('SELECT * FROM production_logs ORDER BY id DESC LIMIT 5').all();
+    } else if (type === 'receipt') {
+      bodyPayload = db.prepare('SELECT * FROM stock_receipts ORDER BY id DESC LIMIT 5').all();
+    } else if (type === 'sale') {
+      bodyPayload = db.prepare('SELECT * FROM sales_transactions ORDER BY id DESC LIMIT 5').all();
+    }
+  }
+
+  const res = await fetch(appsScriptUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: type === 'receipt' ? 'appendReceipt' : type === 'sale' ? 'appendSale' : 'appendProduction',
+      sheetId: targetSheetId,
+      data: bodyPayload,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Push 2-Arah Google Sheets gagal (HTTP ${res.status}): ${errText.slice(0, 120)}`);
+  }
+
+  const respJson = await res.json().catch(() => ({ ok: true }));
+  const rowsCount = Array.isArray(bodyPayload) ? bodyPayload.length : 1;
+  recordSyncLog(db, {
+    source: `Push 2-Arah (${type}) → Sheet ${targetSheetId.slice(0, 10)}…`,
+    transport: 'apps_script_push',
+    status: 'Berhasil',
+    rows_processed: rowsCount,
+    summary: `Push 2-arah (${type}): ${rowsCount} baris berhasil dikirim ke Google Sheets.`,
+  });
+
+  return {
+    pushed: true,
+    type,
+    rows_pushed: rowsCount,
+    response: respJson,
+    summary: `Push 2-arah berhasil: ${rowsCount} baris (${type}) dikirim ke Google Sheets.`,
+  };
+}
+
 module.exports = {
   DEFAULT_GDRIVE_FOLDER_ID,
   DEFAULT_KALKULATOR_SHEET_ID,
@@ -749,10 +1129,16 @@ module.exports = {
   parseCsv,
   parseProductionGrid,
   parseReceiptsGrid,
+  parseSalesSheetGrid,
+  parse4W1HSheetGrid,
   parseEmbeddedFolderHtml,
   upsertDriveFiles,
   refreshDriveFolder,
   syncFromGoogleSheets,
+  syncSalesFromGoogleSheets,
+  sync4W1HFromGoogleSheets,
+  syncAllGoogleSheets,
+  pushToGoogleSheets,
   importProductionCsv,
   getConnectorStatus,
 };

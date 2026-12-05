@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Phone, Shield, Clock, Plus } from 'lucide-react';
+import { Phone, Shield, Clock, Plus, History } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
 const PHASES = [
@@ -15,6 +15,7 @@ const PHASES = [
 export default function Tugas4W1HPage({ onNotify }) {
   const [tasks, setTasks] = useState([]);
   const [contacts, setContacts] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [phase, setPhase] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showAdd, setShowAdd] = useState(false);
@@ -33,9 +34,13 @@ export default function Tugas4W1HPage({ onNotify }) {
   async function load() {
     try {
       const qs = `?phase=${encodeURIComponent(phase)}&status=${encodeURIComponent(statusFilter)}`;
-      const res = await apiRequest(`/tasks${qs}`);
+      const [res, auditRes] = await Promise.all([
+        apiRequest(`/tasks${qs}`),
+        apiRequest('/audit-logs?limit=40').catch(() => ({ logs: [] })),
+      ]);
       setTasks(res.tasks || []);
       setContacts(res.contacts || []);
+      setAuditLogs(auditRes.logs || []);
     } catch (err) {
       onNotify?.(err.message, true);
     }
@@ -233,6 +238,51 @@ export default function Tugas4W1HPage({ onNotify }) {
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{c.notes}</div>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Audit Trail Keamanan & Aktivitas */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <History size={17} color="var(--brand-amber)" /> Audit Trail Keamanan &amp; Tata Kelola ({auditLogs.length})
+            </h3>
+            <p className="card-desc">Jejak kronologis otomatis seluruh mutasi sistem, login, ganti PIN, persetujuan PR, kontrol K3, dan sinkronisasi.</p>
+          </div>
+          <button type="button" className="btn btn-outline btn-sm" onClick={load}>
+            Muat Ulang Log
+          </button>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu (UTC)</th>
+                <th>Pengguna &amp; Peran</th>
+                <th>Aksi</th>
+                <th>Entitas</th>
+                <th>Detail Aktivitas</th>
+              </tr>
+            </thead>
+            <tbody>
+              {auditLogs.map((a) => (
+                <tr key={a.id}>
+                  <td className="mono" style={{ fontSize: 11.5 }}>{a.created_at}</td>
+                  <td>
+                    <strong>{a.full_name}</strong>{' '}
+                    <span className="badge badge-neutral mono" style={{ fontSize: 10.5 }}>{a.role}</span>
+                  </td>
+                  <td><span className="badge badge-info mono">{a.action}</span></td>
+                  <td className="mono" style={{ fontSize: 12 }}>{a.entity}{a.entity_id ? ` #${a.entity_id}` : ''}</td>
+                  <td style={{ fontSize: 12.5 }}>{a.details}</td>
+                </tr>
+              ))}
+              {auditLogs.length === 0 && (
+                <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>Belum ada catatan audit.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

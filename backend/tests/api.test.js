@@ -8,6 +8,9 @@ const { createApp } = require('../src/server');
 
 let server;
 let baseUrl;
+let theoToken;
+let pitToken;
+let pakEngToken;
 
 async function request(method, path, body = null, token = null) {
   const headers = { 'Content-Type': 'application/json' };
@@ -37,6 +40,10 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    theoToken = (await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' })).data.token;
+    pitToken = (await request('POST', '/api/auth/login', { username: 'pit', pin: '1234' })).data.token;
+    pakEngToken = (await request('POST', '/api/auth/login', { username: 'pak_eng', pin: '1234' })).data.token;
   });
 
   after(async () => {
@@ -138,33 +145,40 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       conditioning_min: 18,
       operator_name: 'Gabriel',
       notes: 'Uji coba batch SOP air panas via API',
-    });
+    }, theoToken);
     assert.equal(created.status, 201);
     assert.equal(created.data.log.formula_compliant, 1);
     assert.equal(created.data.log.qc_status, 'LOLOS (≤12%)');
 
     // Trigger K3 emergency stop -> production must be locked (423)
-    const stopOn = await request('POST', '/api/emergency-stop', { active: true });
+    const stopOn = await request('POST', '/api/emergency-stop', { active: true }, pitToken);
+    assert.equal(stopOn.status, 200);
     assert.equal(stopOn.data.emergency_stop, true);
     const blocked = await request('POST', '/api/production', {
       prod_date: '2026-11-25',
       variant: 'Grower',
       jagung_kg: 20,
-    });
+    }, theoToken);
     assert.equal(blocked.status, 423);
 
-    // Release emergency stop
-    await request('POST', '/api/emergency-stop', { active: false });
+    // Operator (pit) MUST NOT be allowed to lift K3 Emergency Stop (403)
+    const pitUnlock = await request('POST', '/api/emergency-stop', { active: false }, pitToken);
+    assert.equal(pitUnlock.status, 403);
+
+    // Release emergency stop as PJ Pabrik (Theo)
+    const theoUnlock = await request('POST', '/api/emergency-stop', { active: false }, theoToken);
+    assert.equal(theoUnlock.status, 200);
+    assert.equal(theoUnlock.data.emergency_stop, false);
   });
 
-  it('POST /api/purchase-requests routes approval tier by Theo budget authority limit', async () => {
+  it('POST /api/purchase-requests routes approval tier by Theo budget authority limit and enforces RBAC', async () => {
     const smallPr = await request('POST', '/api/purchase-requests', {
       item_name: 'Sarung Tangan K3 10 Pasang',
       category: 'K3',
       quantity: 10,
       unit: 'pasang',
       estimated_cost: 350000,
-    });
+    }, theoToken);
     assert.equal(smallPr.status, 201);
     assert.equal(smallPr.data.request.approval_tier, 'Theo');
 
@@ -174,10 +188,18 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       quantity: 5000,
       unit: 'kg',
       estimated_cost: 30000000,
-    });
+    }, theoToken);
     assert.equal(bigPr.status, 201);
     assert.equal(bigPr.data.request.approval_tier, 'Pak Eng Go');
     assert.equal(bigPr.data.request.status, 'Menunggu Eskalasi');
+
+    // Theo cannot approve PR > Rp 2.5 jt (403); Pak Eng Go (direktur) can (200)
+    const theoApproveBig = await request('PATCH', `/api/purchase-requests/${bigPr.data.request.id}`, { status: 'Disetujui' }, theoToken);
+    assert.equal(theoApproveBig.status, 403);
+
+    const engApproveBig = await request('PATCH', `/api/purchase-requests/${bigPr.data.request.id}`, { status: 'Disetujui' }, pakEngToken);
+    assert.equal(engApproveBig.status, 200);
+    assert.equal(engApproveBig.data.request.status, 'Disetujui');
   });
 
   it('GET /api/reports/whatsapp generates complete 17:00 WIT report', async () => {
@@ -219,7 +241,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       'Tanggal,Sesi,Varian,Jagung,Dedak,Ikan,Min10,Pigmix,Ligno,Total,Sak25,Timbang,Eff,Yield,Inhouse,Dibeli,Sampel,Stok,S50,S25,Catatan',
       '01/12/2026,Pagi,Grower,40,10,19,0.71,0.30,0.07,70.08,2.8,70.0,70.0,99.9%,0,0,0,174,52,63,Test impor CSV',
     ].join('\n');
-    const imp = await request('POST', '/api/integrations/gsheets/import-csv', { csv_text: sampleCsv });
+    const imp = await request('POST', '/api/integrations/gsheets/import-csv', { csv_text: sampleCsv }, theoToken);
     assert.equal(imp.status, 200);
     assert.equal(imp.data.imported_batches, 1);
     assert.equal(imp.data.latest_date, '2026-12-01');
@@ -229,23 +251,23 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const stes = await request('GET', '/api/stes');
     assert.equal(stes.status, 200);
     assert.ok(stes.data.references.length >= 9);
-    assert.ok(stes.data.revisions.length >= 3);
+    assert.ok(stes.data.revisions.length >= 4);
     assert.match(stes.data.meta.mokyr_framework_note, /Joel Mokyr/);
 
     const rev = await request('POST', '/api/stes/revisions', {
-      version: 'v1.2.1',
+      version: 'v1.3.1',
       doc_key: 'DOC_1',
-      title: 'Validasi Diagram ERD & Sequence',
-      changes_summary: 'Penambahan uji otomatis ekspor Markdown STES.',
+      title: 'Validasi Diagram ERD 19 Tabel & RBAC',
+      changes_summary: 'Penambahan uji otomatis RBAC, Preventive Maintenance, dan 3-Sheet Sync.',
       author: 'Yones',
-    });
+    }, theoToken);
     assert.equal(rev.status, 201);
 
     const mdRes = await fetch(`${baseUrl}/api/stes/export.md?doc=ALL`);
     assert.equal(mdRes.status, 200);
     const mdText = await mdRes.text();
     assert.match(mdText, /DOKUMEN STES 1/);
-    assert.match(mdText, /DOKUMEN STES 2/);
+    assert.match(mdText, /19 Tabel/);
     assert.match(mdText, /Joel Mokyr/);
   });
 
@@ -265,6 +287,60 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const blocked = parseEmbeddedFolderHtml('<html><title>Sign in - Google Accounts</title></html>');
     assert.equal(blocked.privateOrBlocked, true);
     assert.equal(blocked.files.length, 0);
+  });
+
+  it('Enforces requireAuth (401), Change PIN flow, and Audit Trail logging', async () => {
+    const unauth = await request('POST', '/api/production', { prod_date: '2026-12-05', variant: 'Grower', jagung_kg: 10 });
+    assert.equal(unauth.status, 401);
+
+    const chg = await request('POST', '/api/auth/change-pin', { current_pin: '1234', new_pin: '5678' }, pitToken);
+    assert.equal(chg.status, 200);
+    const newLogin = await request('POST', '/api/auth/login', { username: 'pit', pin: '5678' });
+    assert.equal(newLogin.status, 200);
+    // Restore original PIN
+    await request('POST', '/api/auth/change-pin', { current_pin: '5678', new_pin: '1234' }, newLogin.data.token);
+
+    const audits = await request('GET', '/api/audit-logs?limit=20', null, theoToken);
+    assert.equal(audits.status, 200);
+    assert.ok(audits.data.logs.length >= 5);
+    assert.ok(audits.data.logs.some((l) => l.action === 'CHANGE_PIN'));
+  });
+
+  it('GET/PATCH /api/maintenance tracks machine hours and completes LET180B preventive maintenance', async () => {
+    const pmList = await request('GET', '/api/maintenance');
+    assert.equal(pmList.status, 200);
+    assert.ok(pmList.data.items.length >= 6);
+    assert.ok(pmList.data.summary.overdue >= 1);
+
+    const let180 = pmList.data.items.find((i) => i.machine_code === 'LET180B' && i.computed_status === 'Lewat Jadwal');
+    assert.ok(let180);
+
+    const done = await request('PATCH', `/api/maintenance/${let180.id}`, { mark_serviced: true, notes: 'Die dibersihkan & roller dikalibrasi.' }, theoToken);
+    assert.equal(done.status, 200);
+    assert.equal(done.data.item.status, 'Terjadwal');
+  });
+
+  it('parseSalesSheetGrid & parse4W1HSheetGrid parse Laporan penjualan Pakan and 4W1H cleanly', () => {
+    const { parseSalesSheetGrid, parse4W1HSheetGrid } = require('../src/services/googleConnector');
+    const salesRows = [
+      ['', 'Tgl', 'Nama', 'Misc', 'Keterangan', '25 kg', '50 kg', 'Price25', 'Price50', 'Total', 'Debit', 'Credit', 'Balance', 'Catatan'],
+      ['', 'October', 'Mama Berta', '', 'Order', '2', '', '270', '', '540', '540', '', '540', ''],
+      ['', 'October', '', 'Isi bensin', 'Operasional', '', '', '', '', '', '', '60', '480', 'BBM'],
+    ];
+    const parsedSales = parseSalesSheetGrid(salesRows);
+    assert.equal(parsedSales.length, 2);
+    assert.equal(parsedSales[0].debit_rp, 540000);
+    assert.equal(parsedSales[1].credit_rp, 60000);
+
+    const w1hRows = [
+      ['No', 'Fase', 'WHAT', 'PJ', 'Pelaksana', 'Mulai', 'Selesai', 'Where', 'Why', 'How', 'Bukti', 'Status'],
+      ['1', 'Serah terima', 'Briefing pabrik', 'Dion', 'Theo', '13-Nov', '14-Nov', 'Wonorejo', 'Angka dasar', 'Keliling', 'Catatan', 'Selesai'],
+      ['2', 'Serah terima', 'Walk-through K3', 'Theo', 'Gabriel', '16-Nov', '17-Nov', 'Pabrik', 'Cek risiko', 'Foto', 'Foto', 'Proses'],
+    ];
+    const parsedTasks = parse4W1HSheetGrid(w1hRows);
+    assert.equal(parsedTasks.length, 2);
+    assert.equal(parsedTasks[0].status, 'Selesai');
+    assert.equal(parsedTasks[1].status, 'Proses');
   });
 });
 

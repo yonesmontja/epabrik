@@ -36,6 +36,8 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'audit_logs',
+        'machine_maintenance',
         'stes_revisions',
         'sync_logs',
         'gdrive_files',
@@ -442,6 +444,22 @@ function seedDatabase(db, { reset = false } = {}) {
     // 16. Seed STES Living Document Revision History
     ensureDefaultStesRevisions(db);
 
+    // 17. Seed Preventive Maintenance Schedules (including LET180B 4-Roller post-Nov 30 alert)
+    seedMachineMaintenance(db);
+
+    db.prepare(`
+      INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'system',
+      'Sistem MARTEN KPG',
+      'system',
+      'SEED_INIT',
+      'database',
+      'v1.3.0',
+      `Inisialisasi sistem v1.3.0: ${exactLogs.length} batch produksi, katalog 21 mesin, jadwal PM mesin, & RBAC aktif.`
+    );
+
     db.prepare(`
       INSERT INTO sync_logs (source, transport, status, rows_processed, summary)
       VALUES (?, ?, ?, ?, ?)
@@ -450,7 +468,7 @@ function seedDatabase(db, { reset = false } = {}) {
       'gsheets_cli',
       'Berhasil',
       exactLogs.length,
-      `Sinkronisasi awal lengkap: ${exactLogs.length} batch produksi (28 Sep – 30 Nov 2026), stok terkini (Jagung 4.216 kg), & katalog 19 mesin dari mesin_pakan.zip.`
+      `Sinkronisasi awal lengkap: ${exactLogs.length} batch produksi (28 Sep – 30 Nov 2026), stok terkini (Jagung 4.216 kg), & katalog 21 mesin dari mesin_pakan.zip.`
     );
 
     db.exec('COMMIT');
@@ -458,6 +476,105 @@ function seedDatabase(db, { reset = false } = {}) {
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
+  }
+}
+
+function seedMachineMaintenance(db) {
+  const schedules = [
+    [
+      'LET180B',
+      'Mesin Pelet 4 Roller AGR-LET180B',
+      'Kalibrasi celah roller-die, bersihkan lubang die & cek bearing panas (tindak lanjut insiden 30 Nov)',
+      40,
+      120,
+      162,
+      '2026-11-18',
+      '2026-12-02',
+      'Tinggi',
+      'Lewat Jadwal',
+      'Gabriel / Pit',
+      'Catatan 30 Nov: mesin 4-roller mengeluarkan tepung, bahan mengeras & panas di sesi akhir — wajib bersihkan die & grease suhu tinggi sebelum operasi penuh.',
+    ],
+    [
+      'LET180B',
+      'Mesin Pelet 4 Roller AGR-LET180B',
+      'Ganti oli gearbox SAE 90 & cek tegangan V-belt motor 5,5 kW',
+      120,
+      80,
+      162,
+      '2026-10-28',
+      '2026-12-10',
+      'Sedang',
+      'Mendekati Jadwal',
+      'Gabriel',
+      'Gunakan oli gearbox kental SAE 90/140; pastikan tidak ada rembesan seal.',
+    ],
+    [
+      'LET160B-1',
+      'Mesin Pelet 3 Roller AGR-LET160B #1',
+      'Pembersihan die 3 mm, lumasi bearing roller & periksa baut dudukan',
+      50,
+      190,
+      224,
+      '2026-11-22',
+      '2026-12-08',
+      'Sedang',
+      'Terjadwal',
+      'Pit',
+      'Unit cadangan utama saat LET180B diservis.',
+    ],
+    [
+      'AGR-MVT100',
+      'Mixer Vertikal Screw AGR-MVT100',
+      'Cek kelonggaran rantai/pulley screw vertikal & bersihkan kerak tepung dinding tabung',
+      60,
+      150,
+      188,
+      '2026-11-20',
+      '2026-12-12',
+      'Normal',
+      'Terjadwal',
+      'Gabriel',
+      'Pastikan hanya untuk bahan KERING (pengadukan basah air panas dilakukan terpisah di bak).',
+    ],
+    [
+      'HAMMER-01',
+      'Hammer Mill Penepung Jagung AGR-HMR90',
+      'Inspeksi 24 bilah hammer manganese, kondisi saringan mesh 3mm/4mm & grease bearing poros',
+      80,
+      140,
+      205,
+      '2026-11-10',
+      '2026-12-06',
+      'Sedang',
+      'Mendekati Jadwal',
+      'Pit',
+      'Balik posisi bilah hammer jika ujung tumpul untuk menjaga kehalusan jagung.',
+    ],
+    [
+      'KATROL-01',
+      'Katrol Listrik & Area Konveyor K3',
+      'Inspeksi sling baja, rem elektromagnetik & grounding panel listrik (SOP K3)',
+      100,
+      0,
+      35,
+      '2026-11-25',
+      '2026-12-20',
+      'Tinggi',
+      'Terjadwal',
+      'Theo / Teknisi Listrik',
+      'Wajib lolos cek K3 pasca-insiden konveyor 7 Okt.',
+    ],
+  ];
+
+  const stmt = db.prepare(`
+    INSERT INTO machine_maintenance (
+      machine_code, machine_name, task_name, interval_hours, last_service_hours,
+      current_hours, last_service_date, next_due_date, priority, status, performed_by, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const s of schedules) {
+    stmt.run(...s);
   }
 }
 
@@ -517,6 +634,10 @@ function ensureNewTablesPopulated(db) {
   const driveCount = db.prepare('SELECT COUNT(*) AS cnt FROM gdrive_files').get().cnt;
   if (driveCount === 0) {
     seedDriveFilesSnapshot(db);
+  }
+  const pmCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_maintenance').get().cnt;
+  if (pmCount === 0) {
+    seedMachineMaintenance(db);
   }
   ensureDefaultStesRevisions(db);
   // Ensure connector config keys exist on upgraded DBs

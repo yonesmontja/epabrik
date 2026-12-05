@@ -60,6 +60,42 @@ function requireAuth(req, res, next) {
   next();
 }
 
+function requireRoles(...allowedRoles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Sesi login tidak valid. Silakan masuk terlebih dahulu.' });
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: `Akses ditolak untuk peran "${req.user.title || req.user.role}". Tindakan ini memerlukan wewenang: ${allowedRoles.join(', ')}.`,
+      });
+    }
+    next();
+  };
+}
+
+function recordAudit(db, req, { action, entity, entity_id = '', details = '' }) {
+  try {
+    const user = req?.user || {};
+    const ip = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || '';
+    db.prepare(`
+      INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details, ip_address)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      user.username || 'system',
+      user.full_name || 'Sistem',
+      user.role || 'system',
+      String(action),
+      String(entity),
+      String(entity_id ?? ''),
+      String(details ?? ''),
+      String(ip).slice(0, 64)
+    );
+  } catch {
+    // Non-blocking audit logging
+  }
+}
+
 module.exports = {
   hashPin,
   verifyPin,
@@ -67,4 +103,6 @@ module.exports = {
   verifyToken,
   attachUser,
   requireAuth,
+  requireRoles,
+  recordAudit,
 };

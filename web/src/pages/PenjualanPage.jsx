@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, UserPlus, FileText, CheckCircle2 } from 'lucide-react';
+import { Plus, UserPlus, FileText, CheckCircle2, Printer } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
+import PrintDocumentsModal from '../components/PrintDocumentsModal';
 
 export default function PenjualanPage({ currentUser, onNotify }) {
   const [tab, setTab] = useState('ledger');
@@ -10,6 +11,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
   const [showSaleModal, setShowSaleModal] = useState(false);
   const [showCustModal, setShowCustModal] = useState(false);
   const [showPrModal, setShowPrModal] = useState(false);
+  const [printRow, setPrintRow] = useState(null);
 
   const [saleForm, setSaleForm] = useState({
     tx_date: new Date().toISOString().slice(0, 10),
@@ -191,7 +193,8 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                   <th className="text-right">Debit (Masuk)</th>
                   <th className="text-right">Kredit (Keluar)</th>
                   <th className="text-right">Saldo</th>
-                  <th>Status & Catatan</th>
+                  <th>Status &amp; Catatan</th>
+                  <th>Nota / SJ</th>
                 </tr>
               </thead>
               <tbody>
@@ -217,12 +220,26 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                       <div style={{ fontSize: 12, fontWeight: 600 }}>{row.payment_status}</div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
                     </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setPrintRow(row)}
+                        title="Cetak Nota Penjualan & Surat Jalan"
+                      >
+                        <Printer size={13} /> Nota
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </div>
+      )}
+
+      {printRow && (
+        <PrintDocumentsModal mode="invoice" record={printRow} onClose={() => setPrintRow(null)} />
       )}
 
       {tab === 'customers' && (

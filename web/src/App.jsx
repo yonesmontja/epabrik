@@ -15,6 +15,7 @@ import {
   BookOpen,
   PanelLeftClose,
   PanelLeftOpen,
+  KeyRound,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -28,6 +29,7 @@ import Tugas4W1HPage from './pages/Tugas4W1HPage';
 import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import DokumenStesPage from './pages/DokumenStesPage';
 import WhatsAppModal from './components/WhatsAppModal';
+import ChangePinModal from './components/ChangePinModal';
 import ThemeWidget, {
   applyThemeToDocument,
   loadSavedTheme,
@@ -40,9 +42,9 @@ const NAV_ITEMS = [
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
   { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
   { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
-  { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, Katalog Mesin & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
-  { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Wewenang & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
-  { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
+  { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, PM Mesin, Katalog & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
+  { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Audit Trail & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
+  { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
   { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },
 ];
 
@@ -59,6 +61,7 @@ export default function App() {
   });
   const [theme, setTheme] = useState(() => loadSavedTheme());
   const [showWaModal, setShowWaModal] = useState(false);
+  const [showPinModal, setShowPinModal] = useState(false);
   const [emergencyStop, setEmergencyStop] = useState(false);
   const [prefillBatch, setPrefillBatch] = useState(null);
   const [toast, setToast] = useState(null);
@@ -208,16 +211,28 @@ export default function App() {
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
-            onClick={handleLogout}
-            title="Ganti Akun / Keluar"
-            aria-label="Ganti Akun / Keluar"
-          >
-            <LogOut size={15} />
-            {!sidebarCollapsed && <span>Ganti Akun / Keluar</span>}
-          </button>
+          <div style={{ display: 'flex', gap: 6, flexDirection: sidebarCollapsed ? 'column' : 'row', width: '100%', alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
+              onClick={() => setShowPinModal(true)}
+              title="Ganti PIN Akun"
+              aria-label="Ganti PIN Akun"
+            >
+              <KeyRound size={15} />
+              {!sidebarCollapsed && <span>Ganti PIN</span>}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
+              onClick={handleLogout}
+              title="Ganti Akun / Keluar"
+              aria-label="Ganti Akun / Keluar"
+            >
+              <LogOut size={15} />
+              {!sidebarCollapsed && <span>Keluar</span>}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -292,6 +307,13 @@ export default function App() {
       </div>
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
+      {showPinModal && (
+        <ChangePinModal
+          currentUser={auth.user}
+          onClose={() => setShowPinModal(false)}
+          onNotify={notify}
+        />
+      )}
 
       <ThemeWidget
         theme={theme}

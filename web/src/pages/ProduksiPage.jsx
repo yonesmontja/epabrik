@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Download, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
+import { Plus, Download, CheckCircle2, AlertTriangle, Trash2, Printer } from 'lucide-react';
 import { apiRequest, formatNum } from '../api/client';
+import PrintDocumentsModal from '../components/PrintDocumentsModal';
 
 const EMPTY_FORM = {
   prod_date: new Date().toISOString().slice(0, 10),
@@ -31,6 +32,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   const [data, setData] = useState({ stats: null, logs: [] });
   const [filterVariant, setFilterVariant] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
+  const [printBatch, setPrintBatch] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
   const [saving, setSaving] = useState(false);
 
@@ -236,9 +238,19 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
                   </td>
                   <td>
-                    <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(row.id, row.batch_code)} title="Hapus log">
-                      <Trash2 size={14} color="#b43627" />
-                    </button>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setPrintBatch(row)}
+                        title="Cetak Label Karung (Batch + Exp +90 hari)"
+                      >
+                        <Printer size={13} /> Label
+                      </button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(row.id, row.batch_code)} title="Hapus log">
+                        <Trash2 size={14} color="#b43627" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -246,6 +258,10 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
           </table>
         </div>
       </div>
+
+      {printBatch && (
+        <PrintDocumentsModal mode="label" record={printBatch} onClose={() => setPrintBatch(null)} />
+      )}
 
       {/* Add Batch Modal */}
       {showModal && (

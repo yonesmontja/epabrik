@@ -305,6 +305,36 @@ function initSchema(db) {
       author TEXT NOT NULL DEFAULT 'Tim Riset & Rekayasa PT KPG',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL DEFAULT 'system',
+      full_name TEXT NOT NULL DEFAULT 'System',
+      role TEXT NOT NULL DEFAULT 'system',
+      action TEXT NOT NULL,
+      entity TEXT NOT NULL,
+      entity_id TEXT DEFAULT '',
+      details TEXT DEFAULT '',
+      ip_address TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS machine_maintenance (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      machine_code TEXT NOT NULL,
+      machine_name TEXT NOT NULL,
+      task_name TEXT NOT NULL,
+      interval_hours REAL NOT NULL DEFAULT 50,
+      last_service_hours REAL NOT NULL DEFAULT 0,
+      current_hours REAL NOT NULL DEFAULT 0,
+      last_service_date TEXT DEFAULT '',
+      next_due_date TEXT DEFAULT '',
+      priority TEXT NOT NULL DEFAULT 'Normal',
+      status TEXT NOT NULL DEFAULT 'Terjadwal',
+      performed_by TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");

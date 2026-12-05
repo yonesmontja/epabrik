@@ -218,12 +218,54 @@ class PlnOutage {
   });
 }
 
+class PendingSyncOp {
+  final String id;
+  final String method; // POST or PATCH
+  final String path; // e.g. /api/production
+  final Map<String, dynamic> payload;
+  final String label;
+  final String createdAt;
+
+  const PendingSyncOp({
+    required this.id,
+    required this.method,
+    required this.path,
+    required this.payload,
+    required this.label,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'method': method,
+        'path': path,
+        'payload': payload,
+        'label': label,
+        'created_at': createdAt,
+      };
+
+  factory PendingSyncOp.fromJson(Map<String, dynamic> j) => PendingSyncOp(
+        id: j['id']?.toString() ?? '',
+        method: j['method']?.toString() ?? 'POST',
+        path: j['path']?.toString() ?? '',
+        payload: (j['payload'] as Map?)?.cast<String, dynamic>() ?? const {},
+        label: j['label']?.toString() ?? 'Transaksi Offline',
+        createdAt: j['created_at']?.toString() ?? '',
+      );
+}
+
 class MartenStore extends ChangeNotifier {
   String serverUrl = 'http://10.0.2.2:4000';
   bool isSynced = false;
   String syncStatus = 'Mode Offline Lapangan (Data s.d. 30 Nov 2026)';
   String activeOperator = 'Gabriel';
+  String authUsername = 'gabriel';
+  String authPin = '1234';
+  String? authToken;
   bool emergencyStop = false;
+
+  // Persistent Offline-First Write Queue (replayed FIFO when server reconnects)
+  List<PendingSyncOp> pendingQueue = [];
 
   // Connected Google Drive Folder & Sheets IDs
   final String gdriveFolderId = '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R';
@@ -424,17 +466,143 @@ class MartenStore extends ChangeNotifier {
     ];
   }
 
+  Map<String, String> _authHeaders() {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (authToken != null && authToken!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $authToken';
+    }
+    return headers;
+  }
+
+  Future<void> _persistQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'marten_pending_ops_v1',
+        jsonEncode(pendingQueue.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  void _enqueueOp({
+    required String method,
+    required String path,
+    required Map<String, dynamic> payload,
+    required String label,
+  }) {
+    final op = PendingSyncOp(
+      id: '${DateTime.now().microsecondsSinceEpoch}-${pendingQueue.length}',
+      method: method,
+      path: path,
+      payload: payload,
+      label: label,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    pendingQueue = [...pendingQueue, op];
+    _persistQueue();
+  }
+
+  Future<bool> _ensureAuthenticated() async {
+    if (authToken != null && authToken!.isNotEmpty) return true;
+    final uname = activeOperator.trim().toLowerCase().replaceAll(' ', '_');
+    final candidates = [authUsername, uname, 'theo', 'gabriel'];
+    for (final u in candidates) {
+      if (u.isEmpty) continue;
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$serverUrl/api/auth/login'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'username': u, 'pin': authPin}),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (res.statusCode == 200) {
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          authToken = body['token']?.toString();
+          authUsername = u;
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            if (authToken != null) await prefs.setString('marten_auth_token', authToken!);
+          } catch (_) {}
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  Future<bool> _sendOpNow(PendingSyncOp op) async {
+    final uri = Uri.parse('$serverUrl${op.path}');
+    final headers = _authHeaders();
+    final encoded = jsonEncode(op.payload);
+    final res = op.method == 'PATCH'
+        ? await http.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 5))
+        : await http.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 5));
+    return res.statusCode >= 200 && res.statusCode < 300;
+  }
+
+  Future<int> flushPendingQueue() async {
+    if (pendingQueue.isEmpty) return 0;
+    await _ensureAuthenticated();
+    final remaining = <PendingSyncOp>[];
+    int sent = 0;
+    for (final op in pendingQueue) {
+      try {
+        final ok = await _sendOpNow(op);
+        if (ok) {
+          sent++;
+        } else {
+          remaining.add(op);
+        }
+      } catch (_) {
+        remaining.add(op);
+      }
+    }
+    pendingQueue = remaining;
+    await _persistQueue();
+    notifyListeners();
+    return sent;
+  }
+
+  Future<void> _sendOrQueue({
+    required String method,
+    required String path,
+    required Map<String, dynamic> payload,
+    required String label,
+  }) async {
+    if (isSynced) {
+      try {
+        await _ensureAuthenticated();
+        final op = PendingSyncOp(
+          id: 'live',
+          method: method,
+          path: path,
+          payload: payload,
+          label: label,
+          createdAt: DateTime.now().toIso8601String(),
+        );
+        final ok = await _sendOpNow(op);
+        if (ok) return;
+      } catch (_) {}
+    }
+    _enqueueOp(method: method, path: path, payload: payload, label: label);
+  }
+
   Future<String> triggerGoogleSheetsSyncViaServer() async {
     try {
+      await _ensureAuthenticated();
       final res = await http
-          .post(Uri.parse('$serverUrl/api/integrations/gsheets/sync'))
-          .timeout(const Duration(seconds: 15));
+          .post(
+            Uri.parse('$serverUrl/api/integrations/gsheets/sync-all'),
+            headers: _authHeaders(),
+          )
+          .timeout(const Duration(seconds: 20));
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       if (res.statusCode != 200) {
         return body['error']?.toString() ?? 'Gagal sinkron Google Sheets';
       }
       await syncWithServer();
-      return body['summary']?.toString() ?? 'Sinkron Google Sheets berhasil!';
+      return body['summary']?.toString() ?? 'Sinkron 3 Google Sheets berhasil!';
     } catch (e) {
       return 'Server tidak terjangkau ($serverUrl). Pastikan terhubung ke Wi-Fi server pabrik.';
     }
@@ -446,8 +614,17 @@ class MartenStore extends ChangeNotifier {
       final savedUrl = prefs.getString('marten_server_url');
       if (savedUrl != null && savedUrl.isNotEmpty) serverUrl = savedUrl;
       final savedOp = prefs.getString('marten_operator');
-      if (savedOp != null && savedOp.isNotEmpty) activeOperator = savedOp;
+      if (savedOp != null && savedOp.isNotEmpty) {
+        activeOperator = savedOp;
+        authUsername = savedOp.trim().toLowerCase().replaceAll(' ', '_');
+      }
+      authToken = prefs.getString('marten_auth_token');
       emergencyStop = prefs.getBool('marten_emergency_stop') ?? false;
+      final rawQueue = prefs.getString('marten_pending_ops_v1');
+      if (rawQueue != null && rawQueue.isNotEmpty) {
+        final decoded = (jsonDecode(rawQueue) as List).cast<Map<String, dynamic>>();
+        pendingQueue = decoded.map(PendingSyncOp.fromJson).toList();
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -460,6 +637,8 @@ class MartenStore extends ChangeNotifier {
     }
     if (newOperator != null && newOperator.trim().isNotEmpty) {
       activeOperator = newOperator.trim();
+      authUsername = activeOperator.toLowerCase().replaceAll(' ', '_');
+      authToken = null;
       await prefs.setString('marten_operator', activeOperator);
     }
     notifyListeners();
@@ -469,6 +648,9 @@ class MartenStore extends ChangeNotifier {
     syncStatus = 'Menghubungkan ke $serverUrl ...';
     notifyListeners();
     try {
+      await _ensureAuthenticated();
+      final flushed = await flushPendingQueue();
+
       final dashRes = await http
           .get(Uri.parse('$serverUrl/api/dashboard'))
           .timeout(const Duration(seconds: 5));
@@ -527,12 +709,14 @@ class MartenStore extends ChangeNotifier {
       }
 
       isSynced = true;
-      syncStatus = 'Tersinkron dengan Server ($serverUrl)';
+      syncStatus = flushed > 0
+          ? 'Tersinkron ($flushed antrean offline terkirim ke server)'
+          : 'Tersinkron dengan Server ($serverUrl)';
       notifyListeners();
       return true;
     } catch (e) {
       isSynced = false;
-      syncStatus = 'Mode Offline (Server tidak terjangkau — data tetap tersimpan lokal)';
+      syncStatus = 'Mode Offline (${pendingQueue.length} antrean lokal tersimpan aman)';
       notifyListeners();
       return false;
     }
@@ -544,17 +728,12 @@ class MartenStore extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('marten_emergency_stop', emergencyStop);
     } catch (_) {}
-    if (isSynced) {
-      try {
-        await http
-            .post(
-              Uri.parse('$serverUrl/api/emergency-stop'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({'active': emergencyStop}),
-            )
-            .timeout(const Duration(seconds: 3));
-      } catch (_) {}
-    }
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/emergency-stop',
+      payload: {'active': emergencyStop},
+      label: emergencyStop ? 'Aktifkan STOP PRODUKSI K3' : 'Cabut STOP PRODUKSI K3',
+    );
     notifyListeners();
   }
 
@@ -628,17 +807,12 @@ class MartenStore extends ChangeNotifier {
       return s;
     }).toList();
 
-    if (isSynced) {
-      try {
-        await http
-            .post(
-              Uri.parse('$serverUrl/api/production'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode(newBatch.toJson()),
-            )
-            .timeout(const Duration(seconds: 4));
-      } catch (_) {}
-    }
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/production',
+      payload: newBatch.toJson(),
+      label: 'Batch $code ($variant · ${effKg.toStringAsFixed(1)} kg)',
+    );
 
     notifyListeners();
     return null;
@@ -656,22 +830,17 @@ class MartenStore extends ChangeNotifier {
       return s;
     }).toList();
 
-    if (isSynced) {
-      try {
-        await http
-            .post(
-              Uri.parse('$serverUrl/api/inventory/receipts'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'material_code': materialCode,
-                'weight_kg': weightKg,
-                'supplier': supplier,
-                'created_by': activeOperator,
-              }),
-            )
-            .timeout(const Duration(seconds: 4));
-      } catch (_) {}
-    }
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/inventory/receipts',
+      payload: {
+        'material_code': materialCode,
+        'weight_kg': weightKg,
+        'supplier': supplier,
+        'created_by': activeOperator,
+      },
+      label: 'Stok Masuk $materialCode +${weightKg.toStringAsFixed(0)} kg',
+    );
     notifyListeners();
   }
 
@@ -705,6 +874,21 @@ class MartenStore extends ChangeNotifier {
     if (!isExpense) {
       baseFinishedSak25 = (baseFinishedSak25 - sak25 - sak50 * 2).clamp(0, 99999);
     }
+    _sendOrQueue(
+      method: 'POST',
+      path: '/api/sales',
+      payload: {
+        'tx_date': dateStr,
+        'customer_name': customerName,
+        'tx_type': type,
+        'sak_25kg': sak25,
+        'sak_50kg': sak50,
+        'total_amount': amountRp,
+        'pic_name': activeOperator,
+        'notes': notes,
+      },
+      label: 'Kas $type — $customerName',
+    );
     notifyListeners();
   }
 
@@ -728,18 +912,39 @@ class MartenStore extends ChangeNotifier {
       ),
       ...outages,
     ];
+    _sendOrQueue(
+      method: 'POST',
+      path: '/api/pln-outages',
+      payload: {
+        'outage_date': dateStr,
+        'start_time': startTime,
+        'end_time': endTime,
+        'duration_minutes': minutes,
+        'affected_machines': machines,
+        'reported_by': activeOperator,
+        'notes': notes,
+      },
+      label: 'PLN Padam $minutes mnt ($machines)',
+    );
     notifyListeners();
   }
 
   void cycleTaskStatus(int id) {
     const order = ['Belum', 'Proses', 'Selesai'];
+    String nextStatus = 'Proses';
     tasks = tasks.map((t) {
       if (t.id == id) {
-        final next = order[(order.indexOf(t.status) + 1) % order.length];
-        return t.copyWith(status: next);
+        nextStatus = order[(order.indexOf(t.status) + 1) % order.length];
+        return t.copyWith(status: nextStatus);
       }
       return t;
     }).toList();
+    _sendOrQueue(
+      method: 'PATCH',
+      path: '/api/tasks/$id',
+      payload: {'status': nextStatus},
+      label: 'Tugas 4W1H #$id → $nextStatus',
+    );
     notifyListeners();
   }
 

@@ -82,4 +82,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Kalkulator Mixing & Solver ME v9.1'), findsOneWidget);
   });
+
+  test('MartenStore queues offline mutations cleanly in PendingSyncOp queue', () async {
+    final store = MartenStore();
+    expect(store.pendingQueue, isEmpty);
+
+    final err = await store.addProductionBatch(
+      variant: 'Grower',
+      session: 'Pagi',
+      jagungKg: 40,
+      dedakKg: 10.38,
+      ikanKg: 19.05,
+      min10Kg: 0.71,
+      pigmixKg: 0.35,
+      lignoKg: 0.14,
+      outputSak25: 2.8,
+      weighedKg: 70,
+      moistureDough: 28,
+      moistureDry: 10.8,
+      notes: 'Offline batch test',
+    );
+    expect(err, isNull);
+    store.addSale(
+      customerName: 'Mama Berta',
+      type: 'Order',
+      sak25: 2,
+      sak50: 0,
+      amountRp: 540000,
+      notes: 'Offline sale',
+    );
+    store.addOutage(
+      minutes: 45,
+      startTime: '11:00',
+      endTime: '11:45',
+      machines: 'LET180B',
+      notes: 'Padam lokal',
+    );
+    store.cycleTaskStatus(store.tasks.first.id);
+
+    expect(store.pendingQueue.length, 4);
+    expect(store.pendingQueue[0].path, '/api/production');
+    expect(store.pendingQueue[1].path, '/api/sales');
+    expect(store.pendingQueue[2].path, '/api/pln-outages');
+    expect(store.pendingQueue[3].method, 'PATCH');
+  });
 }
+

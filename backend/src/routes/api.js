@@ -1,6 +1,13 @@
 const express = require('express');
 const { getDb } = require('../db/database');
-const { verifyPin, signToken } = require('../middleware/auth');
+const {
+  hashPin,
+  verifyPin,
+  signToken,
+  requireAuth,
+  requireRoles,
+  recordAudit,
+} = require('../middleware/auth');
 const {
   solveAllFormulas,
   calculateMixingBatch,
@@ -20,6 +27,10 @@ const {
 const {
   refreshDriveFolder,
   syncFromGoogleSheets,
+  syncSalesFromGoogleSheets,
+  sync4W1HFromGoogleSheets,
+  syncAllGoogleSheets,
+  pushToGoogleSheets,
   importProductionCsv,
   getConnectorStatus,
 } = require('../services/googleConnector');
@@ -87,11 +98,50 @@ function createApiRouter() {
       certified_operator: Boolean(user.certified_operator),
     };
     const token = signToken(safeUser);
+    recordAudit(db, { ...req, user: safeUser }, {
+      action: 'LOGIN',
+      entity: 'users',
+      entity_id: safeUser.username,
+      details: `${safeUser.full_name} (${safeUser.title}) masuk ke sistem.`,
+    });
     res.json({ token, user: safeUser });
   });
 
   router.get('/auth/me', (req, res) => {
     res.json({ user: req.user || null });
+  });
+
+  // Auth: Change PIN (Authenticated user changes own PIN)
+  router.post('/auth/change-pin', requireAuth, (req, res) => {
+    const { current_pin, new_pin } = req.body || {};
+    if (!current_pin || !new_pin) {
+      return res.status(400).json({ error: 'PIN lama dan PIN baru wajib diisi.' });
+    }
+    const cleanNew = String(new_pin).trim();
+    if (!/^\d{4,8}$/.test(cleanNew)) {
+      return res.status(400).json({ error: 'PIN baru harus terdiri dari 4 hingga 8 digit angka.' });
+    }
+    const db = getDb();
+    const user = db.prepare('SELECT * FROM users WHERE id = ? AND active = 1').get(req.user.id);
+    if (!user || !verifyPin(current_pin, user.pin_hash)) {
+      return res.status(401).json({ error: 'PIN lama tidak sesuai.' });
+    }
+    db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(cleanNew), user.id);
+    recordAudit(db, req, {
+      action: 'CHANGE_PIN',
+      entity: 'users',
+      entity_id: user.username,
+      details: `${user.full_name} memperbarui PIN akses akun.`,
+    });
+    res.json({ updated: true, message: 'PIN berhasil diperbarui.' });
+  });
+
+  // Audit Trail (latest 120 governance events)
+  router.get('/audit-logs', requireAuth, (req, res) => {
+    const db = getDb();
+    const limit = Math.min(200, Math.max(10, Number(req.query.limit || 100)));
+    const logs = db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit);
+    res.json({ logs });
   });
 
   // Executive Dashboard
@@ -107,7 +157,7 @@ function createApiRouter() {
     res.json({ config: getConfigMap(db), items: rows });
   });
 
-  router.patch('/config', (req, res) => {
+  router.patch('/config', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), (req, res) => {
     const db = getDb();
     const updates = req.body || {};
     const stmt = db.prepare('UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?');
@@ -116,6 +166,12 @@ function createApiRouter() {
       const info = stmt.run(String(v), k);
       updated += info.changes;
     }
+    recordAudit(db, req, {
+      action: 'UPDATE_CONFIG',
+      entity: 'system_config',
+      entity_id: Object.keys(updates).join(','),
+      details: `Memperbarui ${updated} parameter konfigurasi sistem.`,
+    });
     res.json({ updated, config: getConfigMap(db) });
   });
 
@@ -144,7 +200,7 @@ function createApiRouter() {
     });
   });
 
-  router.patch('/materials/:code', (req, res) => {
+  router.patch('/materials/:code', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur', 'keuangan'), (req, res) => {
     const db = getDb();
     const code = String(req.params.code || '').toUpperCase();
     const existing = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(code);
@@ -167,6 +223,12 @@ function createApiRouter() {
       code
     );
     const updated = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(code);
+    recordAudit(db, req, {
+      action: 'UPDATE_MATERIAL',
+      entity: 'raw_materials',
+      entity_id: code,
+      details: `Harga/nutrisi ${code} diperbarui (Rp ${updated.price_per_kg}/kg, CP ${updated.cp_pct}%).`,
+    });
     res.json({ material: updated });
   });
 
@@ -226,7 +288,7 @@ function createApiRouter() {
     res.json({ stats, logs });
   });
 
-  router.post('/production', (req, res) => {
+  router.post('/production', requireAuth, (req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     if (config.emergency_stop === '1') {
@@ -302,13 +364,28 @@ function createApiRouter() {
       );
 
     const created = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_PRODUCTION',
+      entity: 'production_logs',
+      entity_id: created.batch_code,
+      details: `Batch ${created.batch_code} (${variant}, ${created.effective_kg} kg, Yield ${created.yield_pct}%, QC ${created.qc_status}).`,
+    });
+    // Non-blocking 2-way auto-push to Google Sheets if Apps Script Bridge is configured
+    pushToGoogleSheets(db, { type: 'production', payload: created }).catch(() => {});
     res.status(201).json({ log: created });
   });
 
-  router.delete('/production/:id', (req, res) => {
+  router.delete('/production/:id', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), (req, res) => {
     const db = getDb();
-    const info = db.prepare('DELETE FROM production_logs WHERE id = ?').run(Number(req.params.id));
+    const id = Number(req.params.id);
+    const info = db.prepare('DELETE FROM production_logs WHERE id = ?').run(id);
     if (!info.changes) return res.status(404).json({ error: 'Log produksi tidak ditemukan.' });
+    recordAudit(db, req, {
+      action: 'DELETE_PRODUCTION',
+      entity: 'production_logs',
+      entity_id: id,
+      details: `Menghapus log produksi #${id}.`,
+    });
     res.json({ deleted: true });
   });
 
@@ -349,7 +426,7 @@ function createApiRouter() {
     res.json({ ...inv, receipts });
   });
 
-  router.post('/inventory/receipts', (req, res) => {
+  router.post('/inventory/receipts', requireAuth, (req, res) => {
     const db = getDb();
     const body = req.body || {};
     const materialCode = String(body.material_code || '').toUpperCase();
@@ -383,6 +460,13 @@ function createApiRouter() {
       );
 
     const created = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_RECEIPT',
+      entity: 'stock_receipts',
+      entity_id: created.doc_number,
+      details: `Penerimaan ${materialCode} +${weightKg} kg (${body.supplier || 'Pemasok lokal'}).`,
+    });
+    pushToGoogleSheets(db, { type: 'receipt', payload: created }).catch(() => {});
     res.status(201).json({ receipt: created, inventory: computeInventory(db) });
   });
 
@@ -440,7 +524,7 @@ function createApiRouter() {
     res.json({ ...summary, customers });
   });
 
-  router.post('/sales', (req, res) => {
+  router.post('/sales', requireAuth, (req, res) => {
     const db = getDb();
     const body = req.body || {};
     const customerName = String(body.customer_name || '').trim();
@@ -498,6 +582,13 @@ function createApiRouter() {
       );
 
     const created = db.prepare('SELECT * FROM sales_transactions WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_SALE',
+      entity: 'sales_transactions',
+      entity_id: created.id,
+      details: `${txType} — ${customerName} (Rp ${totalAmount.toLocaleString('id-ID')}).`,
+    });
+    pushToGoogleSheets(db, { type: 'sale', payload: created }).catch(() => {});
     res.status(201).json({ transaction: created });
   });
 
@@ -507,7 +598,7 @@ function createApiRouter() {
     res.json({ customers });
   });
 
-  router.post('/customers', (req, res) => {
+  router.post('/customers', requireAuth, (req, res) => {
     const db = getDb();
     const body = req.body || {};
     if (!body.name) return res.status(400).json({ error: 'Nama pelanggan wajib diisi.' });
@@ -526,10 +617,16 @@ function createApiRouter() {
         body.notes || ''
       );
     const created = db.prepare('SELECT * FROM customers WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_CUSTOMER',
+      entity: 'customers',
+      entity_id: created.id,
+      details: `Pelanggan baru: ${created.name} (${created.tier}, ${created.location}).`,
+    });
     res.status(201).json({ customer: created });
   });
 
-  // Purchase Requests (PR to Shanti with Authority Matrix)
+  // Purchase Requests (PR to Shanti with Authority Matrix & RBAC)
   router.get('/purchase-requests', (_req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
@@ -540,7 +637,7 @@ function createApiRouter() {
     });
   });
 
-  router.post('/purchase-requests', (req, res) => {
+  router.post('/purchase-requests', requireAuth, (req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     const limit = Number(config.theo_budget_limit_rp || 2500000);
@@ -576,31 +673,63 @@ function createApiRouter() {
         body.notes || ''
       );
     const created = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_PR',
+      entity: 'purchase_requests',
+      entity_id: created.pr_number,
+      details: `${created.pr_number} (${created.item_name}, Rp ${estimatedCost.toLocaleString('id-ID')}) → Tier ${approvalTier}.`,
+    });
     res.status(201).json({ request: created });
   });
 
-  router.patch('/purchase-requests/:id', (req, res) => {
+  router.patch('/purchase-requests/:id', requireAuth, (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'PR tidak ditemukan.' });
+
+    const config = getConfigMap(db);
+    const limit = Number(config.theo_budget_limit_rp || 2500000);
     const { status, approved_by, notes } = req.body || {};
+
+    // RBAC Authority Matrix check when approving/rejecting PR
+    if (status === 'Disetujui' || status === 'Ditolak') {
+      if (Number(existing.estimated_cost || 0) > limit) {
+        if (req.user.role !== 'direktur') {
+          return res.status(403).json({
+            error: `PR > Rp ${limit.toLocaleString('id-ID')} (${existing.pr_number}) wajib persetujuan Direktur (Pak Eng Go).`,
+          });
+        }
+      } else if (!['pj_pabrik', 'direktur', 'manajer_proyek', 'keuangan'].includes(req.user.role)) {
+        return res.status(403).json({
+          error: 'Hanya PJ Pabrik (Theo), Keuangan (Shanti), Manajer Proyek, atau Direktur yang berwenang menyetujui PR.',
+        });
+      }
+    }
+
     db.prepare('UPDATE purchase_requests SET status = ?, approved_by = ?, notes = ? WHERE id = ?').run(
       status || existing.status,
-      approved_by !== undefined ? approved_by : existing.approved_by,
+      approved_by !== undefined ? approved_by : (status === 'Disetujui' ? req.user.full_name : existing.approved_by),
       notes !== undefined ? notes : existing.notes,
       id
     );
-    res.json({ request: db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id) });
+    const updated = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'UPDATE_PR',
+      entity: 'purchase_requests',
+      entity_id: updated.pr_number,
+      details: `Status ${updated.pr_number} → ${updated.status} oleh ${req.user.full_name}.`,
+    });
+    res.json({ request: updated });
   });
 
-  // Machines, PLN Outages, & K3 Safety
+  // Machines, Preventive Maintenance, PLN Outages, & K3 Safety
   router.get('/machines', (_req, res) => {
     const db = getDb();
     res.json(computeMachineAndPowerSummary(db));
   });
 
-  router.patch('/machines/:id', (req, res) => {
+  router.patch('/machines/:id', requireAuth, (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM machines WHERE id = ?').get(id);
@@ -622,10 +751,135 @@ function createApiRouter() {
       b.notes ?? existing.notes,
       id
     );
-    res.json({ machine: db.prepare('SELECT * FROM machines WHERE id = ?').get(id) });
+    const updated = db.prepare('SELECT * FROM machines WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'UPDATE_MACHINE',
+      entity: 'machines',
+      entity_id: updated.code,
+      details: `Update mesin ${updated.code}: status=${updated.status}, fasa=${updated.phase_assignment}.`,
+    });
+    res.json({ machine: updated });
   });
 
-  router.post('/pln-outages', (req, res) => {
+  // Preventive Maintenance (PM) Schedules & Running Hours
+  router.get('/maintenance', (_req, res) => {
+    const db = getDb();
+    const rows = db.prepare('SELECT * FROM machine_maintenance ORDER BY id ASC').all();
+    const items = rows.map((r) => {
+      const hoursSince = Math.max(0, round(Number(r.current_hours) - Number(r.last_service_hours), 1));
+      const pct = r.interval_hours > 0 ? Math.round((hoursSince / r.interval_hours) * 100) : 0;
+      const computedStatus = pct >= 100 ? 'Lewat Jadwal' : pct >= 80 ? 'Mendekati Jadwal' : 'Terjadwal';
+      return { ...r, hours_since_service: hoursSince, usage_pct: pct, computed_status: computedStatus };
+    });
+    const overdueCount = items.filter((i) => i.computed_status === 'Lewat Jadwal').length;
+    const dueSoonCount = items.filter((i) => i.computed_status === 'Mendekati Jadwal').length;
+    res.json({
+      summary: { total: items.length, overdue: overdueCount, due_soon: dueSoonCount },
+      items,
+    });
+  });
+
+  router.post('/maintenance', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.machine_code || !b.task_name) {
+      return res.status(400).json({ error: 'Kode mesin dan jenis perawatan wajib diisi.' });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const interval = Math.max(5, Number(b.interval_hours || 50));
+    const currentHrs = Number(b.current_hours || 0);
+    const lastHrs = Number(b.last_service_hours ?? currentHrs);
+    const info = db
+      .prepare(`
+        INSERT INTO machine_maintenance (
+          machine_code, machine_name, task_name, interval_hours, last_service_hours,
+          current_hours, last_service_date, next_due_date, priority, status, performed_by, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(b.machine_code).trim().toUpperCase(),
+        String(b.machine_name || b.machine_code).trim(),
+        String(b.task_name).trim(),
+        interval,
+        lastHrs,
+        currentHrs,
+        b.last_service_date || today,
+        b.next_due_date || addDays(today, 14),
+        b.priority || 'Sedang',
+        'Terjadwal',
+        b.performed_by || req.user?.full_name || 'Gabriel',
+        b.notes || ''
+      );
+    const created = db.prepare('SELECT * FROM machine_maintenance WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_MAINTENANCE',
+      entity: 'machine_maintenance',
+      entity_id: created.machine_code,
+      details: `Jadwal PM baru ${created.machine_code}: ${created.task_name} (interval ${interval} jam).`,
+    });
+    res.status(201).json({ item: created });
+  });
+
+  router.patch('/maintenance/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM machine_maintenance WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Jadwal perawatan mesin tidak ditemukan.' });
+
+    const b = req.body || {};
+    const today = new Date().toISOString().slice(0, 10);
+    let currentHours =
+      b.add_hours !== undefined
+        ? round(Number(existing.current_hours) + Number(b.add_hours), 1)
+        : b.current_hours !== undefined
+        ? Number(b.current_hours)
+        : Number(existing.current_hours);
+    let lastServiceHours = b.last_service_hours !== undefined ? Number(b.last_service_hours) : Number(existing.last_service_hours);
+    let lastServiceDate = b.last_service_date ?? existing.last_service_date;
+    let nextDueDate = b.next_due_date ?? existing.next_due_date;
+    let performedBy = b.performed_by ?? existing.performed_by;
+
+    if (b.mark_serviced) {
+      lastServiceHours = currentHours;
+      lastServiceDate = today;
+      nextDueDate = addDays(today, 14);
+      performedBy = req.user?.full_name || performedBy || 'Gabriel';
+      // Also update machines.last_maintenance if code matches
+      db.prepare('UPDATE machines SET last_maintenance = ? WHERE code = ?').run(today, existing.machine_code);
+    }
+
+    const hoursSince = Math.max(0, currentHours - lastServiceHours);
+    const pct = existing.interval_hours > 0 ? (hoursSince / existing.interval_hours) * 100 : 0;
+    const status = pct >= 100 ? 'Lewat Jadwal' : pct >= 80 ? 'Mendekati Jadwal' : 'Terjadwal';
+
+    db.prepare(`
+      UPDATE machine_maintenance
+      SET current_hours = ?, last_service_hours = ?, last_service_date = ?, next_due_date = ?,
+          status = ?, performed_by = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      currentHours,
+      lastServiceHours,
+      lastServiceDate,
+      nextDueDate,
+      status,
+      performedBy,
+      b.notes !== undefined ? b.notes : existing.notes,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM machine_maintenance WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: b.mark_serviced ? 'COMPLETE_MAINTENANCE' : 'LOG_MACHINE_HOURS',
+      entity: 'machine_maintenance',
+      entity_id: updated.machine_code,
+      details: b.mark_serviced
+        ? `Servis selesai: ${updated.machine_code} — ${updated.task_name} (jam ${currentHours}).`
+        : `Update jam operasi ${updated.machine_code}: ${currentHours} jam (status: ${status}).`,
+    });
+    res.json({ item: updated });
+  });
+
+  router.post('/pln-outages', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
     const duration = Number(b.duration_minutes || 0);
@@ -645,10 +899,16 @@ function createApiRouter() {
         b.reported_by || req.user?.full_name || 'Gabriel'
       );
     const created = db.prepare('SELECT * FROM pln_outages WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'LOG_PLN_OUTAGE',
+      entity: 'pln_outages',
+      entity_id: created.id,
+      details: `PLN padam ${duration} menit (${created.outage_date}, mesin: ${created.affected_machines}).`,
+    });
     res.status(201).json({ outage: created });
   });
 
-  router.post('/safety-incidents', (req, res) => {
+  router.post('/safety-incidents', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.description) return res.status(400).json({ error: 'Deskripsi insiden K3 wajib diisi.' });
@@ -668,15 +928,20 @@ function createApiRouter() {
         b.status || 'Terbuka',
         b.reported_by || req.user?.full_name || 'Gabriel'
       );
-    // If severity is Tinggi/Kritis, automatically trigger emergency stop
     if (b.severity === 'Tinggi' || b.severity === 'Kritis' || b.trigger_stop) {
       db.prepare("UPDATE system_config SET value = '1', updated_at = CURRENT_TIMESTAMP WHERE key = 'emergency_stop'").run();
     }
     const created = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_K3_INCIDENT',
+      entity: 'safety_incidents',
+      entity_id: created.id,
+      details: `Insiden K3 (${created.severity}) di ${created.area}: ${created.description.slice(0, 80)}.`,
+    });
     res.status(201).json({ incident: created });
   });
 
-  router.patch('/safety-incidents/:id', (req, res) => {
+  router.patch('/safety-incidents/:id', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur', 'supervisor'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id);
@@ -687,14 +952,36 @@ function createApiRouter() {
       action_taken !== undefined ? action_taken : existing.action_taken,
       id
     );
-    res.json({ incident: db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id) });
+    const updated = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'UPDATE_K3_INCIDENT',
+      entity: 'safety_incidents',
+      entity_id: id,
+      details: `Insiden K3 #${id} → ${updated.status}.`,
+    });
+    res.json({ incident: updated });
   });
 
-  router.post('/emergency-stop', (req, res) => {
+  router.post('/emergency-stop', requireAuth, (req, res) => {
     const db = getDb();
-    const active = req.body?.active ? '1' : '0';
-    db.prepare("UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'emergency_stop'").run(active);
-    res.json({ emergency_stop: active === '1' });
+    const activate = Boolean(req.body?.active);
+    // Any logged-in worker may ACTIVATE K3 emergency stop; only PJ/Manajer/Direktur may LIFT it!
+    if (!activate && !['pj_pabrik', 'manajer_proyek', 'direktur'].includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'Hanya PJ Pabrik (Theo), Manajer Proyek (Dion), atau Direktur (Pak Eng Go) yang berwenang mencabut STOP PRODUKSI K3.',
+      });
+    }
+    const val = activate ? '1' : '0';
+    db.prepare("UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'emergency_stop'").run(val);
+    recordAudit(db, req, {
+      action: activate ? 'K3_EMERGENCY_STOP_ON' : 'K3_EMERGENCY_STOP_OFF',
+      entity: 'system_config',
+      entity_id: 'emergency_stop',
+      details: activate
+        ? `STOP PRODUKSI K3 DIAKTIFKAN oleh ${req.user.full_name}.`
+        : `STOP PRODUKSI K3 DICABUT (area dinyatakan aman) oleh ${req.user.full_name}.`,
+    });
+    res.json({ emergency_stop: activate });
   });
 
   // 4W1H Handover & Operations Tasks
@@ -717,7 +1004,7 @@ function createApiRouter() {
     res.json({ tasks, contacts });
   });
 
-  router.post('/tasks', (req, res) => {
+  router.post('/tasks', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.what_task) return res.status(400).json({ error: 'Deskripsi tugas (WHAT) wajib diisi.' });
@@ -741,10 +1028,17 @@ function createApiRouter() {
         b.evidence || '',
         b.status || 'Belum'
       );
-    res.status(201).json({ task: db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(info.lastInsertRowid) });
+    const created = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_TASK_4W1H',
+      entity: 'tasks_4w1h',
+      entity_id: created.task_no,
+      details: `Tugas 4W1H #${created.task_no}: ${created.what_task.slice(0, 80)}.`,
+    });
+    res.status(201).json({ task: created });
   });
 
-  router.patch('/tasks/:id', (req, res) => {
+  router.patch('/tasks/:id', requireAuth, (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
@@ -760,7 +1054,14 @@ function createApiRouter() {
       b.who_executor ?? existing.who_executor,
       id
     );
-    res.json({ task: db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id) });
+    const updated = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'UPDATE_TASK_4W1H',
+      entity: 'tasks_4w1h',
+      entity_id: updated.task_no,
+      details: `Tugas #${updated.task_no} → ${updated.status}.`,
+    });
+    res.json({ task: updated });
   });
 
   // Contacts
@@ -800,7 +1101,7 @@ function createApiRouter() {
     });
   });
 
-  // Google Drive Folder & Google Sheets Connector
+  // Google Drive Folder & Google Sheets Connector (3 Spreadsheets + 2-Way Push)
   router.get('/integrations/gdrive/status', async (_req, res, next) => {
     try {
       const db = getDb();
@@ -811,7 +1112,7 @@ function createApiRouter() {
     }
   });
 
-  router.patch('/integrations/gdrive/config', async (req, res, next) => {
+  router.patch('/integrations/gdrive/config', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), async (req, res, next) => {
     try {
       const db = getDb();
       const allowed = [
@@ -828,6 +1129,12 @@ function createApiRouter() {
           stmt.run(String(req.body[k]).trim(), k);
         }
       }
+      recordAudit(db, req, {
+        action: 'UPDATE_GDRIVE_CONFIG',
+        entity: 'system_config',
+        entity_id: 'gdrive_connector',
+        details: 'Konfigurasi konektor Google Drive & Sheets diperbarui.',
+      });
       const status = await getConnectorStatus(db);
       res.json({ saved: true, ...status });
     } catch (err) {
@@ -835,10 +1142,16 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gdrive/refresh-folder', async (_req, res) => {
+  router.post('/integrations/gdrive/refresh-folder', requireAuth, async (req, res) => {
     try {
       const db = getDb();
       const result = await refreshDriveFolder(db);
+      recordAudit(db, req, {
+        action: 'SYNC_GDRIVE_FOLDER',
+        entity: 'gdrive_files',
+        entity_id: result.transport,
+        details: `Refresh folder GDrive: ${result.count} file via ${result.transport}.`,
+      });
       const status = await getConnectorStatus(db);
       res.json({ ...result, status });
     } catch (err) {
@@ -846,17 +1159,91 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/sync', async (_req, res) => {
+  router.post('/integrations/gsheets/sync', requireAuth, async (req, res) => {
     try {
       const db = getDb();
       const result = await syncFromGoogleSheets(db);
+      recordAudit(db, req, {
+        action: 'SYNC_GSHEETS_KALKULATOR',
+        entity: 'production_logs',
+        entity_id: result.transport,
+        details: result.summary,
+      });
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
   });
 
-  router.post('/integrations/gsheets/import-csv', (req, res) => {
+  router.post('/integrations/gsheets/sync-sales', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const result = await syncSalesFromGoogleSheets(db);
+      recordAudit(db, req, {
+        action: 'SYNC_GSHEETS_SALES',
+        entity: 'sales_transactions',
+        entity_id: result.transport,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/sync-4w1h', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const result = await sync4W1HFromGoogleSheets(db);
+      recordAudit(db, req, {
+        action: 'SYNC_GSHEETS_4W1H',
+        entity: 'tasks_4w1h',
+        entity_id: result.transport,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/sync-all', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const result = await syncAllGoogleSheets(db);
+      recordAudit(db, req, {
+        action: 'SYNC_GSHEETS_ALL',
+        entity: 'sync_logs',
+        entity_id: `${result.synced_sheets}/3`,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/push', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const type = req.body?.type || 'production';
+      const result = await pushToGoogleSheets(db, { type, payload: req.body?.payload || null });
+      if (result.skipped) {
+        return res.status(400).json({ error: result.reason });
+      }
+      recordAudit(db, req, {
+        action: 'PUSH_GSHEETS_2WAY',
+        entity: 'sync_logs',
+        entity_id: type,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/integrations/gsheets/import-csv', requireAuth, (req, res) => {
     try {
       const db = getDb();
       const csvText = req.body?.csv_text || '';
@@ -864,6 +1251,12 @@ function createApiRouter() {
         return res.status(400).json({ error: 'Tempelkan isi CSV/TSV dari tab LOG PRODUKSI terlebih dahulu.' });
       }
       const result = importProductionCsv(db, csvText);
+      recordAudit(db, req, {
+        action: 'IMPORT_CSV',
+        entity: 'production_logs',
+        entity_id: 'csv_upload',
+        details: result.summary,
+      });
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -876,7 +1269,7 @@ function createApiRouter() {
     res.json(getLiveStesContext(db));
   });
 
-  router.post('/stes/revisions', (req, res) => {
+  router.post('/stes/revisions', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.version || !b.title || !b.changes_summary) {
@@ -895,6 +1288,12 @@ function createApiRouter() {
         b.author || req.user?.full_name || 'Tim Riset STES PT KPG'
       );
     const created = db.prepare('SELECT * FROM stes_revisions WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_STES_REVISION',
+      entity: 'stes_revisions',
+      entity_id: created.version,
+      details: `Revisi Living Document STES ${created.version}: ${created.title}.`,
+    });
     res.status(201).json({ revision: created });
   });
 

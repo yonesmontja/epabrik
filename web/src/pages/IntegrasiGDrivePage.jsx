@@ -38,6 +38,34 @@ const APPS_SCRIPT_SNIPPET = `function doGet(e) {
       stok: stokSheet ? stokSheet.getDataRange().getDisplayValues() : []
     })).setMimeType(ContentService.MimeType.JSON);
   }
+  if (action === 'readSales') {
+    var ssS = SpreadsheetApp.openById(e.parameter.sheetId);
+    var shS = ssS.getSheetByName('Sheet1') || ssS.getSheets()[0];
+    return ContentService.createTextOutput(JSON.stringify({ rows: shS.getDataRange().getDisplayValues() })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (action === 'read4W1H') {
+    var ssW = SpreadsheetApp.openById(e.parameter.sheetId);
+    var shW = ssW.getSheetByName('4W1H') || ssW.getSheets()[0];
+    return ContentService.createTextOutput(JSON.stringify({ rows: shW.getDataRange().getDisplayValues() })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doPost(e) {
+  var body = JSON.parse(e.postData.contents || '{}');
+  var ss = SpreadsheetApp.openById(body.sheetId);
+  var rows = Array.isArray(body.data) ? body.data : [body.data];
+  if (body.action === 'appendProduction') {
+    var sh = ss.getSheetByName('LOG PRODUKSI');
+    rows.forEach(function(r) {
+      sh.appendRow([r.prod_date, r.session, r.variant, r.jagung_kg, r.dedak_kg, r.tepung_ikan_kg, r.mineral10_kg, r.pigmix_kg, r.lignobond_kg, r.total_input_kg, r.output_sak25, r.weighed_kg || '', r.effective_kg, r.yield_pct + '%', r.inhouse_sak25 || 0, r.sold_sak25 || 0, r.sample_sak25 || 0, '', '', '', r.notes || '']);
+    });
+  } else if (body.action === 'appendSale') {
+    var shS = ss.getSheetByName('Sheet1') || ss.getSheets()[0];
+    rows.forEach(function(r) {
+      shS.appendRow(['', r.tx_date, r.customer_name, '', r.tx_type, r.sak_25kg || '', r.sak_50kg || '', (r.price_25kg || 0) / 1000, (r.price_50kg || 0) / 1000, (r.total_amount || 0) / 1000, (r.debit || 0) / 1000, (r.credit || 0) / 1000, '', r.notes || '']);
+    });
+  }
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, appended: rows.length })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
 export default function IntegrasiGDrivePage({ onNotify }) {
@@ -47,6 +75,7 @@ export default function IntegrasiGDrivePage({ onNotify }) {
   const [category, setCategory] = useState('ALL');
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [refreshingFolder, setRefreshingFolder] = useState(false);
+  const [pushing2Way, setPushing2Way] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [importingCsv, setImportingCsv] = useState(false);
 
@@ -78,16 +107,32 @@ export default function IntegrasiGDrivePage({ onNotify }) {
     loadStatus();
   }, []);
 
-  async function handleSyncSheets() {
+  async function handleSyncSheets(endpoint = '/integrations/gsheets/sync-all') {
     setSyncingSheets(true);
     try {
-      const res = await apiRequest('/integrations/gsheets/sync', { method: 'POST' });
+      const res = await apiRequest(endpoint, { method: 'POST' });
       onNotify?.(res.summary || 'Sinkronisasi Google Sheets berhasil!');
       loadStatus();
     } catch (err) {
       onNotify?.(err.message, true);
     } finally {
       setSyncingSheets(false);
+    }
+  }
+
+  async function handlePush2Way(type = 'production') {
+    setPushing2Way(true);
+    try {
+      const res = await apiRequest('/integrations/gsheets/push', {
+        method: 'POST',
+        body: { type },
+      });
+      onNotify?.(res.summary || 'Push 2-Arah ke Google Sheets berhasil!');
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setPushing2Way(false);
     }
   }
 
@@ -205,8 +250,17 @@ export default function IntegrasiGDrivePage({ onNotify }) {
             >
               <RefreshCw size={14} /> {refreshingFolder ? 'Memuat Folder...' : 'Refresh Daftar Folder'}
             </button>
-            <button className="btn btn-amber btn-sm" onClick={handleSyncSheets} disabled={syncingSheets}>
-              <Cloud size={15} /> {syncingSheets ? 'Menyinkronkan...' : 'Sync Sekarang dari Google Sheets'}
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => handlePush2Way('production')}
+              disabled={pushing2Way}
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.34)' }}
+              title="Kirim batch terbaru ke Google Sheets via Apps Script Bridge (2-Arah)"
+            >
+              <Upload size={14} /> {pushing2Way ? 'Mengirim...' : 'Push 2-Arah ke Sheets'}
+            </button>
+            <button className="btn btn-amber btn-sm" onClick={() => handleSyncSheets('/integrations/gsheets/sync-all')} disabled={syncingSheets}>
+              <Cloud size={15} /> {syncingSheets ? 'Menyinkronkan...' : 'Sync Semua 3 Google Sheets'}
             </button>
           </div>
         </div>
@@ -214,23 +268,41 @@ export default function IntegrasiGDrivePage({ onNotify }) {
 
       {/* Linked Core Spreadsheets */}
       <div className="grid-3">
-        {status.spreadsheets.map((ss) => (
-          <div key={ss.key} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                <FileSpreadsheet size={17} color="#1f6f4a" />
-                <strong style={{ fontSize: 13.5 }}>{ss.name}</strong>
+        {status.spreadsheets.map((ss) => {
+          const syncEndpoint =
+            ss.key === 'gsheets_sales_id'
+              ? '/integrations/gsheets/sync-sales'
+              : ss.key === 'gsheets_4w1h_id'
+              ? '/integrations/gsheets/sync-4w1h'
+              : '/integrations/gsheets/sync';
+          return (
+            <div key={ss.key} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <FileSpreadsheet size={17} color="#1f6f4a" />
+                  <strong style={{ fontSize: 13.5 }}>{ss.name}</strong>
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{ss.role}</p>
               </div>
-              <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{ss.role}</p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{ss.id.slice(0, 12)}…</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={syncingSheets}
+                    onClick={() => handleSyncSheets(syncEndpoint)}
+                  >
+                    <RefreshCw size={12} /> Sync
+                  </button>
+                  <a href={ss.url} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
+                    <ExternalLink size={13} /> Buka
+                  </a>
+                </div>
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{ss.id.slice(0, 14)}…</span>
-              <a href={ss.url} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                <ExternalLink size={13} /> Buka Sheet
-              </a>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Sub-navigation Tabs */}

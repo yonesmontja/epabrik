@@ -318,10 +318,53 @@ class _OperationsScreenState extends State<OperationsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Konektor Google Drive & Sinkronisasi Server', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                            const Text('Konektor Google Drive & Antrean Offline-First', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
                             const SizedBox(height: 4),
                             Text(store.syncStatus, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 6),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: store.pendingQueue.isEmpty ? MartenTheme.okBg : MartenTheme.warnBg,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    store.pendingQueue.isEmpty ? Icons.cloud_done_rounded : Icons.outbox_rounded,
+                                    size: 16,
+                                    color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      store.pendingQueue.isEmpty
+                                          ? 'Antrean Offline bersih — semua transaksi lokal tersinkron.'
+                                          : 'Antrean Offline: ${store.pendingQueue.length} transaksi menunggu terkirim ke server.',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (store.pendingQueue.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              ...store.pendingQueue.take(3).map(
+                                    (op) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        '• [${op.method}] ${op.label}',
+                                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: MartenTheme.inkMuted),
+                                      ),
+                                    ),
+                                  ),
+                            ],
+                            const SizedBox(height: 6),
                             Text(
                               'Folder GDrive: 03_Pabrik_Pakan (${store.gdriveFolderId.substring(0, 12)}…)',
                               style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: MartenTheme.forest),
@@ -334,7 +377,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                             const SizedBox(height: 8),
                             TextField(
                               controller: _opCtrl,
-                              decoration: const InputDecoration(labelText: 'Nama Operator Aktif'),
+                              decoration: const InputDecoration(labelText: 'Nama Operator / Username (mis. Theo / Gabriel)'),
                             ),
                             const SizedBox(height: 10),
                             Row(
@@ -348,13 +391,20 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                       final ok = await store.syncWithServer();
                                       messenger.showSnackBar(
                                         SnackBar(
-                                          content: Text(ok ? 'Sinkronisasi server berhasil!' : 'Mode Offline aktif — data tetap aman di perangkat.'),
+                                          content: Text(
+                                            ok
+                                                ? 'Sinkronisasi server & kirim antrean offline berhasil!'
+                                                : 'Mode Offline aktif — ${store.pendingQueue.length} data tetap aman di antrean.',
+                                          ),
                                           backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
                                         ),
                                       );
                                     },
                                     icon: const Icon(Icons.sync_rounded, size: 16),
-                                    label: const Text('Sync Server', style: TextStyle(fontSize: 12.5)),
+                                    label: Text(
+                                      store.pendingQueue.isEmpty ? 'Sync Server' : 'Kirim (${store.pendingQueue.length})',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
@@ -370,7 +420,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                       );
                                     },
                                     icon: const Icon(Icons.cloud_download_rounded, size: 16),
-                                    label: const Text('Sync GSheets', style: TextStyle(fontSize: 12.5)),
+                                    label: const Text('Sync 3 Sheets', style: TextStyle(fontSize: 12.5)),
                                   ),
                                 ),
                               ],

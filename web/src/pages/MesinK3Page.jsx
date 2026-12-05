@@ -44,6 +44,7 @@ const SOP_STEPS = [
 export default function MesinK3Page({ onEmergencyChange, onNotify }) {
   const [data, setData] = useState(null);
   const [catalog, setCatalog] = useState(null);
+  const [pmData, setPmData] = useState({ summary: { total: 0, overdue: 0, due_soon: 0 }, items: [] });
   const [catalogCat, setCatalogCat] = useState('ALL');
   const [lightboxImg, setLightboxImg] = useState(null);
   const [tab, setTab] = useState('machines');
@@ -78,12 +79,40 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
 
   async function load() {
     try {
-      const [mRes, cRes] = await Promise.all([
+      const [mRes, cRes, pmRes] = await Promise.all([
         apiRequest('/machines'),
         apiRequest('/machine-catalog'),
+        apiRequest('/maintenance').catch(() => ({ summary: { total: 0, overdue: 0, due_soon: 0 }, items: [] })),
       ]);
       setData(mRes);
       setCatalog(cRes);
+      setPmData(pmRes);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleLogPmHours(item, addHours) {
+    try {
+      await apiRequest(`/maintenance/${item.id}`, {
+        method: 'PATCH',
+        body: { add_hours: addHours },
+      });
+      onNotify?.(`+${addHours} jam operasi dicatat untuk ${item.machine_code}.`);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleCompletePm(item) {
+    try {
+      await apiRequest(`/maintenance/${item.id}`, {
+        method: 'PATCH',
+        body: { mark_serviced: true },
+      });
+      onNotify?.(`Servis ${item.machine_code} ditandai selesai & jadwal berikutnya diperbarui!`);
+      load();
     } catch (err) {
       onNotify?.(err.message, true);
     }
@@ -238,11 +267,14 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
           <button className={`tab-btn ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>
             Mesin Aktif ({data.machines.length})
           </button>
+          <button className={`tab-btn ${tab === 'pm' ? 'active' : ''}`} onClick={() => setTab('pm')}>
+            Perawatan Mesin / PM ({pmData.items.length}{pmData.summary.overdue > 0 ? ` · ${pmData.summary.overdue} Lewat!` : ''})
+          </button>
           <button className={`tab-btn ${tab === 'catalog' ? 'active' : ''}`} onClick={() => setTab('catalog')}>
-            Katalog Mesin & Line ({catalog?.items?.length || 21})
+            Katalog Mesin &amp; Line ({catalog?.items?.length || 21})
           </button>
           <button className={`tab-btn ${tab === 'sop' ? 'active' : ''}`} onClick={() => setTab('sop')}>
-            SOP Air Panas & Timer
+            SOP Air Panas &amp; Timer
           </button>
           <button className={`tab-btn ${tab === 'pln' ? 'active' : ''}`} onClick={() => setTab('pln')}>
             Log Padam PLN ({data.outages.length})
@@ -261,6 +293,87 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
           </button>
         </div>
       </div>
+
+      {tab === 'pm' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Wrench size={17} color="var(--brand-amber)" /> Jadwal Preventive Maintenance (PM) &amp; Jam Operasi Mesin
+              </h2>
+              <p className="card-desc">
+                Pemantauan jam pakai mesin &amp; tindak lanjut gangguan mesin 4-roller LET180B (catatan 30 Nov).
+                {' '}Lewat jadwal: <strong style={{ color: 'var(--status-danger)' }}>{pmData.summary.overdue}</strong> · Mendekati: <strong style={{ color: 'var(--status-warn)' }}>{pmData.summary.due_soon}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mesin</th>
+                  <th>Tugas Perawatan &amp; Catatan</th>
+                  <th className="text-right">Jam Pakai / Interval</th>
+                  <th>Status &amp; Jatuh Tempo</th>
+                  <th>Aksi Lapangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pmData.items.map((item) => {
+                  const isOverdue = item.computed_status === 'Lewat Jadwal';
+                  const isSoon = item.computed_status === 'Mendekati Jadwal';
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="mono" style={{ fontWeight: 800, color: 'var(--brand-forest)' }}>{item.machine_code}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{item.machine_name}</div>
+                      </td>
+                      <td style={{ maxWidth: 340 }}>
+                        <div style={{ fontWeight: 700, fontSize: 13 }}>{item.task_name}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{item.notes || '—'}</div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginTop: 2 }}>PIC: {item.performed_by} · Servis terakhir: {item.last_service_date || '—'}</div>
+                      </td>
+                      <td style={{ minWidth: 165 }}>
+                        <div className="mono" style={{ fontSize: 12.5, fontWeight: 700, textAlign: 'right' }}>
+                          {item.hours_since_service} / {item.interval_hours} jam ({item.usage_pct}%)
+                        </div>
+                        <div className="progress-track" style={{ marginTop: 6 }}>
+                          <div
+                            className={`progress-fill ${isOverdue ? 'danger' : isSoon ? 'amber' : ''}`}
+                            style={{ width: `${Math.min(100, item.usage_pct)}%` }}
+                          />
+                        </div>
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)', textAlign: 'right', marginTop: 3 }}>
+                          Total HM: {item.current_hours} jam
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge ${isOverdue ? 'badge-danger' : isSoon ? 'badge-warn' : 'badge-ok'}`}>
+                          {item.computed_status}
+                        </span>
+                        <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                          Due: {item.next_due_date || '—'}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" className="btn btn-outline btn-sm" onClick={() => handleLogPmHours(item, 4)}>
+                            +4 Jam
+                          </button>
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => handleCompletePm(item)}>
+                            <CheckCircle2 size={13} /> Selesai Servis
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {tab === 'machines' && (
         <div className="card">
