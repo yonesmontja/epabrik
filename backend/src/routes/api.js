@@ -38,6 +38,12 @@ const {
   getLiveStesContext,
   generateStesMarkdown,
 } = require('../services/stesService');
+const {
+  extractTextFromZipBuffer,
+  parseWhatsAppWithAi,
+  commitParsedCandidates,
+  SAMPLE_THEO_WA_CHAT,
+} = require('../services/waAiParser');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -1310,6 +1316,65 @@ function createApiRouter() {
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(md);
+  });
+
+  // AI-Assisted WhatsApp-to-ePabrik Translator (Offline Domain NLP + Optional Gemini/OpenAI LLM)
+  router.get('/ai/wa-sample', (_req, res) => {
+    const db = getDb();
+    const cfg = getConfigMap(db);
+    const hasKey = Boolean((cfg.ai_api_key || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim());
+    res.json({
+      sample_text: SAMPLE_THEO_WA_CHAT,
+      has_llm_key: hasKey,
+      ai_provider: cfg.ai_provider || (process.env.GEMINI_API_KEY ? 'gemini' : 'marten_domain_nlp'),
+    });
+  });
+
+  router.post('/ai/wa-parse', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const body = req.body || {};
+      let rawText = String(body.raw_text || '');
+      let extractedFrom = body.filename || '';
+
+      if (!rawText.trim() && body.zip_base64) {
+        const buf = Buffer.from(String(body.zip_base64), 'base64');
+        const extracted = extractTextFromZipBuffer(buf);
+        if (!extracted) {
+          return res.status(400).json({ error: 'File ZIP tidak mengandung file chat WhatsApp (.txt / .md) yang valid.' });
+        }
+        rawText = extracted.text;
+        extractedFrom = `${body.filename || 'export.zip'} → ${extracted.name}`;
+      }
+
+      if (!rawText.trim()) {
+        return res.status(400).json({ error: 'Tempelkan pesan WhatsApp atau unggah file .txt / .md / .zip terlebih dahulu.' });
+      }
+
+      const result = await parseWhatsAppWithAi(db, rawText, {
+        apiKey: body.api_key || '',
+        provider: body.provider || 'gemini',
+      });
+      res.json({ ...result, extracted_from: extractedFrom, raw_preview: rawText.slice(0, 600) });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.post('/ai/wa-commit', requireAuth, (req, res) => {
+    const db = getDb();
+    const candidates = Array.isArray(req.body?.candidates) ? req.body.candidates : [];
+    if (!candidates.length) {
+      return res.status(400).json({ error: 'Pilih minimal 1 data hasil terjemahan AI untuk disimpan.' });
+    }
+    const outcome = commitParsedCandidates(db, candidates, req.user);
+    recordAudit(db, req, {
+      action: 'AI_WA_COMMIT',
+      entity: 'multi_module',
+      entity_id: `${outcome.committed}/${candidates.length}`,
+      details: `Impor AI WhatsApp: ${outcome.committed} data tersimpan (${outcome.results.filter((r) => r.ok).map((r) => r.label).join('; ')}).`,
+    });
+    res.status(201).json(outcome);
   });
 
   return router;

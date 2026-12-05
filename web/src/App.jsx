@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   KeyRound,
+  Sparkles,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -28,6 +29,7 @@ import MesinK3Page from './pages/MesinK3Page';
 import Tugas4W1HPage from './pages/Tugas4W1HPage';
 import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import DokumenStesPage from './pages/DokumenStesPage';
+import AiWhatsAppPage from './pages/AiWhatsAppPage';
 import WhatsAppModal from './components/WhatsAppModal';
 import ChangePinModal from './components/ChangePinModal';
 import ThemeWidget, {
@@ -38,6 +40,7 @@ import ThemeWidget, {
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
+  { id: 'ai_wa', label: 'AI WhatsApp → Data', subtitle: 'Terjemahkan Chat WA (.zip/.txt) ke Data ePabrik', icon: Sparkles, group: 'Operasional Utama' },
   { id: 'formulasi', label: 'Formulasi & Mixing', subtitle: 'Solver ME v9.1 & SOP Air Panas', icon: FlaskConical, group: 'Operasional Utama' },
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
   { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
@@ -283,6 +286,9 @@ export default function App() {
               onOpenWaReport={() => setShowWaModal(true)}
               onNotify={notify}
             />
+          )}
+          {activePage === 'ai_wa' && (
+            <AiWhatsAppPage onNavigate={handleNavigate} onNotify={notify} />
           )}
           {activePage === 'formulasi' && (
             <FormulasiPage onTransferToProduction={handleTransferToProduction} onNotify={notify} />

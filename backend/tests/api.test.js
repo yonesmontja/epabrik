@@ -342,5 +342,31 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(parsedTasks[0].status, 'Selesai');
     assert.equal(parsedTasks[1].status, 'Proses');
   });
+
+  it('POST /api/ai/wa-parse & /api/ai/wa-commit translate Theo WhatsApp messages into ePabrik records', async () => {
+    const sample = await request('GET', '/api/ai/wa-sample');
+    assert.equal(sample.status, 200);
+    assert.match(sample.data.sample_text, /benang jahit/);
+
+    const parsed = await request('POST', '/api/ai/wa-parse', {
+      raw_text: sample.data.sample_text,
+    }, theoToken);
+    assert.equal(parsed.status, 200);
+    assert.ok(parsed.data.candidates.length >= 4);
+
+    const prod = parsed.data.candidates.find((c) => c.target_table === 'production_logs');
+    const pr = parsed.data.candidates.find((c) => c.target_table === 'purchase_requests');
+    const pln = parsed.data.candidates.find((c) => c.target_table === 'pln_outages');
+    assert.ok(prod && prod.data.weighed_kg === 165 && prod.data.output_sak25 === 6.6);
+    assert.ok(pr && /Benang Jahit/i.test(pr.data.item_name));
+    assert.ok(pln && pln.data.duration_minutes === 480);
+
+    const committed = await request('POST', '/api/ai/wa-commit', {
+      candidates: parsed.data.candidates,
+    }, theoToken);
+    assert.equal(committed.status, 201);
+    assert.equal(committed.data.committed, parsed.data.candidates.length);
+    assert.equal(committed.data.failed, 0);
+  });
 });
 

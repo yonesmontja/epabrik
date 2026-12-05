@@ -35,6 +35,13 @@ function ensureDefaultStesRevisions(db) {
       'Penegakan requireAuth & RBAC berjenjang (Theo/Pak Eng Go), fitur Ganti PIN & Audit Trail, Sidebar Glass Collapsible + Widget Tema (Terang/Gelap/Otomatis), sync 3 Google Sheets + push 2-arah, antrean sinkronisasi offline Android, jadwal Preventive Maintenance mesin (tindak lanjut LET180B 30 Nov), cetak Nota Penjualan/Surat Jalan/Label Karung (+90 hari), dan pipeline CI/CD GitHub Actions (19 tabel SQLite).',
       'Tim Rekayasa & Riset STES PT KPG',
     ],
+    [
+      'v1.4.0',
+      'ALL',
+      'Fitur AI-Assisted WhatsApp-to-ePabrik Translator (Hybrid Domain NLP Offline + Opsional Gemini/OpenAI)',
+      'Penambahan penerjemah pesan & arsip ekspor WhatsApp (.zip/.txt/.md) ke data terstruktur ePabrik (Log Produksi, FORM_PR, Log Padam PLN, Stok Masuk, Buku Kas, PM Mesin, Insiden K3, & Tugas 4W1H) dengan alur Human-in-the-Loop, diuji langsung pada chat operasional Theo Nabire (03–05 Des 2026).',
+      'Tim Rekayasa & Riset STES PT KPG',
+    ],
   ];
 
   const existingVersions = new Set(
