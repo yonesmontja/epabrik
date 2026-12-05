@@ -13,6 +13,8 @@ import {
   ShieldAlert,
   Cloud,
   BookOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -26,6 +28,11 @@ import Tugas4W1HPage from './pages/Tugas4W1HPage';
 import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import DokumenStesPage from './pages/DokumenStesPage';
 import WhatsAppModal from './components/WhatsAppModal';
+import ThemeWidget, {
+  applyThemeToDocument,
+  loadSavedTheme,
+  saveThemePrefs,
+} from './components/ThemeWidget';
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
@@ -43,10 +50,41 @@ export default function App() {
   const [auth, setAuth] = useState(() => getStoredAuth());
   const [activePage, setActivePage] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('marten_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [theme, setTheme] = useState(() => loadSavedTheme());
   const [showWaModal, setShowWaModal] = useState(false);
   const [emergencyStop, setEmergencyStop] = useState(false);
   const [prefillBatch, setPrefillBatch] = useState(null);
   const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    saveThemePrefs(theme);
+
+    if (theme.mode !== 'auto' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleOsChange = () => applyThemeToDocument(theme);
+    mq.addEventListener?.('change', handleOsChange);
+    return () => mq.removeEventListener?.('change', handleOsChange);
+  }, [theme]);
+
+  function toggleSidebarCollapse() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('marten_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   function notify(message, isError = false) {
     setToast({ message, isError });
@@ -65,7 +103,18 @@ export default function App() {
   }, [auth]);
 
   if (!auth) {
-    return <LoginPage onLoginSuccess={(a) => setAuth(a)} />;
+    return (
+      <>
+        <LoginPage onLoginSuccess={(a) => setAuth(a)} />
+        <ThemeWidget
+          theme={theme}
+          onChangeTheme={setTheme}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebarCollapse}
+          showSidebarControl={false}
+        />
+      </>
+    );
   }
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activePage) || NAV_ITEMS[0];
@@ -95,22 +144,37 @@ export default function App() {
   const groups = ['Operasional Utama', 'Komersial & Tata Kelola', 'Riset & Dokumen STES'];
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <div className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
 
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
+      <aside className={`sidebar sidebar-glass ${sidebarOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
           <img src="/marten-logo.jpg" alt="MARTEN KPG" className="sidebar-logo" />
-          <div>
-            <div className="sidebar-brand-title">MARTEN KPG</div>
-            <div className="sidebar-brand-sub">Pabrik Pakan · Wonorejo, Nabire</div>
-          </div>
+          {!sidebarCollapsed && (
+            <div className="sidebar-brand-text">
+              <div className="sidebar-brand-title">MARTEN KPG</div>
+              <div className="sidebar-brand-sub">Pabrik Pakan · Wonorejo, Nabire</div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={toggleSidebarCollapse}
+            title={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan ke Ikon Saja'}
+            aria-label={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
         </div>
 
         <nav className="sidebar-nav" aria-label="Navigasi Utama">
-          {groups.map((grp) => (
+          {groups.map((grp, grpIdx) => (
             <React.Fragment key={grp}>
-              <div className="nav-section-label">{grp}</div>
+              {sidebarCollapsed ? (
+                grpIdx > 0 && <div className="nav-section-divider" aria-hidden="true" />
+              ) : (
+                <div className="nav-section-label">{grp}</div>
+              )}
               {NAV_ITEMS.filter((i) => i.group === grp).map((item) => {
                 const Icon = item.icon;
                 return (
@@ -119,9 +183,14 @@ export default function App() {
                     id={`nav-${item.id}`}
                     className={`nav-item ${activePage === item.id ? 'active' : ''}`}
                     onClick={() => handleNavigate(item.id)}
+                    data-tooltip={item.label}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-label={item.label}
                   >
-                    <Icon size={18} />
-                    <span>{item.label}</span>
+                    <span className="nav-icon-wrap">
+                      <Icon size={18} />
+                    </span>
+                    {!sidebarCollapsed && <span className="nav-label">{item.label}</span>}
                   </button>
                 );
               })}
@@ -130,15 +199,24 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="user-chip">
+          <div className="user-chip" title={sidebarCollapsed ? `${auth.user?.full_name} — ${auth.user?.title}` : undefined}>
             <div className="user-avatar">{initials}</div>
-            <div className="user-meta">
-              <div className="user-name">{auth.user?.full_name}</div>
-              <div className="user-role">{auth.user?.title}</div>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="user-meta">
+                <div className="user-name">{auth.user?.full_name}</div>
+                <div className="user-role">{auth.user?.title}</div>
+              </div>
+            )}
           </div>
-          <button className="btn btn-outline btn-sm" onClick={handleLogout} style={{ width: '100%', background: 'rgba(255,255,255,0.08)', color: '#fff', borderColor: 'rgba(255,255,255,0.18)' }}>
-            <LogOut size={14} /> Ganti Akun / Keluar
+          <button
+            type="button"
+            className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
+            onClick={handleLogout}
+            title="Ganti Akun / Keluar"
+            aria-label="Ganti Akun / Keluar"
+          >
+            <LogOut size={15} />
+            {!sidebarCollapsed && <span>Ganti Akun / Keluar</span>}
           </button>
         </div>
       </aside>
@@ -160,6 +238,15 @@ export default function App() {
           <div className="topbar-left">
             <button className="menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Buka menu">
               <Menu size={20} />
+            </button>
+            <button
+              type="button"
+              className="desktop-collapse-btn"
+              onClick={toggleSidebarCollapse}
+              title={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar ke Ikon Saja'}
+              aria-label="Toggle sidebar"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
             </button>
             <div>
               <h1 className="page-title">{currentNav.label}</h1>
@@ -205,6 +292,13 @@ export default function App() {
       </div>
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
+
+      <ThemeWidget
+        theme={theme}
+        onChangeTheme={setTheme}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebarCollapse}
+      />
 
       {toast && (
         <div className={`toast ${toast.isError ? 'error' : ''}`} role="status">

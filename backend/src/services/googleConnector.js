@@ -392,8 +392,73 @@ function upsertDriveFiles(db, files, { useTransaction = true } = {}) {
   }
 }
 
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)));
+}
+
+function inferMimeTypeFromDriveLink(name, url, label) {
+  const lowName = String(name || '').toLowerCase();
+  const lowUrl = String(url || '').toLowerCase();
+  if (lowUrl.includes('/folders/') || String(label || '').toLowerCase() === 'folder') {
+    return 'application/vnd.google-apps.folder';
+  }
+  if (lowUrl.includes('/spreadsheets/')) return 'application/vnd.google-apps.spreadsheet';
+  if (lowUrl.includes('/document/')) return 'application/vnd.google-apps.document';
+  if (lowUrl.includes('/presentation/')) return 'application/vnd.google-apps.presentation';
+  if (lowName.endsWith('.pdf')) return 'application/pdf';
+  if (lowName.endsWith('.xlsx') || lowName.endsWith('.xls')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  }
+  if (lowName.endsWith('.docx') || lowName.endsWith('.doc')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lowName.endsWith('.csv')) return 'text/csv';
+  if (lowName.endsWith('.jpg') || lowName.endsWith('.jpeg')) return 'image/jpeg';
+  if (lowName.endsWith('.png')) return 'image/png';
+  if (lowName.endsWith('.webp')) return 'image/webp';
+  if (lowName.endsWith('.mp4') || lowName.endsWith('.mov')) return 'video/mp4';
+  return 'application/octet-stream';
+}
+
+function parseEmbeddedFolderHtml(html) {
+  const text = String(html || '');
+  if (!text || text.includes('accounts.google.com/ServiceLogin') || text.includes('Sign in - Google Accounts')) {
+    return { privateOrBlocked: true, files: [] };
+  }
+  const blocks = text.split('<div class="flip-entry" ').slice(1);
+  const files = [];
+  for (const b of blocks) {
+    const idM = b.match(/id="entry-([^"]+)"/);
+    const hrefM = b.match(/href="([^"]+)"/);
+    const titleM = b.match(/<div class="flip-entry-title">([\s\S]*?)<\/div>/);
+    const modM = b.match(/<div class="flip-entry-last-modified"><div>([\s\S]*?)<\/div>/);
+    const labelM = b.match(/aria-label="([^"]+)"/);
+    const id = idM?.[1]?.trim();
+    const name = decodeHtmlEntities(titleM?.[1]?.trim() || '');
+    const webViewLink = decodeHtmlEntities(hrefM?.[1]?.trim() || '');
+    if (!id || !name) continue;
+    const mimeType = inferMimeTypeFromDriveLink(name, webViewLink, labelM?.[1]);
+    files.push({
+      id,
+      name,
+      mimeType,
+      size: 0,
+      modifiedTime: decodeHtmlEntities(modM?.[1]?.trim() || ''),
+      webViewLink: webViewLink || buildDriveWebUrl(id, mimeType),
+    });
+  }
+  return { privateOrBlocked: false, files };
+}
+
 /**
- * Live refresh of connected Google Drive folder (Apps Script -> Drive API v3 -> gdrive CLI)
+ * Live refresh of connected Google Drive folder
+ * Adaptive 4-tier transport: Apps Script -> Drive API v3 -> gdrive CLI -> Direct Public Link HTTPS
  */
 async function refreshDriveFolder(db) {
   const cfg = getConfigMap(db);
@@ -443,26 +508,61 @@ async function refreshDriveFolder(db) {
     return { transport: 'drive_api_v3', count, files };
   }
 
-  // 3. Local gdrive CLI (works natively on Antigravity VM / connected host)
+  // 3. Local gdrive CLI (works natively on Antigravity VM / connected host; falls through if unauthenticated)
   if (await hasCli('gdrive')) {
-    const { stdout } = await execFileAsync('gdrive', ['readonly', 'ls', folderId, '--max', '200', '--json'], {
-      timeout: 15000,
-      maxBuffer: 5 * 1024 * 1024,
+    try {
+      const { stdout } = await execFileAsync('gdrive', ['readonly', 'ls', folderId, '--max', '200', '--json'], {
+        timeout: 15000,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      const files = JSON.parse(stdout);
+      const count = upsertDriveFiles(db, files);
+      recordSyncLog(db, {
+        source: `GDrive Folder (${folderId})`,
+        transport: 'gdrive_cli',
+        status: 'Berhasil',
+        rows_processed: count,
+        summary: `${count} file folder GDrive 03_Pabrik_Pakan disinkronkan langsung via CLI.`,
+      });
+      return { transport: 'gdrive_cli', count, files };
+    } catch {
+      // Fall through to direct HTTPS public folder view
+    }
+  }
+
+  // 4. Direct Public Folder HTTPS (works out-of-the-box in Docker/Laptop for link-shared Google Drive folders!)
+  try {
+    const publicUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+    const res = await fetch(publicUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
     });
-    const files = JSON.parse(stdout);
-    const count = upsertDriveFiles(db, files);
-    recordSyncLog(db, {
-      source: `GDrive Folder (${folderId})`,
-      transport: 'gdrive_cli',
-      status: 'Berhasil',
-      rows_processed: count,
-      summary: `${count} file folder GDrive 03_Pabrik_Pakan disinkronkan langsung.`,
-    });
-    return { transport: 'gdrive_cli', count, files };
+
+    if (res.ok) {
+      const html = await res.text();
+      const parsed = parseEmbeddedFolderHtml(html);
+      if (!parsed.privateOrBlocked && parsed.files.length > 0) {
+        const count = upsertDriveFiles(db, parsed.files);
+        recordSyncLog(db, {
+          source: `GDrive Folder (${folderId})`,
+          transport: 'gdrive_public_https',
+          status: 'Berhasil',
+          rows_processed: count,
+          summary: `${count} file folder GDrive diperbarui langsung via HTTPS (Link-Shared).`,
+        });
+        return { transport: 'gdrive_public_https', count, files: parsed.files };
+      }
+    }
+  } catch {
+    // Network unreachable or timeout — fall through to informative message
   }
 
   throw new Error(
-    'Konektor GDrive membutuhkan GOOGLE_API_KEY, Apps Script Bridge URL (isi di tab Pengaturan Konektor), atau CLI gdrive terpasang. Daftar file terakhir dari snapshot tetap tersedia di bawah.'
+    'Tidak dapat mengambil daftar folder GDrive secara langsung (pastikan koneksi internet aktif dan folder dibagikan "Siapa saja yang memiliki tautan dapat melihat", atau isi Apps Script Bridge URL di tab Pengaturan Konektor). Daftar snapshot lokal tetap tersedia di bawah.'
   );
 }
 
@@ -493,21 +593,25 @@ async function syncFromGoogleSheets(db) {
     }
   }
 
-  // 2. Local gsheets CLI (authenticated Google account)
+  // 2. Local gsheets CLI (authenticated Google account; falls through if unavailable/unauthenticated)
   if (!prodGrid && (await hasCli('gsheets'))) {
-    const [prodExec, stokExec] = await Promise.all([
-      execFileAsync('gsheets', ['readonly', 'read', sheetId, 'LOG PRODUKSI!A1:AC300'], {
-        timeout: 15000,
-        maxBuffer: 5 * 1024 * 1024,
-      }),
-      execFileAsync('gsheets', ['readonly', 'read', sheetId, 'STOK!A1:N80'], {
-        timeout: 15000,
-        maxBuffer: 2 * 1024 * 1024,
-      }),
-    ]);
-    prodGrid = parseTsv(prodExec.stdout);
-    stokGrid = parseTsv(stokExec.stdout);
-    transport = 'gsheets_cli';
+    try {
+      const [prodExec, stokExec] = await Promise.all([
+        execFileAsync('gsheets', ['readonly', 'read', sheetId, 'LOG PRODUKSI!A1:AC300'], {
+          timeout: 15000,
+          maxBuffer: 5 * 1024 * 1024,
+        }),
+        execFileAsync('gsheets', ['readonly', 'read', sheetId, 'STOK!A1:N80'], {
+          timeout: 15000,
+          maxBuffer: 2 * 1024 * 1024,
+        }),
+      ]);
+      prodGrid = parseTsv(prodExec.stdout);
+      stokGrid = parseTsv(stokExec.stdout);
+      transport = 'gsheets_cli';
+    } catch {
+      // Fall through to direct HTTPS CSV export
+    }
   }
 
   // 3. Direct Google Sheets CSV Export (works in Docker/Laptop whenever Sheet is shared "Anyone with the link")
@@ -645,6 +749,7 @@ module.exports = {
   parseCsv,
   parseProductionGrid,
   parseReceiptsGrid,
+  parseEmbeddedFolderHtml,
   upsertDriveFiles,
   refreshDriveFolder,
   syncFromGoogleSheets,

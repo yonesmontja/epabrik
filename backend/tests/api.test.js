@@ -248,4 +248,23 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.match(mdText, /DOKUMEN STES 2/);
     assert.match(mdText, /Joel Mokyr/);
   });
+
+  it('parseEmbeddedFolderHtml extracts link-shared GDrive files without API key and detects private redirects', () => {
+    const { parseEmbeddedFolderHtml } = require('../src/services/googleConnector');
+    const sampleHtml = `
+      <div class="flip-entry" id="entry-abc123" tabindex="0"><div class="flip-entry-info"><a href="https://drive.google.com/drive/folders/abc123"><div aria-label="Folder"></div><div class="flip-entry-title">Subfolder &amp; Arsip</div></a></div><div class="flip-entry-last-modified"><div>Nov 30</div></div></div>
+      <div class="flip-entry" id="entry-sheet999" tabindex="0"><div class="flip-entry-info"><a href="https://docs.google.com/spreadsheets/d/sheet999/edit"><div class="flip-entry-title">Kalkulator_Bahan_Pakan_KPG_v3</div></a></div><div class="flip-entry-last-modified"><div>Dec 01</div></div></div>
+    `;
+    const parsed = parseEmbeddedFolderHtml(sampleHtml);
+    assert.equal(parsed.privateOrBlocked, false);
+    assert.equal(parsed.files.length, 2);
+    assert.equal(parsed.files[0].name, 'Subfolder & Arsip');
+    assert.equal(parsed.files[0].mimeType, 'application/vnd.google-apps.folder');
+    assert.equal(parsed.files[1].mimeType, 'application/vnd.google-apps.spreadsheet');
+
+    const blocked = parseEmbeddedFolderHtml('<html><title>Sign in - Google Accounts</title></html>');
+    assert.equal(blocked.privateOrBlocked, true);
+    assert.equal(blocked.files.length, 0);
+  });
 });
+

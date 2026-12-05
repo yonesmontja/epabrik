@@ -91,7 +91,7 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
   return (
     <>
       {/* Academic Header Card */}
-      <div className="card" style={{ background: 'linear-gradient(130deg, #16362a 0%, #1f4f3c 100%)', color: '#ffffff' }}>
+      <div className="card" style={{ background: 'linear-gradient(130deg, var(--brand-forest) 0%, var(--brand-forest-mid) 100%)', color: '#ffffff' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ maxWidth: 720 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -114,7 +114,11 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
             <button className="btn btn-outline btn-sm" onClick={load} style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}>
               <RefreshCw size={14} /> Refresh Live Data
             </button>
-            <button className="btn btn-outline btn-sm" onClick={handleExportMarkdown} style={{ background: '#ffffff' }}>
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={handleExportMarkdown}
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.34)' }}
+            >
               <Download size={14} /> Ekspor Markdown (.md)
             </button>
             <button className="btn btn-amber btn-sm" onClick={() => window.print()}>

@@ -162,7 +162,7 @@ export default function IntegrasiGDrivePage({ onNotify }) {
   return (
     <>
       {/* Connected Folder Header Banner */}
-      <div className="card" style={{ background: 'linear-gradient(125deg, #16362a 0%, #235742 100%)', color: '#ffffff' }}>
+      <div className="card" style={{ background: 'linear-gradient(125deg, var(--brand-forest) 0%, var(--brand-forest-mid) 100%)', color: '#ffffff' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -182,7 +182,7 @@ export default function IntegrasiGDrivePage({ onNotify }) {
                   ? 'Apps Script Bridge Aktif'
                   : status.transports.has_api_key
                   ? 'Drive API v3 Aktif'
-                  : 'Mode HTTPS CSV + Snapshot (Siap Pasang Bridge)'}
+                  : 'Mode Langsung HTTPS (Folder Link-Shared Aktif)'}
               </span>
               <a
                 href={status.connected_folder.url}
@@ -197,7 +197,12 @@ export default function IntegrasiGDrivePage({ onNotify }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn btn-outline btn-sm" onClick={handleRefreshFolder} disabled={refreshingFolder} style={{ background: '#fff' }}>
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={handleRefreshFolder}
+              disabled={refreshingFolder}
+              style={{ background: 'rgba(255,255,255,0.16)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.34)' }}
+            >
               <RefreshCw size={14} /> {refreshingFolder ? 'Memuat Folder...' : 'Refresh Daftar Folder'}
             </button>
             <button className="btn btn-amber btn-sm" onClick={handleSyncSheets} disabled={syncingSheets}>
