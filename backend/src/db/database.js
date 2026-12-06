@@ -422,9 +422,90 @@ function initSchema(db) {
       notes TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS hr_role_mappings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      staff_username TEXT NOT NULL,
+      function_area TEXT NOT NULL,
+      role_level TEXT NOT NULL DEFAULT 'R — Pelaksana (Responsible)',
+      responsibility TEXT NOT NULL,
+      primary_kpi TEXT DEFAULT '',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_work_calendar (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_date TEXT NOT NULL,
+      end_date TEXT DEFAULT '',
+      title TEXT NOT NULL,
+      event_type TEXT NOT NULL DEFAULT 'Shift Produksi',
+      assigned_staff TEXT DEFAULT '',
+      shift TEXT DEFAULT 'Pagi',
+      status TEXT NOT NULL DEFAULT 'Terjadwal',
+      notes TEXT DEFAULT '',
+      created_by TEXT DEFAULT 'Theo',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_gantt_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Program TDU',
+      owner_name TEXT NOT NULL DEFAULT 'Theo',
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      progress_pct INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Rencana',
+      milestone INTEGER NOT NULL DEFAULT 0,
+      notes TEXT DEFAULT '',
+      created_by TEXT DEFAULT 'Theo',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_logbook (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      log_date TEXT NOT NULL,
+      staff_name TEXT NOT NULL,
+      shift TEXT NOT NULL DEFAULT 'Pagi',
+      activity_type TEXT NOT NULL DEFAULT 'Operasional',
+      summary TEXT NOT NULL,
+      output_achieved TEXT DEFAULT '',
+      issue_notes TEXT DEFAULT '',
+      supervisor_signoff TEXT DEFAULT '',
+      rating_1_5 INTEGER NOT NULL DEFAULT 4,
+      created_by TEXT DEFAULT 'Theo',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_tdu_assessments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      test_date TEXT NOT NULL,
+      staff_name TEXT NOT NULL,
+      test_code TEXT NOT NULL,
+      test_title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Praktik Mesin Pelet',
+      evaluator_name TEXT NOT NULL DEFAULT 'Dion',
+      score_teori INTEGER NOT NULL DEFAULT 0,
+      score_praktik INTEGER NOT NULL DEFAULT 0,
+      score_sikap INTEGER NOT NULL DEFAULT 0,
+      total_score REAL NOT NULL DEFAULT 0,
+      grade TEXT NOT NULL DEFAULT 'B — Kompeten',
+      pass_status TEXT NOT NULL DEFAULT 'Lulus',
+      target_metric TEXT DEFAULT '',
+      actual_metric TEXT DEFAULT '',
+      feedback_notes TEXT DEFAULT '',
+      follow_up_plan TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");
+  ensureColumn(db, 'hr_profiles', 'department', "TEXT DEFAULT 'Produksi'");
+  ensureColumn(db, 'hr_profiles', 'phone', "TEXT DEFAULT ''");
+  ensureColumn(db, 'hr_profiles', 'join_date', "TEXT DEFAULT ''");
+  ensureColumn(db, 'hr_profiles', 'functions_json', "TEXT DEFAULT '[]'");
+  ensureColumn(db, 'hr_profiles', 'role_responsibilities', "TEXT DEFAULT ''");
+  ensureColumn(db, 'hr_profiles', 'active', 'INTEGER NOT NULL DEFAULT 1');
 }
 
 module.exports = {

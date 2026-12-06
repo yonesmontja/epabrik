@@ -48,7 +48,7 @@ const NAV_ITEMS = [
   { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
   { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
   { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, PM Mesin, Katalog & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
-  { id: 'sdm', label: 'Pemberdayaan SDM', subtitle: 'Kompetensi Tim, Sertifikasi, Pelatihan & Kehadiran', icon: Users, group: 'Komersial & Tata Kelola' },
+  { id: 'sdm', label: 'Pemberdayaan SDM & TDU', subtitle: 'Staf (CRUD), Pemetaan Peran, Kalender, Gantt, Log Book & TDU', icon: Users, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Audit Trail & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
   { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
   { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },

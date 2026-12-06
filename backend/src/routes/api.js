@@ -1584,17 +1584,49 @@ function createApiRouter() {
   });
 
   // =========================================================================
-  // PEMBERDAYAAN SDM (HR Competency Matrix, Sertifikasi, Pelatihan & Kehadiran)
+  // PEMBERDAYAAN SDM: Manajemen Staf (CRUD), Pemetaan Fungsi & Peran (RACI),
+  // Kalender Kerja, Gantt Chart, Log Book Harian, & Sistem Test dan Ukur (TDU)
   // =========================================================================
+  function parseFunctionsJson(str) {
+    try {
+      const arr = JSON.parse(str || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function computeTduGrade(teori, praktik, sikap) {
+    const t = Math.max(0, Math.min(100, Number(teori || 0)));
+    const p = Math.max(0, Math.min(100, Number(praktik || 0)));
+    const s = Math.max(0, Math.min(100, Number(sikap || 0)));
+    const total = round(t * 0.3 + p * 0.5 + s * 0.2, 1);
+    const grade =
+      total >= 85
+        ? 'A — Kompeten Unggul'
+        : total >= 75
+        ? 'B — Kompeten'
+        : total >= 60
+        ? 'C — Perlu Pembinaan'
+        : 'D — Belum Kompeten';
+    const passStatus = total >= 75 ? 'Lulus' : 'Remedial';
+    return { t, p, s, total, grade, passStatus };
+  }
+
   router.get('/hr', (_req, res) => {
     const db = getDb();
-    const profiles = db.prepare('SELECT * FROM hr_profiles ORDER BY id ASC').all().map((p) => {
+    const profiles = db.prepare('SELECT * FROM hr_profiles WHERE COALESCE(active, 1) = 1 ORDER BY id ASC').all().map((p) => {
       const avgSkill = round(
         (p.skill_formulasi + p.skill_sop_air_panas + p.skill_mesin + p.skill_k3_listrik + p.skill_qc_yield + p.skill_manajemen) / 6,
         1
       );
-      return { ...p, avg_skill: avgSkill };
+      return { ...p, functions: parseFunctionsJson(p.functions_json), avg_skill: avgSkill };
     });
+    const roleMappings = db.prepare('SELECT * FROM hr_role_mappings ORDER BY id ASC').all();
+    const calendar = db.prepare('SELECT * FROM hr_work_calendar ORDER BY event_date ASC, id ASC LIMIT 250').all();
+    const gantt = db.prepare('SELECT * FROM hr_gantt_items ORDER BY start_date ASC, id ASC LIMIT 120').all();
+    const logbook = db.prepare('SELECT * FROM hr_logbook ORDER BY log_date DESC, id DESC LIMIT 150').all();
+    const tdu = db.prepare('SELECT * FROM hr_tdu_assessments ORDER BY test_date DESC, id DESC LIMIT 150').all();
     const trainings = db.prepare('SELECT * FROM hr_training_logs ORDER BY training_date DESC, id DESC LIMIT 100').all();
     const attendance = db.prepare('SELECT * FROM hr_attendance_notes ORDER BY log_date DESC, id DESC LIMIT 120').all();
 
@@ -1604,8 +1636,14 @@ function createApiRouter() {
       ? round(profiles.reduce((s, p) => s + p.avg_skill, 0) / totalTeam, 1)
       : 0;
     const totalTrainingHours = round(trainings.reduce((s, t) => s + Number(t.duration_hours || 0), 0), 1);
+    const tduPassCount = tdu.filter((x) => x.pass_status === 'Lulus').length;
+    const tduAvgScore = tdu.length
+      ? round(tdu.reduce((s, x) => s + Number(x.total_score || 0), 0) / tdu.length, 1)
+      : 0;
+    const ganttAvgProgress = gantt.length
+      ? round(gantt.reduce((s, g) => s + Number(g.progress_pct || 0), 0) / gantt.length, 1)
+      : 0;
 
-    // Compute domain averages across the whole KPG team (for gap analysis)
     const domainAverages = totalTeam
       ? {
           formulasi: round(profiles.reduce((s, p) => s + p.skill_formulasi, 0) / totalTeam, 1),
@@ -1626,15 +1664,96 @@ function createApiRouter() {
         total_training_hours: totalTrainingHours,
         trainings_count: trainings.length,
         attendance_count: attendance.length,
+        role_mappings_count: roleMappings.length,
+        calendar_count: calendar.length,
+        gantt_count: gantt.length,
+        gantt_avg_progress: ganttAvgProgress,
+        logbook_count: logbook.length,
+        tdu_count: tdu.length,
+        tdu_pass_count: tduPassCount,
+        tdu_pass_rate_pct: tdu.length ? round((tduPassCount / tdu.length) * 100, 1) : 0,
+        tdu_avg_score: tduAvgScore,
       },
       domain_averages: domainAverages,
       profiles,
+      role_mappings: roleMappings,
+      calendar,
+      gantt,
+      logbook,
+      tdu,
       trainings,
       attendance,
     });
   });
 
-  router.patch('/hr/profiles/:username', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur', 'supervisor'), (req, res) => {
+  // CREATE new staff profile (dynamic — not hardcoded!)
+  router.post('/hr/profiles', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.full_name || !String(b.full_name).trim()) {
+      return res.status(400).json({ error: 'Nama lengkap staf wajib diisi.' });
+    }
+    const rawSlug = String(b.username || b.full_name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 32);
+    if (!rawSlug) return res.status(400).json({ error: 'Username staf tidak valid.' });
+    let uname = rawSlug;
+    let suffix = 2;
+    while (db.prepare('SELECT id FROM hr_profiles WHERE username = ?').get(uname)) {
+      uname = `${rawSlug}_${suffix++}`;
+    }
+
+    const clampSkill = (val, fallback = 60) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      return Math.max(0, Math.min(100, Math.round(Number(val))));
+    };
+    const functionsArr = Array.isArray(b.functions)
+      ? b.functions.map((s) => String(s).trim()).filter(Boolean)
+      : typeof b.functions === 'string'
+      ? b.functions.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+
+    db.prepare(`
+      INSERT INTO hr_profiles (
+        username, full_name, role_title, department, phone, join_date,
+        functions_json, role_responsibilities, employment_stage, career_target,
+        certified_operator, skill_formulasi, skill_sop_air_panas, skill_mesin,
+        skill_k3_listrik, skill_qc_yield, skill_manajemen, mentor_name, empowerment_notes, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    `).run(
+      uname,
+      String(b.full_name).trim(),
+      String(b.role_title || 'Staf Pabrik').trim(),
+      String(b.department || 'Produksi & QC').trim(),
+      String(b.phone || '').trim(),
+      b.join_date || new Date().toISOString().slice(0, 10),
+      JSON.stringify(functionsArr),
+      String(b.role_responsibilities || '').trim(),
+      String(b.employment_stage || 'Aktif').trim(),
+      String(b.career_target || '').trim(),
+      b.certified_operator ? 1 : 0,
+      clampSkill(b.skill_formulasi, 60),
+      clampSkill(b.skill_sop_air_panas, 60),
+      clampSkill(b.skill_mesin, 60),
+      clampSkill(b.skill_k3_listrik, 60),
+      clampSkill(b.skill_qc_yield, 60),
+      clampSkill(b.skill_manajemen, 60),
+      String(b.mentor_name || req.user?.full_name || 'Theo').trim(),
+      String(b.empowerment_notes || '').trim()
+    );
+    const created = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_PROFILE',
+      entity: 'hr_profiles',
+      entity_id: uname,
+      details: `Menambahkan staf SDM baru: ${created.full_name} (${created.role_title} — ${created.department}).`,
+    });
+    res.status(201).json({ profile: { ...created, functions: functionsArr } });
+  });
+
+  router.patch('/hr/profiles/:username', requireAuth, (req, res) => {
     const db = getDb();
     const uname = String(req.params.username).toLowerCase();
     const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
@@ -1644,9 +1763,27 @@ function createApiRouter() {
       if (val === undefined || val === null || val === '') return fallback;
       return Math.max(0, Math.min(100, Math.round(Number(val))));
     };
+    const nextFunctionsJson =
+      b.functions !== undefined
+        ? JSON.stringify(
+            Array.isArray(b.functions)
+              ? b.functions.map((s) => String(s).trim()).filter(Boolean)
+              : String(b.functions)
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+          )
+        : existing.functions_json;
+
     db.prepare(`
       UPDATE hr_profiles
-      SET role_title = ?,
+      SET full_name = ?,
+          role_title = ?,
+          department = ?,
+          phone = ?,
+          join_date = ?,
+          functions_json = ?,
+          role_responsibilities = ?,
           employment_stage = ?,
           career_target = ?,
           certified_operator = ?,
@@ -1661,7 +1798,13 @@ function createApiRouter() {
           updated_at = CURRENT_TIMESTAMP
       WHERE username = ?
     `).run(
+      b.full_name !== undefined ? String(b.full_name).trim() : existing.full_name,
       b.role_title ?? existing.role_title,
+      b.department ?? existing.department,
+      b.phone ?? existing.phone,
+      b.join_date ?? existing.join_date,
+      nextFunctionsJson,
+      b.role_responsibilities ?? existing.role_responsibilities,
       b.employment_stage ?? existing.employment_stage,
       b.career_target ?? existing.career_target,
       b.certified_operator !== undefined ? (b.certified_operator ? 1 : 0) : existing.certified_operator,
@@ -1680,9 +1823,405 @@ function createApiRouter() {
       action: 'UPDATE_HR_PROFILE',
       entity: 'hr_profiles',
       entity_id: uname,
-      details: `Pembaruan kompetensi SDM ${updated.full_name} (sertifikasi: ${updated.certified_operator ? 'Ya' : 'Belum'}).`,
+      details: `Pembaruan data & kompetensi SDM ${updated.full_name} (${updated.role_title}).`,
     });
-    res.json({ profile: updated });
+    res.json({ profile: { ...updated, functions: parseFunctionsJson(updated.functions_json) } });
+  });
+
+  router.delete('/hr/profiles/:username', requireAuth, (req, res) => {
+    const db = getDb();
+    const uname = String(req.params.username).toLowerCase();
+    const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
+    if (!existing) return res.status(404).json({ error: 'Profil SDM tidak ditemukan.' });
+    db.prepare('DELETE FROM hr_profiles WHERE username = ?').run(uname);
+    db.prepare('DELETE FROM hr_role_mappings WHERE staff_username = ?').run(uname);
+    recordAudit(db, req, {
+      action: 'DELETE_HR_PROFILE',
+      entity: 'hr_profiles',
+      entity_id: uname,
+      details: `Menghapus data staf SDM: ${existing.full_name}.`,
+    });
+    res.json({ deleted: true, username: uname });
+  });
+
+  // ROLE & FUNCTION MAPPING (Pemetaan Fungsi & Peran RACI)
+  router.post('/hr/role-mappings', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.staff_username || !b.function_area || !b.responsibility) {
+      return res.status(400).json({ error: 'Staf, bidang fungsi, dan uraian tanggung jawab wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO hr_role_mappings (staff_username, function_area, role_level, responsibility, primary_kpi)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(b.staff_username).trim().toLowerCase(),
+        String(b.function_area).trim(),
+        String(b.role_level || 'R — Pelaksana Utama (Responsible)').trim(),
+        String(b.responsibility).trim(),
+        String(b.primary_kpi || '').trim()
+      );
+    const created = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_ROLE_MAPPING',
+      entity: 'hr_role_mappings',
+      entity_id: created.id,
+      details: `Pemetaan peran ${created.staff_username} → ${created.function_area} (${created.role_level}).`,
+    });
+    res.status(201).json({ mapping: created });
+  });
+
+  router.patch('/hr/role-mappings/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Pemetaan peran tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE hr_role_mappings
+      SET staff_username = ?, function_area = ?, role_level = ?, responsibility = ?, primary_kpi = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      b.staff_username ? String(b.staff_username).trim().toLowerCase() : existing.staff_username,
+      b.function_area ?? existing.function_area,
+      b.role_level ?? existing.role_level,
+      b.responsibility ?? existing.responsibility,
+      b.primary_kpi ?? existing.primary_kpi,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(id);
+    res.json({ mapping: updated });
+  });
+
+  router.delete('/hr/role-mappings/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Pemetaan peran tidak ditemukan.' });
+    db.prepare('DELETE FROM hr_role_mappings WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
+  });
+
+  // WORK CALENDAR (Kalender Kerja SDM)
+  router.post('/hr/calendar', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.event_date || !b.title) {
+      return res.status(400).json({ error: 'Tanggal dan judul agenda kalender kerja wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO hr_work_calendar (event_date, end_date, title, event_type, assigned_staff, shift, status, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.event_date,
+        b.end_date || b.event_date,
+        String(b.title).trim(),
+        b.event_type || 'Shift Produksi',
+        String(b.assigned_staff || '').trim(),
+        b.shift || 'Pagi',
+        b.status || 'Terjadwal',
+        b.notes || '',
+        req.user?.full_name || 'Theo'
+      );
+    const created = db.prepare('SELECT * FROM hr_work_calendar WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_CALENDAR',
+      entity: 'hr_work_calendar',
+      entity_id: created.id,
+      details: `Agenda kalender kerja (${created.event_date}): ${created.title}.`,
+    });
+    res.status(201).json({ event: created });
+  });
+
+  router.patch('/hr/calendar/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_work_calendar WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Agenda kalender tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE hr_work_calendar
+      SET event_date = ?, end_date = ?, title = ?, event_type = ?, assigned_staff = ?, shift = ?, status = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      b.event_date ?? existing.event_date,
+      b.end_date ?? existing.end_date,
+      b.title ?? existing.title,
+      b.event_type ?? existing.event_type,
+      b.assigned_staff ?? existing.assigned_staff,
+      b.shift ?? existing.shift,
+      b.status ?? existing.status,
+      b.notes ?? existing.notes,
+      id
+    );
+    res.json({ event: db.prepare('SELECT * FROM hr_work_calendar WHERE id = ?').get(id) });
+  });
+
+  router.delete('/hr/calendar/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM hr_work_calendar WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
+  });
+
+  // GANTT CHART (Program Pemberdayaan & Proyek SDM)
+  router.post('/hr/gantt', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.title || !b.start_date || !b.end_date) {
+      return res.status(400).json({ error: 'Judul program, tanggal mulai, dan tanggal selesai wajib diisi.' });
+    }
+    const prog = Math.max(0, Math.min(100, Math.round(Number(b.progress_pct || 0))));
+    const status = b.status || (prog >= 100 ? 'Selesai' : prog > 0 ? 'Berjalan' : 'Rencana');
+    const info = db
+      .prepare(`
+        INSERT INTO hr_gantt_items (title, category, owner_name, start_date, end_date, progress_pct, status, milestone, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(b.title).trim(),
+        b.category || 'Program TDU',
+        String(b.owner_name || req.user?.full_name || 'Theo').trim(),
+        b.start_date,
+        b.end_date,
+        prog,
+        status,
+        b.milestone ? 1 : 0,
+        b.notes || '',
+        req.user?.full_name || 'Theo'
+      );
+    const created = db.prepare('SELECT * FROM hr_gantt_items WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_GANTT',
+      entity: 'hr_gantt_items',
+      entity_id: created.id,
+      details: `Gantt SDM: ${created.title} (${created.start_date} s.d. ${created.end_date}, ${created.progress_pct}%).`,
+    });
+    res.status(201).json({ item: created });
+  });
+
+  router.patch('/hr/gantt/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_gantt_items WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Item Gantt tidak ditemukan.' });
+    const b = req.body || {};
+    const prog =
+      b.progress_pct !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(b.progress_pct))))
+        : existing.progress_pct;
+    const status = b.status ?? (prog >= 100 ? 'Selesai' : existing.status);
+    db.prepare(`
+      UPDATE hr_gantt_items
+      SET title = ?, category = ?, owner_name = ?, start_date = ?, end_date = ?,
+          progress_pct = ?, status = ?, milestone = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      b.title ?? existing.title,
+      b.category ?? existing.category,
+      b.owner_name ?? existing.owner_name,
+      b.start_date ?? existing.start_date,
+      b.end_date ?? existing.end_date,
+      prog,
+      status,
+      b.milestone !== undefined ? (b.milestone ? 1 : 0) : existing.milestone,
+      b.notes ?? existing.notes,
+      id
+    );
+    res.json({ item: db.prepare('SELECT * FROM hr_gantt_items WHERE id = ?').get(id) });
+  });
+
+  router.delete('/hr/gantt/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM hr_gantt_items WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
+  });
+
+  // LOG BOOK HARIAN SDM
+  router.post('/hr/logbook', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.staff_name || !b.summary) {
+      return res.status(400).json({ error: 'Nama staf dan ringkasan aktivitas log book wajib diisi.' });
+    }
+    const rating = Math.max(1, Math.min(5, Math.round(Number(b.rating_1_5 || 4))));
+    const info = db
+      .prepare(`
+        INSERT INTO hr_logbook (log_date, staff_name, shift, activity_type, summary, output_achieved, issue_notes, supervisor_signoff, rating_1_5, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.log_date || new Date().toISOString().slice(0, 10),
+        String(b.staff_name).trim(),
+        b.shift || 'Pagi',
+        b.activity_type || 'Operasional',
+        String(b.summary).trim(),
+        b.output_achieved || '',
+        b.issue_notes || '',
+        b.supervisor_signoff || '',
+        rating,
+        req.user?.full_name || 'Theo'
+      );
+    const created = db.prepare('SELECT * FROM hr_logbook WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_LOGBOOK',
+      entity: 'hr_logbook',
+      entity_id: created.id,
+      details: `Log Book SDM (${created.log_date}) ${created.staff_name}: ${created.summary.slice(0, 70)}.`,
+    });
+    res.status(201).json({ entry: created });
+  });
+
+  router.patch('/hr/logbook/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_logbook WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Catatan Log Book tidak ditemukan.' });
+    const b = req.body || {};
+    const rating =
+      b.rating_1_5 !== undefined ? Math.max(1, Math.min(5, Math.round(Number(b.rating_1_5)))) : existing.rating_1_5;
+    db.prepare(`
+      UPDATE hr_logbook
+      SET log_date = ?, staff_name = ?, shift = ?, activity_type = ?, summary = ?,
+          output_achieved = ?, issue_notes = ?, supervisor_signoff = ?, rating_1_5 = ?
+      WHERE id = ?
+    `).run(
+      b.log_date ?? existing.log_date,
+      b.staff_name ?? existing.staff_name,
+      b.shift ?? existing.shift,
+      b.activity_type ?? existing.activity_type,
+      b.summary ?? existing.summary,
+      b.output_achieved ?? existing.output_achieved,
+      b.issue_notes ?? existing.issue_notes,
+      b.supervisor_signoff ?? existing.supervisor_signoff,
+      rating,
+      id
+    );
+    res.json({ entry: db.prepare('SELECT * FROM hr_logbook WHERE id = ?').get(id) });
+  });
+
+  router.delete('/hr/logbook/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM hr_logbook WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
+  });
+
+  // SISTEM TEST DAN UKUR (TDU) SDM
+  router.post('/hr/tdu', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.staff_name || !b.test_title) {
+      return res.status(400).json({ error: 'Nama staf dan judul evaluasi TDU wajib diisi.' });
+    }
+    const { t, p, s, total, grade, passStatus } = computeTduGrade(b.score_teori, b.score_praktik, b.score_sikap);
+    const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM hr_tdu_assessments').get().cnt;
+    const testCode = b.test_code || `TDU-2026-${String(cnt + 1).padStart(3, '0')}`;
+    const info = db
+      .prepare(`
+        INSERT INTO hr_tdu_assessments (
+          test_date, staff_name, test_code, test_title, category, evaluator_name,
+          score_teori, score_praktik, score_sikap, total_score, grade, pass_status,
+          target_metric, actual_metric, feedback_notes, follow_up_plan
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.test_date || new Date().toISOString().slice(0, 10),
+        String(b.staff_name).trim(),
+        testCode,
+        String(b.test_title).trim(),
+        b.category || 'Praktik Mesin Pelet',
+        b.evaluator_name || req.user?.full_name || 'Dion',
+        t,
+        p,
+        s,
+        total,
+        grade,
+        b.pass_status || passStatus,
+        b.target_metric || '',
+        b.actual_metric || '',
+        b.feedback_notes || '',
+        b.follow_up_plan || ''
+      );
+
+    // Optional: auto-sync TDU score to matching competency skill on hr_profiles
+    if (b.sync_to_profile) {
+      const cat = String(b.category || '').toLowerCase();
+      const col = cat.includes('formulasi') || cat.includes('nutrisi')
+        ? 'skill_formulasi'
+        : cat.includes('air panas') || cat.includes('sop')
+        ? 'skill_sop_air_panas'
+        : cat.includes('mesin')
+        ? 'skill_mesin'
+        : cat.includes('k3') || cat.includes('listrik')
+        ? 'skill_k3_listrik'
+        : cat.includes('qc') || cat.includes('kadar air')
+        ? 'skill_qc_yield'
+        : 'skill_manajemen';
+      db.prepare(`UPDATE hr_profiles SET ${col} = ?, updated_at = CURRENT_TIMESTAMP WHERE LOWER(full_name) = LOWER(?)`).run(
+        Math.round(total),
+        String(b.staff_name).trim()
+      );
+    }
+
+    const created = db.prepare('SELECT * FROM hr_tdu_assessments WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_TDU',
+      entity: 'hr_tdu_assessments',
+      entity_id: created.test_code,
+      details: `TDU ${created.test_code} (${created.staff_name}): skor ${created.total_score} (${created.grade}, ${created.pass_status}).`,
+    });
+    res.status(201).json({ assessment: created });
+  });
+
+  router.patch('/hr/tdu/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM hr_tdu_assessments WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Data TDU tidak ditemukan.' });
+    const b = req.body || {};
+    const { t, p, s, total, grade, passStatus } = computeTduGrade(
+      b.score_teori ?? existing.score_teori,
+      b.score_praktik ?? existing.score_praktik,
+      b.score_sikap ?? existing.score_sikap
+    );
+    db.prepare(`
+      UPDATE hr_tdu_assessments
+      SET test_date = ?, staff_name = ?, test_title = ?, category = ?, evaluator_name = ?,
+          score_teori = ?, score_praktik = ?, score_sikap = ?, total_score = ?, grade = ?, pass_status = ?,
+          target_metric = ?, actual_metric = ?, feedback_notes = ?, follow_up_plan = ?
+      WHERE id = ?
+    `).run(
+      b.test_date ?? existing.test_date,
+      b.staff_name ?? existing.staff_name,
+      b.test_title ?? existing.test_title,
+      b.category ?? existing.category,
+      b.evaluator_name ?? existing.evaluator_name,
+      t,
+      p,
+      s,
+      total,
+      grade,
+      b.pass_status ?? passStatus,
+      b.target_metric ?? existing.target_metric,
+      b.actual_metric ?? existing.actual_metric,
+      b.feedback_notes ?? existing.feedback_notes,
+      b.follow_up_plan ?? existing.follow_up_plan,
+      id
+    );
+    res.json({ assessment: db.prepare('SELECT * FROM hr_tdu_assessments WHERE id = ?').get(id) });
+  });
+
+  router.delete('/hr/tdu/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM hr_tdu_assessments WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
   });
 
   router.post('/hr/trainings', requireAuth, (req, res) => {

@@ -36,6 +36,11 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'hr_tdu_assessments',
+        'hr_logbook',
+        'hr_gantt_items',
+        'hr_work_calendar',
+        'hr_role_mappings',
         'hr_attendance_notes',
         'hr_training_logs',
         'hr_profiles',
@@ -734,6 +739,115 @@ function seedDynamicSchemasAndHr(db) {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
     for (const a of attendances) insAtt.run(...a);
+  }
+
+  // Backfill default department & functions_json for existing profiles if empty (fully editable!)
+  const defaultMeta = {
+    theo: ['Manajemen & K3', '0812-4001-0001', '2026-11-13', ['Penanggung Jawab Operasional', 'Koordinasi PLN & Logistik', 'Otorisasi PR <= 2,5 Jt', 'Kontrol K3 & Emergency Stop']],
+    gabriel: ['Produksi & QC', '0812-4001-0002', '2026-08-01', ['SOP Air Panas & Lignobond', 'Kalibrasi Mesin Pelet', 'QC Kadar Air & Yield', 'Mentor Lapangan']],
+    pit: ['Mesin & Listrik', '0812-4001-0007', '2026-09-01', ['Operasi Pelet LET180B/160B', 'Giliran Beban PLN 7.7 kVA', 'Preventive Maintenance Mesin']],
+    jerry: ['Produksi & QC', '0812-4001-0008', '2026-10-15', ['Penimbangan Bahan Baku', 'Penjemuran Green House', 'Pengemasan Karung 25/50 kg']],
+    shanti: ['Komersial & Kas', '0812-4001-0005', '2026-08-01', ['Pengelolaan FORM_PR & UM Closingan', 'Supply Chain Kapal 25 Hari', 'Administrasi PLN & Pajak']],
+    jidon: ['Komersial & Kas', '0812-4001-0006', '2026-08-15', ['Penjualan P1/P2 & Agen', 'Distribusi Sampel Marketing', 'Pencatatan Buku Kas Penjualan']],
+  };
+  const updMeta = db.prepare(`
+    UPDATE hr_profiles
+    SET department = CASE WHEN department = '' OR department IS NULL THEN ? ELSE department END,
+        phone = CASE WHEN phone = '' OR phone IS NULL THEN ? ELSE phone END,
+        join_date = CASE WHEN join_date = '' OR join_date IS NULL THEN ? ELSE join_date END,
+        functions_json = CASE WHEN functions_json = '[]' OR functions_json = '' OR functions_json IS NULL THEN ? ELSE functions_json END
+    WHERE username = ?
+  `);
+  for (const [uname, [dept, phone, jdate, fns]] of Object.entries(defaultMeta)) {
+    updMeta.run(dept, phone, jdate, JSON.stringify(fns), uname);
+  }
+
+  // 1. Role & Function Mappings (RACI)
+  const mapCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_role_mappings').get().cnt;
+  if (mapCount === 0) {
+    const mappings = [
+      ['theo', 'Tata Kelola & Operasional Harian', 'A — Penanggung Jawab (Accountable)', 'Memastikan target 170–400 sak/bulan, laporan sore WA 17:00 WIT, & hak K3 Emergency Stop.', 'Output bulanan & 0 insiden K3'],
+      ['gabriel', 'Produksi, Formulasi & QC Kadar Air', 'R — Pelaksana Utama (Responsible)', 'Mengawal SOP Air Panas 85–95°C + Lignobond, uji kadar air kering ≤14%, dan pembinaan operator.', 'Yield ≥ 95% & QC Lolos 100%'],
+      ['pit', 'Operasi Mesin Pelet & Maintenance (PM)', 'R — Pelaksana Utama (Responsible)', 'Mengoperasikan LET180B/LET160B sesuai giliran daya PLN 7,7 kVA & servis berkala roller/die.', 'Downtime mesin < 5%'],
+      ['jerry', 'Pra-Produksi, Jemur & Pengemasan', 'R — Pendukung (Responsible)', 'Membantu penimbangan bahan, penjemuran green house, dan jahit karung di bawah supervisi.', 'Kehadiran ≥ 95% & lulus TDU Tahap 1'],
+      ['shanti', 'Pengadaan, Supply Chain & Keuangan', 'A — Penanggung Jawab (Accountable)', 'Mengelola FORM_PR, UM Closingan, serta pemesanan bahan baku H-32 sebelum stok menipis.', '0 stockout bahan baku'],
+      ['jidon', 'Penjualan, CRM & Ekspansi Agen', 'R — Pelaksana Utama (Responsible)', 'Menangani order P1/P2, distributor Marius Tebai, dan konversi sampel menjadi repeat order.', 'Pertumbuhan omzet & rasio repeat order'],
+    ];
+    const insMap = db.prepare(`
+      INSERT INTO hr_role_mappings (staff_username, function_area, role_level, responsibility, primary_kpi)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const m of mappings) insMap.run(...m);
+  }
+
+  // 2. Work Calendar (Kalender Kerja SDM)
+  const calCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_work_calendar').get().cnt;
+  if (calCount === 0) {
+    const events = [
+      ['2026-12-03', '2026-12-03', 'Produksi Grower & Giling Jagung (7 Karung)', 'Shift Produksi', 'Theo, Pit', 'Pagi', 'Selesai', 'Hasil 6 sak 15 kg; Gabriel sakit, Jerry absen.'],
+      ['2026-12-05', '2026-12-05', 'Koordinasi Tiang Listrik PLN & Logistik Bandara', 'Koordinasi', 'Theo', 'Pagi', 'Selesai', '3x ke kantor PLN + 2x Bandara Nabire.'],
+      ['2026-12-08', '2026-12-08', 'Servis PM Roller & Die Mesin LET180B (4-Roller)', 'Maintenance', 'Gabriel, Pit', 'Pagi', 'Terjadwal', 'Tindak lanjut kendala 30 Nov sebelum produksi penuh.'],
+      ['2026-12-10', '2026-12-10', 'Test & Ukur (TDU-04): Praktik SOP Air Panas & K3', 'Evaluasi TDU', 'Jerry, Pit', 'Siang', 'Terjadwal', 'Ujian kelayakan operasi mandiri & penimbangan akurat.'],
+      ['2026-12-12', '2026-12-12', 'Coaching Pencatatan Buku Kas & Order CRM', 'Pelatihan', 'Jidon, Shanti, Theo', 'Siang', 'Terjadwal', 'Sinkronisasi transaksi harian ke ePabrik & Google Sheets.'],
+      ['2026-12-15', '2026-12-15', 'Evaluasi Tengah Bulan KPI Yield & Kesiapan 23 kVA', 'Koordinasi', 'Seluruh Tim KPG', 'Pagi', 'Terjadwal', 'Review capaian Desember & kesiapan migrasi 3-fasa.'],
+    ];
+    const insCal = db.prepare(`
+      INSERT INTO hr_work_calendar (event_date, end_date, title, event_type, assigned_staff, shift, status, notes, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Theo')
+    `);
+    for (const ev of events) insCal.run(...ev);
+  }
+
+  // 3. Gantt Chart (Program Pemberdayaan & TDU SDM)
+  const ganttCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_gantt_items').get().cnt;
+  if (ganttCount === 0) {
+    const ganttItems = [
+      ['Fase 1: Serah Terima Operasional & Pemetaan Peran PJ', 'Kaderisasi', 'Theo & Dion', '2026-11-13', '2026-11-30', 100, 'Selesai', 1, 'Briefing 4W1H, batas wewenang PR, & hak K3 Emergency Stop selesai.'],
+      ['Fase 2: Sertifikasi Operator Mesin Pelet (LET160B & LET180B)', 'Sertifikasi Operator', 'Gabriel & Pit', '2026-11-20', '2026-12-18', 70, 'Berjalan', 0, 'Pit lulus LET160B; lanjut kalibrasi & PM mesin 4-roller LET180B.'],
+      ['Fase 3: Program Test & Ukur (TDU) Masa Uji Coba Staf', 'Program TDU', 'Jerry (Evaluator: Gabriel)', '2026-12-01', '2026-12-22', 40, 'Berjalan', 0, 'Evaluasi disiplin kehadiran, K3 dasar, dan uji timbang/kemas 3 siklus.'],
+      ['Fase 4: Pelatihan Operasi Panel 3-Fasa PLN 23 kVA', 'SOP & K3', 'Theo, Gabriel, Pit', '2026-12-10', '2027-01-10', 20, 'Berjalan', 1, 'Menyambut upgrade daya 7.7 → 23 kVA agar operasi simultan aman.'],
+      ['Fase 5: Kaderisasi Farm Manager & Asesmen Kompetensi Q1', 'Kaderisasi', 'Gabriel & Theo', '2026-12-15', '2027-01-31', 10, 'Rencana', 1, 'Uji mandiri manajemen stok 32 hari, HPP, dan evaluasi tim bulanan.'],
+    ];
+    const insGantt = db.prepare(`
+      INSERT INTO hr_gantt_items (title, category, owner_name, start_date, end_date, progress_pct, status, milestone, notes, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Dion')
+    `);
+    for (const g of ganttItems) insGantt.run(...g);
+  }
+
+  // 4. Log Book Harian SDM
+  const lbCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_logbook').get().cnt;
+  if (lbCount === 0) {
+    const logs = [
+      ['2026-11-30', 'Pit', 'Pagi', 'Operasional', 'Mengambil alih shift utama saat Gabriel sakit; transisi dari mesin 4-roller ke 3-roller agar produksi tidak berhenti.', '3 batch Grower selesai, kadar air 10,8%', 'Mesin 4-roller LET180B perlu servis roller/die.', 'Theo (Disetujui)', 5],
+      ['2026-12-03', 'Theo', 'Pagi', 'Operasional', 'Memimpin produksi harian 6 sak 15 kg + giling jagung 7 karung serta pengecekan stok benang jahit di Oyehe.', '165 kg pakan jadi + 7 karung jagung giling', 'Benang jahit habis; toko Sumber Jaya Teknik tutup pasca kerusuhan.', 'Dion (Disetujui)', 5],
+      ['2026-12-04', 'Theo', 'Siang', 'Kendala & Solusi', 'Berhasil mendapatkan stok benang jahit pengganti sehingga pengemasan kembali berjalan normal.', 'Pengadaan benang jahit tuntas', 'Perlu stok pengaman perlengkapan kecil minimal 2 minggu.', 'Dion (Disetujui)', 4],
+      ['2026-12-05', 'Theo', 'Pagi', 'Observasi Lapangan', '3 kali koordinasi langsung ke kantor PLN hingga teknisi datang memperbaiki gangguan tiang listrik depan; 2 kali trip Bandara Nabire.', 'Teknisi PLN turun ke lokasi gangguan tiang', 'Aktivitas cetak pelet libur 1 hari karena listrik padam.', '', 4],
+    ];
+    const insLb = db.prepare(`
+      INSERT INTO hr_logbook (log_date, staff_name, shift, activity_type, summary, output_achieved, issue_notes, supervisor_signoff, rating_1_5, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Theo')
+    `);
+    for (const l of logs) insLb.run(...l);
+  }
+
+  // 5. Sistem Test dan Ukur (TDU) SDM
+  const tduCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_tdu_assessments').get().cnt;
+  if (tduCount === 0) {
+    const tdus = [
+      ['2026-10-18', 'Gabriel', 'TDU-2026-001', 'Uji Penguasaan SOP Air Panas 90°C & Kalibrasi Moisture Meter', 'Uji QC Kadar Air', 'Dion', 92, 96, 94, 94.4, 'A — Kompeten Unggul', 'Lulus', 'Kadar air kering ≤ 12%, pelet tidak hancur', 'Kadar air 10,8%, yield 98,5%', 'Sangat teliti, siap menjadi mentor operator junior.', 'Jadwalkan pendampingan Pit untuk PM 4-roller.'],
+      ['2026-10-25', 'Pit', 'TDU-2026-002', 'Uji Praktik Start-Stop Mesin Pelet & Giliran Daya PLN 7.7 kVA', 'Praktik Mesin Pelet', 'Dion & Gabriel', 80, 90, 88, 86.6, 'A — Kompeten Unggul', 'Lulus', '0 trip MCB dalam 3 batch berturut-turut', '0 trip MCB, 3 batch tuntas tepat waktu', 'Terampil dan tanggap di lapangan.', 'Lanjutkan TDU kalibrasi gap roller LET180B.'],
+      ['2026-11-16', 'Theo', 'TDU-2026-003', 'Simulasi Tata Kelola PJ: Laporan 17:00 WIT, FORM_PR & K3 Stop', 'Simulasi Manajemen', 'Dion', 86, 84, 92, 86.2, 'A — Kompeten Unggul', 'Lulus', 'Laporan lengkap < 17:15 WIT & tepat wewenang PR', 'Tepat waktu, klasifikasi wewenang 100% benar', 'Komunikasi cepat & proaktif koordinasi PLN/lapangan.', 'Perkuat pendalaman teknis formulasi ME & kalkulator mixing.'],
+      ['2026-11-28', 'Jerry', 'TDU-2026-004', 'Evaluasi TDU Tahap 1: K3 Dasar, Timbang Bahan & Disiplin Shift', 'Uji K3 & Listrik', 'Gabriel', 62, 65, 60, 63.1, 'C — Perlu Pembinaan', 'Remedial', 'Kehadiran ≥ 95%, kesalahan timbang < 1%', 'Kehadiran masih fluktuatif, perlu pendampingan penuh', 'Pemahaman dasar cukup, namun konsistensi kehadiran & SOP perlu ditingkatkan.', 'Uji ulang TDU Tahap 1 pada 10 Des 2026 bersama Gabriel & Theo.'],
+    ];
+    const insTdu = db.prepare(`
+      INSERT INTO hr_tdu_assessments (
+        test_date, staff_name, test_code, test_title, category, evaluator_name,
+        score_teori, score_praktik, score_sikap, total_score, grade, pass_status,
+        target_metric, actual_metric, feedback_notes, follow_up_plan
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const t of tdus) insTdu.run(...t);
   }
 }
 

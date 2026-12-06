@@ -267,7 +267,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(mdRes.status, 200);
     const mdText = await mdRes.text();
     assert.match(mdText, /DOKUMEN STES 1/);
-    assert.match(mdText, /25 Tabel/);
+    assert.match(mdText, /30 Tabel/);
     assert.match(mdText, /Joel Mokyr/);
   });
 
@@ -452,6 +452,111 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.ok(Array.isArray(res.data.recommendations) && res.data.recommendations.length >= 3);
     assert.ok(res.data.organization_blueprint && res.data.organization_blueprint.naming_standard);
   });
+
+  it('Dynamic HR Staff CRUD & Role/Function Mapping allow adding, editing, mapping, and deleting staff freely', async () => {
+    const created = await request('POST', '/api/hr/profiles', {
+      full_name: 'Markus Wenda',
+      role_title: 'Calon Operator Mesin & Listrik',
+      department: 'Mesin & Listrik',
+      phone: '0812-4009-9999',
+      functions: ['Operasi Hammer Mill', 'Bantu Kalibrasi Roller', 'Checklist K3 Harian'],
+      role_responsibilities: 'Menyiapkan bahan baku giling jagung & pendampingan operasi pelet.',
+      skill_mesin: 70,
+      skill_k3_listrik: 75,
+    }, theoToken);
+    assert.equal(created.status, 201);
+    const uname = created.data.profile.username;
+    assert.equal(created.data.profile.full_name, 'Markus Wenda');
+    assert.equal(created.data.profile.functions.length, 3);
+
+    const edited = await request('PATCH', `/api/hr/profiles/${uname}`, {
+      full_name: 'Markus Wenda (Operator)',
+      department: 'Produksi & QC',
+      functions: ['Operasi Hammer Mill', 'QC Kadar Air'],
+    }, theoToken);
+    assert.equal(edited.status, 200);
+    assert.equal(edited.data.profile.full_name, 'Markus Wenda (Operator)');
+    assert.equal(edited.data.profile.department, 'Produksi & QC');
+
+    const mapped = await request('POST', '/api/hr/role-mappings', {
+      staff_username: uname,
+      function_area: 'Pra-Produksi & Giling Jagung',
+      role_level: 'R — Pelaksana Utama (Responsible)',
+      responsibility: 'Menggiling jagung minimal 10 karung/hari dengan kadar kehalusan standar.',
+      primary_kpi: 'Output giling ≥ 10 karung/shift',
+    }, theoToken);
+    assert.equal(mapped.status, 201);
+    const mapId = mapped.data.mapping.id;
+
+    const delMap = await request('DELETE', `/api/hr/role-mappings/${mapId}`, null, theoToken);
+    assert.equal(delMap.status, 200);
+
+    const delStaff = await request('DELETE', `/api/hr/profiles/${uname}`, null, theoToken);
+    assert.equal(delStaff.status, 200);
+  });
+
+  it('HR Work Calendar, Gantt Chart, Log Book, and Test & Ukur (TDU) support full CRUD & weighted auto-grading', async () => {
+    const cal = await request('POST', '/api/hr/calendar', {
+      event_date: '2026-12-18',
+      title: 'Uji Praktik TDU Kalibrasi Roller',
+      event_type: 'Evaluasi TDU',
+      assigned_staff: 'Pit, Jerry',
+      shift: 'Siang',
+    }, theoToken);
+    assert.equal(cal.status, 201);
+
+    const gantt = await request('POST', '/api/hr/gantt', {
+      title: 'Program TDU Mandiri Operator Q1 2027',
+      category: 'Program TDU',
+      owner_name: 'Theo',
+      start_date: '2026-12-10',
+      end_date: '2027-01-20',
+      progress_pct: 35,
+    }, theoToken);
+    assert.equal(gantt.status, 201);
+    const ganttUpd = await request('PATCH', `/api/hr/gantt/${gantt.data.item.id}`, { progress_pct: 100 }, theoToken);
+    assert.equal(ganttUpd.status, 200);
+    assert.equal(ganttUpd.data.item.status, 'Selesai');
+
+    const lb = await request('POST', '/api/hr/logbook', {
+      log_date: '2026-12-06',
+      staff_name: 'Pit',
+      shift: 'Pagi',
+      activity_type: 'Operasional',
+      summary: 'Berhasil mencetak 5 batch Grower tanpa kendala roller.',
+      output_achieved: '250 kg pelet kadar air 10,6%',
+      rating_1_5: 5,
+    }, theoToken);
+    assert.equal(lb.status, 201);
+
+    // Weighted TDU: 0.3*80 + 0.5*90 + 0.2*85 = 24 + 45 + 17 = 86.0 (Grade A, Lulus) + sync_to_profile
+    const tdu = await request('POST', '/api/hr/tdu', {
+      test_date: '2026-12-06',
+      staff_name: 'Pit',
+      test_title: 'TDU Kalibrasi Mesin Pelet 4-Roller LET180B',
+      category: 'Praktik Mesin Pelet',
+      score_teori: 80,
+      score_praktik: 90,
+      score_sikap: 85,
+      target_metric: 'Gap roller 0.2mm & pelet tidak retak',
+      actual_metric: 'Tercapai dalam 25 menit',
+      sync_to_profile: true,
+    }, theoToken);
+    assert.equal(tdu.status, 201);
+    assert.equal(tdu.data.assessment.total_score, 86);
+    assert.equal(tdu.data.assessment.pass_status, 'Lulus');
+    assert.match(tdu.data.assessment.grade, /^A/);
+
+    const hr = await request('GET', '/api/hr');
+    assert.equal(hr.status, 200);
+    assert.ok(hr.data.calendar.length >= 1);
+    assert.ok(hr.data.gantt.length >= 1);
+    assert.ok(hr.data.logbook.length >= 1);
+    assert.ok(hr.data.tdu.length >= 1);
+    const pitProfile = hr.data.profiles.find((p) => p.username === 'pit');
+    assert.equal(pitProfile.skill_mesin, 86);
+  });
 });
+
 
 
