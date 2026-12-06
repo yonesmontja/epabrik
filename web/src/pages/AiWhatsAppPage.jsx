@@ -9,6 +9,14 @@ import {
   SlidersHorizontal,
   ArrowRight,
   RotateCcw,
+  Database,
+  Image as ImageIcon,
+  FolderTree,
+  Plus,
+  Layers,
+  AlertTriangle,
+  Film,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -21,6 +29,9 @@ const MODULE_META = {
   machine_maintenance: { badge: 'badge-warn', navId: 'mesin', navLabel: 'Buka PM Mesin' },
   safety_incidents: { badge: 'badge-danger', navId: 'mesin', navLabel: 'Buka Insiden K3' },
   tasks_4w1h: { badge: 'badge-info', navId: 'tugas', navLabel: 'Buka Papan 4W1H' },
+  hr_attendance_notes: { badge: 'badge-warn', navId: 'sdm', navLabel: 'Buka Pemberdayaan SDM' },
+  dynamic_records: { badge: 'badge-info', navId: 'dynamic_tab', navLabel: 'Lihat Database Dinamis' },
+  media_assets: { badge: 'badge-ok', navId: 'dynamic_tab', navLabel: 'Lihat Galeri Media' },
 };
 
 const FIELD_LABELS = {
@@ -68,6 +79,19 @@ const FIELD_LABELS = {
   who_pj: 'PJ',
   who_executor: 'Pelaksana',
   where_loc: 'Lokasi',
+  log_date: 'Tanggal Kehadiran',
+  member_name: 'Nama Personel',
+  shift: 'Shift',
+  overtime_hours: 'Lembur (jam)',
+  schema_key: 'Kode Skema Dinamis',
+  record_date: 'Tanggal Catatan',
+  title: 'Judul Catatan',
+  summary: 'Ringkasan',
+  filename: 'Nama File',
+  media_type: 'Jenis Media',
+  linked_date: 'Tanggal Media',
+  sender: 'Pengirim',
+  caption: 'Keterangan Media',
   notes: 'Catatan',
 };
 
@@ -91,27 +115,79 @@ const NUMERIC_FIELDS = new Set([
   'sak_50kg',
   'total_amount',
   'interval_hours',
+  'overtime_hours',
 ]);
 
-export default function AiWhatsAppPage({ onNavigate, onNotify }) {
+export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify }) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  // TAB 1: WA Parser state
   const [rawText, setRawText] = useState('');
   const [uploadedName, setUploadedName] = useState('');
   const [sampleInfo, setSampleInfo] = useState(null);
   const [showLlmSettings, setShowLlmSettings] = useState(false);
   const [aiProvider, setAiProvider] = useState('gemini');
   const [aiApiKey, setAiApiKey] = useState('');
-
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [result, setResult] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [commitReport, setCommitReport] = useState(null);
 
+  // TAB 2: Dynamic Schemas & Media Gallery state
+  const [schemas, setSchemas] = useState([]);
+  const [activeSchemaKey, setActiveSchemaKey] = useState('ALL');
+  const [dynRecords, setDynRecords] = useState([]);
+  const [mediaItems, setMediaItems] = useState([]);
+  const [showNewSchemaModal, setShowNewSchemaModal] = useState(false);
+  const [newSchemaForm, setNewSchemaForm] = useState({
+    title: '',
+    description: '',
+    pillar_stes: 'Teknologi',
+    fields_csv: 'Kategori, Lokasi, Hasil / Temuan, Tindak Lanjut',
+  });
+  const [showNewRecordModal, setShowNewRecordModal] = useState(false);
+  const [newRecordForm, setNewRecordForm] = useState({
+    schema_key: 'aktivitas_harian_pabrik',
+    record_date: new Date().toISOString().slice(0, 10),
+    title: '',
+    summary: '',
+    fields: {},
+  });
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaCaption, setMediaCaption] = useState('');
+  const [mediaTags, setMediaTags] = useState('lapangan,dokumentasi');
+
+  // TAB 3: AI Google Drive Analyzer state
+  const [analyzingDrive, setAnalyzingDrive] = useState(false);
+  const [driveReport, setDriveReport] = useState(null);
+  const [createdTaskIndices, setCreatedTaskIndices] = useState(new Set());
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
   useEffect(() => {
     apiRequest('/ai/wa-sample')
       .then((res) => setSampleInfo(res))
       .catch(() => {});
+    loadDynamicAndMedia();
   }, []);
+
+  async function loadDynamicAndMedia(schemaFilter = activeSchemaKey) {
+    try {
+      const [sRes, rRes, mRes] = await Promise.all([
+        apiRequest('/dynamic/schemas'),
+        apiRequest(`/dynamic/records?schema_key=${encodeURIComponent(schemaFilter)}`),
+        apiRequest('/media'),
+      ]);
+      setSchemas(sRes.schemas || []);
+      setDynRecords(rRes.records || []);
+      setMediaItems(mRes.items || []);
+    } catch {
+      // ignore initial errors
+    }
+  }
 
   async function runParse(payload) {
     setParsing(true);
@@ -122,12 +198,12 @@ export default function AiWhatsAppPage({ onNavigate, onNotify }) {
         body: {
           ...payload,
           provider: aiProvider,
-          api_key: aiApiKey.trim() || undefined,
+          api_key: aiApiKey.trim(),
         },
       });
       setResult(res);
       setSelectedIds(new Set((res.candidates || []).map((c) => c.id)));
-      onNotify?.(res.summary);
+      onNotify?.(res.summary || 'Analisis AI WhatsApp selesai!');
     } catch (err) {
       onNotify?.(err.message, true);
     } finally {
@@ -135,37 +211,36 @@ export default function AiWhatsAppPage({ onNavigate, onNotify }) {
     }
   }
 
-  function handleLoadSample() {
-    if (!sampleInfo?.sample_text) return;
-    setRawText(sampleInfo.sample_text);
-    setUploadedName('Contoh: Theo_Timika.zip (03–05 Des 2026)');
-    runParse({ raw_text: sampleInfo.sample_text, filename: 'Theo_Timika.zip' });
-  }
-
   function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadedName(file.name);
 
-    if (file.name.toLowerCase().endsWith('.zip')) {
-      const reader = new FileReader();
+    const reader = new FileReader();
+    if (/\.zip$/i.test(file.name)) {
       reader.onload = () => {
         const dataUrl = String(reader.result || '');
         const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        setRawText(`[File ZIP diunggah: ${file.name} — mengekstrak & menerjemahkan otomatis...]`);
         runParse({ zip_base64: base64, filename: file.name });
       };
       reader.readAsDataURL(file);
     } else {
-      const reader = new FileReader();
       reader.onload = () => {
-        const text = String(reader.result || '');
-        setRawText(text);
-        runParse({ raw_text: text, filename: file.name });
+        const txt = String(reader.result || '');
+        setRawText(txt);
+        runParse({ raw_text: txt, filename: file.name });
       };
-      reader.readAsText(file);
+      reader.readAsText(file, 'utf-8');
     }
     e.target.value = '';
+  }
+
+  function handleLoadSample() {
+    const txt = sampleInfo?.sample_text || '';
+    if (!txt) return;
+    setRawText(txt);
+    setUploadedName('Contoh Chat Operasional Theo Nabire (03–05 Des 2026)');
+    runParse({ raw_text: txt, filename: 'Theo_Timika_Sample.txt' });
   }
 
   function toggleSelect(id) {
@@ -177,15 +252,28 @@ export default function AiWhatsAppPage({ onNavigate, onNotify }) {
     });
   }
 
-  function updateCandidateField(candId, key, rawValue) {
+  function updateCandidateField(candId, fieldKey, newValue, isDynamicSubfield = false) {
     setResult((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
         candidates: prev.candidates.map((c) => {
           if (c.id !== candId) return c;
-          const val = NUMERIC_FIELDS.has(key) ? (rawValue === '' ? '' : Number(rawValue)) : rawValue;
-          return { ...c, data: { ...c.data, [key]: val } };
+          if (isDynamicSubfield) {
+            return {
+              ...c,
+              data: {
+                ...c.data,
+                fields: { ...(c.data.fields || {}), [fieldKey]: newValue },
+              },
+            };
+          }
+          const val = NUMERIC_FIELDS.has(fieldKey)
+            ? newValue === ''
+              ? ''
+              : Number(newValue)
+            : newValue;
+          return { ...c, data: { ...c.data, [fieldKey]: val } };
         }),
       };
     });
@@ -195,17 +283,21 @@ export default function AiWhatsAppPage({ onNavigate, onNotify }) {
     if (!result?.candidates?.length) return;
     const chosen = result.candidates.filter((c) => selectedIds.has(c.id));
     if (!chosen.length) {
-      onNotify?.('Centang minimal 1 kandidat data untuk disimpan.', true);
+      onNotify?.('Centang minimal 1 data hasil terjemahan AI terlebih dahulu.', true);
       return;
     }
     setCommitting(true);
     try {
-      const res = await apiRequest('/ai/wa-commit', {
+      const outcome = await apiRequest('/ai/wa-commit', {
         method: 'POST',
         body: { candidates: chosen },
       });
-      setCommitReport(res);
-      onNotify?.(`Berhasil menyimpan ${res.committed} data dari WhatsApp ke database ePabrik!`);
+      setCommitReport(outcome);
+      loadDynamicAndMedia(activeSchemaKey);
+      onNotify?.(
+        `Berhasil menyimpan ${outcome.committed} dari ${chosen.length} data (termasuk skema dinamis & media jika terpilih)!`,
+        outcome.failed > 0
+      );
     } catch (err) {
       onNotify?.(err.message, true);
     } finally {
@@ -213,260 +305,986 @@ export default function AiWhatsAppPage({ onNavigate, onNotify }) {
     }
   }
 
+  async function handleCreateSchema(e) {
+    e.preventDefault();
+    const fields = newSchemaForm.fields_csv
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((label) => ({
+        key: label.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+        label,
+        type: 'text',
+      }));
+    try {
+      const res = await apiRequest('/dynamic/schemas', {
+        method: 'POST',
+        body: {
+          title: newSchemaForm.title,
+          description: newSchemaForm.description,
+          pillar_stes: newSchemaForm.pillar_stes,
+          fields,
+        },
+      });
+      onNotify?.(`Skema dinamis "${res.schema.title}" berhasil dibuat!`);
+      setShowNewSchemaModal(false);
+      setNewSchemaForm({ title: '', description: '', pillar_stes: 'Teknologi', fields_csv: 'Kategori, Lokasi, Hasil / Temuan, Tindak Lanjut' });
+      loadDynamicAndMedia(activeSchemaKey);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleCreateDynamicRecord(e) {
+    e.preventDefault();
+    try {
+      await apiRequest('/dynamic/records', {
+        method: 'POST',
+        body: newRecordForm,
+      });
+      onNotify?.('Catatan dinamis berhasil disimpan!');
+      setShowNewRecordModal(false);
+      setNewRecordForm({
+        schema_key: schemas[0]?.schema_key || 'aktivitas_harian_pabrik',
+        record_date: new Date().toISOString().slice(0, 10),
+        title: '',
+        summary: '',
+        fields: {},
+      });
+      loadDynamicAndMedia(activeSchemaKey);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  function handleDirectMediaUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingMedia(true);
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        await apiRequest('/media/upload', {
+          method: 'POST',
+          body: {
+            filename: file.name,
+            mime_type: file.type,
+            file_base64: String(reader.result || ''),
+            caption: mediaCaption || `Dokumentasi lapangan (${file.name})`,
+            tags: mediaTags || 'lapangan',
+          },
+        });
+        onNotify?.(`Media "${file.name}" berhasil diunggah ke Galeri ePabrik!`);
+        setMediaCaption('');
+        loadDynamicAndMedia(activeSchemaKey);
+      } catch (err) {
+        onNotify?.(err.message, true);
+      } finally {
+        setUploadingMedia(false);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
+  async function handleAnalyzeGDrive() {
+    setAnalyzingDrive(true);
+    try {
+      const res = await apiRequest('/ai/gdrive-analyze', {
+        method: 'POST',
+        body: { provider: aiProvider, api_key: aiApiKey.trim() },
+      });
+      setDriveReport(res);
+      setCreatedTaskIndices(new Set());
+      onNotify?.(`Analisis AI selesai atas ${res.total_files} file Google Drive!`);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setAnalyzingDrive(false);
+    }
+  }
+
+  async function handleConvertRecommendationToTask(rec, idx) {
+    if (!rec.suggested_task) return;
+    try {
+      const res = await apiRequest('/tasks', {
+        method: 'POST',
+        body: rec.suggested_task,
+      });
+      setCreatedTaskIndices((prev) => new Set([...prev, idx]));
+      onNotify?.(`Rekomendasi diubah menjadi Tugas 4W1H #${res.task.task_no}!`);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  const activeSchemaObj = schemas.find((s) => s.schema_key === newRecordForm.schema_key);
+
   return (
-    <>
-      {/* Hero Banner */}
-      <div className="card" style={{ background: 'linear-gradient(125deg, var(--brand-forest) 0%, var(--brand-forest-mid) 100%)', color: '#ffffff' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-          <div style={{ maxWidth: 740 }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-              <span className="badge badge-warn">AI-Assisted WhatsApp Translator</span>
-              <span className="badge badge-ok">Bisa Offline di Docker + Opsional Gemini/OpenAI</span>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* Top Hero */}
+      <div
+        className="card"
+        style={{
+          borderLeft: '4px solid var(--brand-forest)',
+          background: 'linear-gradient(135deg, rgba(27, 77, 62, 0.08), rgba(217, 119, 6, 0.06))',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+              <Sparkles size={20} style={{ color: 'var(--brand-forest)' }} />
+              <h2 style={{ margin: 0, fontSize: '1.15rem' }}>
+                AI Hub ePabrik — WhatsApp Dinamis, Galeri Media & Analisis Folder GDrive
+              </h2>
             </div>
-            <h2 style={{ color: '#ffffff', fontSize: 20, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Sparkles size={20} color="#ffd799" /> Terjemahkan Pesan WhatsApp → Data Terstruktur ePabrik
-            </h2>
-            <p style={{ color: 'rgba(255,255,255,0.84)', fontSize: 13, marginTop: 6 }}>
-              Tempel pesan WA dari tim lapangan (Theo, Gabriel, Pit, Jidon) atau unggah langsung file ekspor WhatsApp (<code>.zip</code> / <code>.txt</code> / <code>.md</code>). AI otomatis menyaring obrolan non-operasional dan memetakan laporan ke <strong>Log Produksi</strong>, <strong>FORM_PR</strong>, <strong>Log Padam PLN</strong>, <strong>Stok Masuk</strong>, <strong>Buku Kas</strong>, <strong>PM Mesin</strong>, dan <strong>4W1H</strong> — siap ditinjau &amp; disimpan 1 klik.
-            </p>
+            <div className="muted" style={{ fontSize: '0.88rem', maxWidth: 860 }}>
+              Terjemahkan chat & media WA (<code>.zip</code>/<code>.txt</code>) secara <strong>dinamis & adaptif</strong> (otomatis mengusulkan struktur pencatatan baru jika data tidak muat pada tabel baku), kelola bukti foto/video lapangan, serta analisis seluruh file di Google Drive <code>03_Pabrik_Pakan</code> menjadi taksonomi & rekomendasi berdampak proses.
+            </div>
           </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-amber btn-sm"
-              onClick={handleLoadSample}
-              disabled={parsing || !sampleInfo}
-            >
-              <MessageSquareText size={14} /> Muat Contoh WA Theo (03–05 Des)
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() => setShowLlmSettings((v) => !v)}
-              style={{ background: 'rgba(255,255,255,0.14)', color: '#fff', borderColor: 'rgba(255,255,255,0.32)' }}
-            >
-              <SlidersHorizontal size={14} /> Engine AI
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => setShowLlmSettings((v) => !v)}
+          >
+            <SlidersHorizontal size={15} /> Engine AI ({aiApiKey ? aiProvider.toUpperCase() : 'Offline + Dinamis'})
+          </button>
         </div>
-      </div>
 
-      {/* Optional External LLM Settings */}
-      {showLlmSettings && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">Pengaturan Engine AI (Opsional)</h3>
-              <p className="card-desc">
-                Tanpa API key, sistem otomatis menggunakan <strong>MARTEN Domain NLP AI</strong> bawaan (berjalan 100% offline di Docker). Isi API key jika ingin mengaktifkan LLM Gemini 2.0 Flash / OpenAI.
-              </p>
-            </div>
-          </div>
-          <div className="form-grid">
-            <div className="field">
-              <label>Provider LLM (bila memakai API Key)</label>
+        {showLlmSettings && (
+          <div
+            style={{
+              marginTop: 14,
+              paddingTop: 14,
+              borderTop: '1px solid var(--border-subtle)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: 12,
+            }}
+          >
+            <div className="form-group">
+              <label>Provider LLM Opsional</label>
               <select value={aiProvider} onChange={(e) => setAiProvider(e.target.value)}>
                 <option value="gemini">Google Gemini (gemini-2.0-flash)</option>
                 <option value="openai">OpenAI (gpt-4o-mini)</option>
               </select>
             </div>
-            <div className="field">
-              <label>API Key Opsional (tidak disimpan permanen jika hanya di sesi ini)</label>
+            <div className="form-group">
+              <label>API Key Opsional (kosongkan = Mode Offline NLP Dinamis 100% gratis)</label>
               <input
                 type="password"
+                placeholder="AIza... atau sk-..."
                 value={aiApiKey}
                 onChange={(e) => setAiApiKey(e.target.value)}
-                placeholder="Kosongkan untuk mode MARTEN Domain AI lokal (gratis & offline)"
               />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Input Card: Paste WA or Upload .zip/.txt */}
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">1. Masukkan Pesan atau File Ekspor WhatsApp</h3>
-            <p className="card-desc">
-              {uploadedName ? `Sumber aktif: ${uploadedName}` : 'Mendukung salin-tempel langsung dari WA Web/HP atau file ekspor .zip / .txt / .md (seperti Theo_Timika.zip).'}
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
-              <FileArchive size={14} /> Unggah .ZIP / .TXT / .MD
-              <input type="file" accept=".zip,.txt,.md" onChange={handleFileUpload} style={{ display: 'none' }} />
-            </label>
-            {rawText && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setRawText('');
-                  setUploadedName('');
-                  setResult(null);
-                  setCommitReport(null);
-                }}
-              >
-                <RotateCcw size={14} /> Bersihkan
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="field">
-          <textarea
-            rows={8}
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-            placeholder="Tempel pesan WhatsApp di sini... Contoh:&#10;Nabire 03-12-2026&#10;Produksi hari ini karung 25 ada 6 sak 15 kilo dan giling jagung dapat 7 karung. Benang jahit kita habis.&#10;Atau klik tombol 'Unggah .ZIP / .TXT / .MD' di kanan atas."
-            style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, lineHeight: 1.5 }}
-          />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 12, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-            Prinsip <em>Human-in-the-Loop</em>: semua hasil terjemahan AI selalu ditinjau &amp; bisa diedit dulu sebelum masuk database.
-          </span>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={parsing || !rawText.trim()}
-            onClick={() => runParse({ raw_text: rawText, filename: uploadedName || 'paste-wa.txt' })}
-          >
-            <Sparkles size={15} /> {parsing ? 'Menganalisis Pesan WA...' : 'Terjemahkan dengan AI → Pratinjau Data'}
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* Commit Result Confirmation Banner */}
-      {commitReport && (
-        <div className="card" style={{ borderColor: 'var(--status-ok)', background: 'var(--status-ok-bg)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
-            <CheckCircle2 size={20} color="var(--status-ok)" />
-            <strong style={{ fontSize: 15, color: 'var(--status-ok)' }}>
-              {commitReport.committed} data berhasil disimpan ke database ePabrik!
-              {commitReport.failed > 0 ? ` (${commitReport.failed} gagal)` : ''}
-            </strong>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {commitReport.results.map((r) => {
-              const meta = MODULE_META[r.target_table];
-              return (
-                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 9, background: 'var(--bg-surface)' }}>
-                  <div style={{ fontSize: 13 }}>
-                    <span className={`badge ${r.ok ? 'badge-ok' : 'badge-danger'}`} style={{ marginRight: 8 }}>
-                      {r.ok ? 'Tersimpan' : 'Gagal'}
-                    </span>
-                    <strong>{r.label || r.error}</strong>
-                  </div>
-                  {r.ok && meta && (
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => onNavigate?.(meta.navId)}>
-                      {meta.navLabel} <ArrowRight size={13} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* 3-Tab Hub Navigation */}
+      <div className="tabs">
+        <button type="button" className={`tab-btn ${activeTab === 'wa' ? 'active' : ''}`} onClick={() => setActiveTab('wa')}>
+          <MessageSquareText size={15} style={{ marginRight: 6, verticalAlign: -2 }} />
+          1. Terjemahkan WA & Media (.zip/.txt)
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'dynamic' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('dynamic');
+            loadDynamicAndMedia(activeSchemaKey);
+          }}
+        >
+          <Database size={15} style={{ marginRight: 6, verticalAlign: -2 }} />
+          2. Database Dinamis ({schemas.length}) & Galeri Media ({mediaItems.length})
+        </button>
+        <button type="button" className={`tab-btn ${activeTab === 'gdrive_ai' ? 'active' : ''}`} onClick={() => setActiveTab('gdrive_ai')}>
+          <FolderTree size={15} style={{ marginRight: 6, verticalAlign: -2 }} />
+          3. Analisis AI Folder GDrive
+        </button>
+      </div>
 
-      {/* AI Extracted Candidates Review & Edit */}
-      {result && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h3 className="card-title">
-                2. Tinjau &amp; Sunting Data Hasil Terjemahan AI ({result.candidates.length} Temuan)
-              </h3>
-              <p className="card-desc">
-                {result.summary} · Engine: <code className="mono">{result.engine}</code> · Total pesan dipindai: <strong>{result.messages_total}</strong> (disaring non-operasional: <strong>{result.messages_ignored}</strong>)
-              </p>
+      {/* ================================================================= */}
+      {/* TAB 1: DYNAMIC WHATSAPP + MEDIA PARSER                            */}
+      {/* ================================================================= */}
+      {activeTab === 'wa' && (
+        <>
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <MessageSquareText size={18} style={{ color: 'var(--brand-forest)' }} />
+                <strong>Input Pesan / Ekspor WhatsApp (Chat + Foto/Video)</strong>
+                {uploadedName && <span className="badge badge-info">{uploadedName}</span>}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={handleLoadSample} disabled={parsing}>
+                  <FileArchive size={14} /> Muat Contoh Chat Theo + SDM + Dinamis
+                </button>
+                <label className="btn btn-amber btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                  <Upload size={14} /> Unggah .ZIP (Dengan Media) / .TXT
+                  <input
+                    type="file"
+                    accept=".zip,.txt,.md"
+                    style={{ display: 'none' }}
+                    onChange={handleFileUpload}
+                    disabled={parsing}
+                  />
+                </label>
+              </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-amber"
-              disabled={committing || selectedIds.size === 0}
-              onClick={handleCommitSelected}
-            >
-              <Send size={15} /> {committing ? 'Menyimpan...' : `Simpan ${selectedIds.size} Data Terpilih ke ePabrik`}
-            </button>
-          </div>
 
-          {result.candidates.length === 0 ? (
-            <div style={{ padding: 20, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
-              Tidak ditemukan data operasional pabrik yang bisa diekstrak dari teks tersebut.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {result.candidates.map((cand) => {
-                const checked = selectedIds.has(cand.id);
-                const meta = MODULE_META[cand.target_table] || { badge: 'badge-neutral' };
-                const editableKeys = Object.keys(cand.data || {}).filter((k) => FIELD_LABELS[k]);
+            <textarea
+              rows={7}
+              placeholder="Tempelkan chat WhatsApp grup/pribadi (laporan produksi, aktivitas harian, kehadiran tim, temuan/diskusi lapangan, gangguan PLN, atau unggah .zip ekspor WA beserta foto/videonya)..."
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              style={{
+                width: '100%',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: '0.84rem',
+                padding: 12,
+                borderRadius: 10,
+                border: '1px solid var(--border-subtle)',
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                resize: 'vertical',
+              }}
+            />
 
-                return (
-                  <div
-                    key={cand.id}
-                    style={{
-                      border: `1.5px solid ${checked ? 'var(--brand-forest)' : 'var(--border-subtle)'}`,
-                      borderRadius: 12,
-                      padding: 15,
-                      background: checked ? 'var(--bg-surface-subtle)' : 'var(--bg-surface)',
-                      opacity: checked ? 1 : 0.62,
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, flexWrap: 'wrap', gap: 10 }}>
+              <div className="muted" style={{ fontSize: '0.8rem' }}>
+                Cakupan: 8 tabel baku + Kehadiran SDM + <strong>Skema Dinamis (otomatis diusulkan AI)</strong> + Ekstrak Foto/Video <code>.zip</code>.
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {result && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setRawText('');
+                      setUploadedName('');
+                      setResult(null);
+                      setCommitReport(null);
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleSelect(cand.id)}
-                          style={{ width: 18, height: 18, accentColor: 'var(--brand-forest)' }}
-                        />
-                        <span className={`badge ${meta.badge}`}>{cand.target_label}</span>
-                        <span className="badge badge-neutral mono">Akurasi AI: {Math.round((cand.confidence || 0.85) * 100)}%</span>
-                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                          {cand.source_date} · {cand.source_sender}
+                    <RotateCcw size={14} /> Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={parsing || !rawText.trim()}
+                  onClick={() => runParse({ raw_text: rawText, filename: uploadedName || 'paste_wa.txt' })}
+                >
+                  <Sparkles size={16} /> {parsing ? 'Menganalisis Pesan...' : 'Analisis & Terjemahkan Dinamis'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Recommended Dynamic Schemas Banner */}
+          {result?.recommended_schemas?.length > 0 && (
+            <div className="card" style={{ borderLeft: '4px solid var(--brand-amber)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <Layers size={18} style={{ color: 'var(--brand-amber)' }} />
+                <strong>Rekomendasi Struktur Pencatatan Dinamis oleh AI ({result.recommended_schemas.length} Skema)</strong>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                {result.recommended_schemas.map((rs) => (
+                  <div
+                    key={rs.schema_key}
+                    style={{
+                      padding: 10,
+                      borderRadius: 10,
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-muted)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                      <strong style={{ fontSize: '0.9rem' }}>{rs.title}</strong>
+                      <span className={`badge ${rs.exists_in_db ? 'badge-info' : 'badge-warn'}`}>
+                        {rs.exists_in_db ? 'Skema Tersedia' : 'USULAN BARU'}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ fontSize: '0.78rem', marginBottom: 6 }}>
+                      Pilar STES: <strong>{rs.pillar_stes}</strong> · {rs.source_reason}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      {(rs.fields || []).map((f) => (
+                        <span key={f.key} className="badge badge-info" style={{ fontSize: '0.7rem' }}>
+                          {f.label}
                         </span>
-                      </label>
+                      ))}
                     </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-                    {/* Source quote & AI reasoning */}
-                    <div style={{ marginTop: 10, padding: '9px 12px', borderRadius: 9, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', fontSize: 12 }}>
-                      <div style={{ color: 'var(--ink-muted)', fontStyle: 'italic' }}>
-                        &ldquo;{cand.source_quote}&rdquo;
-                      </div>
-                      <div style={{ color: 'var(--ink-secondary)', marginTop: 4 }}>
-                        <strong>Alasan AI:</strong> {cand.reasoning}
-                      </div>
-                    </div>
+          {/* Omitted Media Alert */}
+          {result?.media_omitted_count > 0 && result?.media_extracted_count === 0 && (
+            <div className="card" style={{ borderLeft: '4px solid #d97706', padding: '12px 16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem' }}>
+                  <AlertTriangle size={17} style={{ color: '#d97706', flexShrink: 0 }} />
+                  <span>
+                    Terdeteksi <strong>{result.media_omitted_count} referensi foto/video tidak disertakan</strong> (<code>&lt;gambar/video tidak disertakan&gt;</code>). Ekspor ulang WA dengan memilih <strong>"Lampirkan Media"</strong> (.zip) atau unggah foto/videonya langsung di Tab 2.
+                  </span>
+                </div>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setActiveTab('dynamic')}>
+                  <ImageIcon size={14} /> Buka Galeri Media
+                </button>
+              </div>
+            </div>
+          )}
 
-                    {/* Editable structured fields */}
-                    <div className="form-grid-3" style={{ marginTop: 12 }}>
-                      {editableKeys.map((k) => {
-                        const isWide = k === 'notes' || k === 'what_task' || k === 'affected_machines' || k === 'task_name';
-                        return (
-                          <div key={k} className="field" style={isWide ? { gridColumn: '1 / -1' } : undefined}>
-                            <label>{FIELD_LABELS[k]}</label>
+          {/* Parsed Candidates */}
+          {result && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.04rem' }}>
+                    Hasil Terjemahan AI ({result.candidates?.length || 0} Entitas Terdeteksi)
+                  </h3>
+                  <div className="muted" style={{ fontSize: '0.84rem', marginTop: 2 }}>
+                    {result.summary} · Engine: <strong>{result.engine}</strong>
+                  </div>
+                </div>
+                {result.candidates?.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={committing || selectedIds.size === 0}
+                    onClick={handleCommitSelected}
+                  >
+                    <Send size={15} /> {committing ? 'Menyimpan...' : `Simpan ${selectedIds.size} Data Terpilih`}
+                  </button>
+                )}
+              </div>
+
+              {commitReport && (
+                <div
+                  style={{
+                    marginBottom: 14,
+                    padding: 12,
+                    borderRadius: 10,
+                    background: 'rgba(22, 163, 74, 0.1)',
+                    border: '1px solid rgba(22, 163, 74, 0.35)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, marginBottom: 6 }}>
+                    <CheckCircle2 size={17} style={{ color: '#16a34a' }} />
+                    <span>{commitReport.committed} data berhasil masuk ke database ePabrik (gagal: {commitReport.failed}).</span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {commitReport.results.map((r) => {
+                      const meta = MODULE_META[r.target_table];
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => {
+                            if (meta?.navId === 'dynamic_tab') setActiveTab('dynamic');
+                            else if (meta?.navId) onNavigate?.(meta.navId);
+                          }}
+                        >
+                          {r.ok ? '✓' : '✕'} {r.label || r.error} <ArrowRight size={13} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {(result.candidates || []).map((cand) => {
+                  const checked = selectedIds.has(cand.id);
+                  const meta = MODULE_META[cand.target_table] || { badge: 'badge-info' };
+                  const isDynamic = cand.target_table === 'dynamic_records';
+                  const isMedia = cand.target_table === 'media_assets';
+                  const editableKeys = Object.keys(cand.data || {}).filter(
+                    (k) => !['fields', 'media', 'source_type', 'source_ref', 'stored_name', 'public_url', 'mime_type', 'size_bytes', 'source_channel'].includes(k)
+                  );
+                  const dynFields = isDynamic && cand.data?.fields ? Object.entries(cand.data.fields) : [];
+
+                  return (
+                    <div
+                      key={cand.id}
+                      style={{
+                        border: `1.5px solid ${checked ? 'var(--brand-forest)' : 'var(--border-subtle)'}`,
+                        borderRadius: 12,
+                        padding: 14,
+                        opacity: checked ? 1 : 0.62,
+                        background: 'var(--bg-surface)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontWeight: 600 }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelect(cand.id)}
+                            style={{ width: 17, height: 17 }}
+                          />
+                          <span className={`badge ${meta.badge}`}>{cand.target_label}</span>
+                          {cand.recommended_schema && !cand.recommended_schema.exists_in_db && (
+                            <span className="badge badge-warn">Buat Skema Baru Otomatis</span>
+                          )}
+                          <span className="muted" style={{ fontSize: '0.82rem', fontWeight: 400 }}>
+                            {cand.source_date} · {cand.source_sender}
+                          </span>
+                        </label>
+                        <span className="badge badge-info">Keyakinan {Math.round((cand.confidence || 0.9) * 100)}%</span>
+                      </div>
+
+                      <div
+                        style={{
+                          fontSize: '0.82rem',
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: 'var(--bg-muted)',
+                          marginBottom: 10,
+                        }}
+                      >
+                        <div className="muted" style={{ fontStyle: 'italic' }}>"{cand.source_quote}"</div>
+                        <div style={{ marginTop: 4 }}><strong>Analisis AI:</strong> {cand.reasoning}</div>
+                      </div>
+
+                      {isMedia && cand.data?.public_url && (
+                        <div style={{ marginBottom: 10 }}>
+                          {cand.data.media_type === 'photo' ? (
+                            <img src={cand.data.public_url} alt={cand.data.filename} style={{ maxHeight: 160, borderRadius: 8 }} />
+                          ) : cand.data.media_type === 'video' ? (
+                            <video src={cand.data.public_url} controls style={{ maxHeight: 180, borderRadius: 8 }} />
+                          ) : null}
+                        </div>
+                      )}
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+                        {editableKeys.map((k) => (
+                          <div className="form-group" key={k} style={{ margin: 0 }}>
+                            <label style={{ fontSize: '0.75rem' }}>{FIELD_LABELS[k] || k}</label>
                             <input
-                              type={NUMERIC_FIELDS.has(k) ? 'number' : k.endsWith('_date') ? 'date' : 'text'}
+                              type={NUMERIC_FIELDS.has(k) ? 'number' : 'text'}
                               step={NUMERIC_FIELDS.has(k) ? 'any' : undefined}
                               value={cand.data[k] ?? ''}
-                              onChange={(e) => updateCandidateField(cand.id, k, e.target.value)}
+                              onChange={(e) => updateCandidateField(cand.id, k, e.target.value, false)}
+                              style={{ padding: '6px 8px', fontSize: '0.84rem' }}
                             />
                           </div>
-                        );
-                      })}
+                        ))}
+                        {dynFields.map(([fk, fv]) => (
+                          <div className="form-group" key={`dyn-${fk}`} style={{ margin: 0 }}>
+                            <label style={{ fontSize: '0.75rem', color: 'var(--brand-forest)' }}>
+                              [Dinamis] {fk.replace(/_/g, ' ')}
+                            </label>
+                            <input
+                              type="text"
+                              value={fv ?? ''}
+                              onChange={(e) => updateCandidateField(cand.id, fk, e.target.value, true)}
+                              style={{ padding: '6px 8px', fontSize: '0.84rem' }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 2: DYNAMIC DATABASE & MEDIA GALLERY                           */}
+      {/* ================================================================= */}
+      {activeTab === 'dynamic' && (
+        <>
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.02rem' }}>Database Pencatatan Dinamis (Schema-Evolving)</h3>
+                <div className="muted" style={{ fontSize: '0.82rem' }}>
+                  Skema ini bertambah secara otomatis dari temuan WA maupun dapat Anda buat langsung untuk kebutuhan lapangan baru.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowNewSchemaModal(true)}>
+                  <Plus size={14} /> Buat Skema Baru
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const targetKey = activeSchemaKey !== 'ALL' ? activeSchemaKey : schemas[0]?.schema_key || 'aktivitas_harian_pabrik';
+                    setNewRecordForm((prev) => ({ ...prev, schema_key: targetKey, fields: {} }));
+                    setShowNewRecordModal(true);
+                  }}
+                >
+                  <Plus size={14} /> Tambah Catatan
+                </button>
+              </div>
+            </div>
+
+            {/* Schema Filter Pills */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${activeSchemaKey === 'ALL' ? 'btn-primary' : 'btn-outline'}`}
+                onClick={() => {
+                  setActiveSchemaKey('ALL');
+                  loadDynamicAndMedia('ALL');
+                }}
+              >
+                Semua Skema ({dynRecords.length})
+              </button>
+              {schemas.map((s) => (
+                <button
+                  key={s.schema_key}
+                  type="button"
+                  className={`btn btn-sm ${activeSchemaKey === s.schema_key ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => {
+                    setActiveSchemaKey(s.schema_key);
+                    loadDynamicAndMedia(s.schema_key);
+                  }}
+                >
+                  {s.title} ({s.record_count})
+                </button>
+              ))}
+            </div>
+
+            {/* Dynamic Records Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12 }}>
+              {dynRecords.map((r) => {
+                const sc = schemas.find((s) => s.schema_key === r.schema_key);
+                return (
+                  <div
+                    key={r.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      border: '1px solid var(--border-subtle)',
+                      background: 'var(--bg-surface)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                      <span className="badge badge-info">{sc?.title || r.schema_key}</span>
+                      <span className="muted" style={{ fontSize: '0.78rem' }}>{r.record_date}</span>
+                    </div>
+                    <strong style={{ display: 'block', marginBottom: 4 }}>{r.title}</strong>
+                    {r.summary && <div className="muted" style={{ fontSize: '0.82rem', marginBottom: 8 }}>{r.summary}</div>}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', padding: 8, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                      {Object.entries(r.data || {}).map(([k, v]) => (
+                        <div key={k}>
+                          <strong style={{ textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}:</strong> {String(v)}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="muted" style={{ fontSize: '0.74rem', marginTop: 6 }}>
+                      Sumber: {r.source_ref || r.source_type} · Oleh: {r.created_by}
                     </div>
                   </div>
                 );
               })}
+              {!dynRecords.length && (
+                <div className="muted" style={{ padding: 16 }}>
+                  Belum ada catatan pada skema ini. Coba terjemahkan chat WA di Tab 1 atau klik "+ Tambah Catatan".
+                </div>
+              )}
             </div>
+          </div>
+
+          {/* Media Gallery Card */}
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.02rem' }}>
+                  <ImageIcon size={17} style={{ marginRight: 6, verticalAlign: -3 }} />
+                  Galeri Foto & Video Operasional Lapangan ({mediaItems.length})
+                </h3>
+                <div className="muted" style={{ fontSize: '0.82rem' }}>
+                  Bukti visual dari ekspor <code>.zip</code> WhatsApp atau unggahan langsung (foto kondisi mesin, nota belanja, sampel pelet, video uji coba).
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <input
+                  placeholder="Keterangan foto/video..."
+                  value={mediaCaption}
+                  onChange={(e) => setMediaCaption(e.target.value)}
+                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border-subtle)', fontSize: '0.84rem' }}
+                />
+                <label className="btn btn-amber btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                  <Upload size={14} /> {uploadingMedia ? 'Mengunggah...' : 'Unggah Foto / Video'}
+                  <input
+                    type="file"
+                    accept="image/*,video/*,.pdf"
+                    style={{ display: 'none' }}
+                    onChange={handleDirectMediaUpload}
+                    disabled={uploadingMedia}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {mediaItems.length === 0 ? (
+              <div className="muted" style={{ padding: 18, textAlign: 'center', border: '1px dashed var(--border-subtle)', borderRadius: 10 }}>
+                Belum ada foto/video tersimpan. Unggah foto/video langsung di atas atau impor file <code>.zip</code> ekspor WhatsApp (dengan opsi "Lampirkan Media").
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+                {mediaItems.map((m) => (
+                  <div
+                    key={m.id}
+                    style={{
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      background: 'var(--bg-surface)',
+                    }}
+                  >
+                    <div style={{ height: 150, background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                      {m.media_type === 'photo' ? (
+                        <img src={m.public_url} alt={m.filename} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : m.media_type === 'video' ? (
+                        <video src={m.public_url} controls style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <Film size={32} className="muted" />
+                      )}
+                    </div>
+                    <div style={{ padding: 10 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <span className="badge badge-info">{m.media_type}</span>
+                        <span className="muted" style={{ fontSize: '0.72rem' }}>{m.linked_date}</span>
+                      </div>
+                      <div style={{ fontWeight: 600, fontSize: '0.82rem', wordBreak: 'break-word' }}>{m.filename}</div>
+                      {m.caption && <div className="muted" style={{ fontSize: '0.76rem', marginTop: 3 }}>{m.caption}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 3: AI GOOGLE DRIVE FOLDER ANALYZER                            */}
+      {/* ================================================================= */}
+      {activeTab === 'gdrive_ai' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Analisis AI Folder Google Drive — 03_Pabrik_Pakan</h3>
+                <div className="muted" style={{ fontSize: '0.85rem', marginTop: 3 }}>
+                  AI memindai seluruh file yang sudah terindeks di Google Drive, mengorganisasinya ke dalam taksonomi 7 klaster STES, mendeteksi duplikasi versi (<em>version sprawl</em>), dan mengaitkannya dengan KPI pabrik live (yield, stok, PLN, PM mesin, SDM).
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleAnalyzeGDrive}
+                disabled={analyzingDrive}
+              >
+                <Sparkles size={16} /> {analyzingDrive ? 'Menganalisis Folder GDrive...' : 'Jalankan Analisis AI Folder GDrive'}
+              </button>
+            </div>
+          </div>
+
+          {driveReport && (
+            <>
+              {/* Executive Synthesis + KPIs */}
+              <div className="card" style={{ borderLeft: '4px solid var(--brand-forest)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <strong>Ringkasan Eksekutif AI ({driveReport.total_files} File Dianalisis)</strong>
+                  <span className="badge badge-info">Engine: {driveReport.engine}</span>
+                </div>
+                <p style={{ margin: '0 0 12px', fontSize: '0.9rem', lineHeight: 1.55 }}>{driveReport.executive_summary}</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 12 }}>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                    <div className="muted" style={{ fontSize: '0.75rem' }}>Google Sheets / Excel</div>
+                    <strong style={{ fontSize: '1.1rem' }}>
+                      {(driveReport.mime_stats?.spreadsheets || 0) + (driveReport.mime_stats?.excel || 0)}
+                    </strong>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                    <div className="muted" style={{ fontSize: '0.75rem' }}>PDF & Dokumen</div>
+                    <strong style={{ fontSize: '1.1rem' }}>
+                      {(driveReport.mime_stats?.pdfs || 0) + (driveReport.mime_stats?.docs || 0)}
+                    </strong>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                    <div className="muted" style={{ fontSize: '0.75rem' }}>Duplikasi Versi</div>
+                    <strong style={{ fontSize: '1.1rem', color: 'var(--brand-amber)' }}>
+                      {driveReport.version_sprawl?.length || 0} Kelompok
+                    </strong>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                    <div className="muted" style={{ fontSize: '0.75rem' }}>Rekomendasi Proses</div>
+                    <strong style={{ fontSize: '1.1rem', color: 'var(--brand-forest)' }}>
+                      {driveReport.recommendations?.length || 0} Aksi
+                    </strong>
+                  </div>
+                </div>
+                <div style={{ fontSize: '0.8rem', padding: 10, borderRadius: 8, background: 'var(--bg-muted)' }}>
+                  <div><strong>Standar Penamaan:</strong> <code>{driveReport.organization_blueprint?.naming_standard}</code></div>
+                  <div><strong>Aturan Kanonik:</strong> {driveReport.organization_blueprint?.canonical_rule}</div>
+                  <div><strong>Aturan Bukti Visual:</strong> {driveReport.organization_blueprint?.evidence_rule}</div>
+                </div>
+              </div>
+
+              {/* Actionable Process-Impact Recommendations (1-click to 4W1H) */}
+              <div className="card">
+                <h3 style={{ marginTop: 0, fontSize: '1rem' }}>
+                  Rekomendasi Berdampak Proses Operasional (Konversi 1-Klik ke Papan 4W1H)
+                </h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {(driveReport.recommendations || []).map((rec, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 260 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                          <span className={`badge ${rec.priority === 'Tinggi' ? 'badge-danger' : 'badge-warn'}`}>
+                            Prioritas {rec.priority}
+                          </span>
+                          <span className="badge badge-info">Pilar {rec.pillar_stes}</span>
+                          <strong>{rec.title}</strong>
+                        </div>
+                        <div className="muted" style={{ fontSize: '0.84rem' }}>{rec.impact}</div>
+                        <div style={{ fontSize: '0.82rem', marginTop: 4 }}>
+                          <strong>Aksi Disarankan:</strong> {rec.action}
+                        </div>
+                      </div>
+                      {rec.suggested_task && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${createdTaskIndices.has(idx) ? 'btn-outline' : 'btn-primary'}`}
+                          disabled={createdTaskIndices.has(idx)}
+                          onClick={() => handleConvertRecommendationToTask(rec, idx)}
+                        >
+                          {createdTaskIndices.has(idx) ? (
+                            <>
+                              <CheckCircle2 size={14} /> Masuk 4W1H
+                            </>
+                          ) : (
+                            <>
+                              <Plus size={14} /> Jadikan Tugas 4W1H
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Taxonomy Organization */}
+              <div className="card">
+                <h3 style={{ marginTop: 0, fontSize: '1rem' }}>
+                  Rekomendasi Organisasi Struktur Folder (Taksonomi STES — {driveReport.taxonomy?.length || 0} Klaster)
+                </h3>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+                  {(driveReport.taxonomy || []).map((t) => (
+                    <div key={t.folder_code} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border-subtle)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <strong style={{ fontSize: '0.88rem' }}>{t.folder_code}</strong>
+                        <span className="badge badge-ok">{t.file_count} file</span>
+                      </div>
+                      <div style={{ marginBottom: 6 }}>
+                        <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>Pilar {t.pillar_stes}</span>
+                      </div>
+                      <div className="muted" style={{ fontSize: '0.8rem', marginBottom: 8 }}>{t.purpose}</div>
+                      {t.key_files?.length > 0 && (
+                        <ul style={{ margin: 0, paddingLeft: 16, fontSize: '0.77rem' }}>
+                          {t.key_files.slice(0, 4).map((kf, kIdx) => (
+                            <li key={kIdx} style={{ marginBottom: 2 }}>{kf.name}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Version Sprawl Table */}
+              {driveReport.version_sprawl?.length > 0 && (
+                <div className="card">
+                  <h3 style={{ marginTop: 0, fontSize: '1rem' }}>
+                    Deteksi Duplikasi Versi (Single Source of Truth vs Kandidat Arsip)
+                  </h3>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Kelompok Dokumen</th>
+                          <th>Jumlah Versi</th>
+                          <th>File Kanonik (Aktif)</th>
+                          <th>Kandidat Dipindahkan ke 99_Arsip_Lama</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {driveReport.version_sprawl.map((v, idx) => (
+                          <tr key={idx}>
+                            <td><strong>{v.stem}</strong></td>
+                            <td><span className="badge badge-warn">{v.total_versions} file</span></td>
+                            <td style={{ color: 'var(--brand-forest)', fontWeight: 600 }}>{v.canonical_file?.name}</td>
+                            <td style={{ fontSize: '0.8rem' }}>
+                              {(v.archive_candidates || []).map((a) => a.name).join(', ')}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
-    </>
+
+      {/* MODAL: CREATE NEW DYNAMIC SCHEMA */}
+      {showNewSchemaModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewSchemaModal(false)}>
+          <div className="modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Buat Skema Pencatatan Dinamis Baru</h3>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowNewSchemaModal(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateSchema} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="form-group">
+                <label>Nama Skema</label>
+                <input
+                  placeholder="Mis. Evaluasi Uji Coba Pakan di Kandang"
+                  value={newSchemaForm.title}
+                  onChange={(e) => setNewSchemaForm({ ...newSchemaForm, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label>Pilar STES</label>
+                <select
+                  value={newSchemaForm.pillar_stes}
+                  onChange={(e) => setNewSchemaForm({ ...newSchemaForm, pillar_stes: e.target.value })}
+                >
+                  <option value="Sains">Sains</option>
+                  <option value="Teknologi">Teknologi</option>
+                  <option value="Entrepreneurship">Entrepreneurship</option>
+                  <option value="Sosial">Sosial</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Deskripsi</label>
+                <textarea
+                  rows={2}
+                  value={newSchemaForm.description}
+                  onChange={(e) => setNewSchemaForm({ ...newSchemaForm, description: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label>Daftar Kolom (pisahkan dengan koma)</label>
+                <input
+                  value={newSchemaForm.fields_csv}
+                  onChange={(e) => setNewSchemaForm({ ...newSchemaForm, fields_csv: e.target.value })}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setShowNewSchemaModal(false)}>Batal</button>
+                <button type="submit" className="btn btn-primary">Simpan Skema</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD DYNAMIC RECORD */}
+      {showNewRecordModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewRecordModal(false)}>
+          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Tambah Catatan Dinamis</h3>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowNewRecordModal(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateDynamicRecord} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-group">
+                  <label>Pilih Skema</label>
+                  <select
+                    value={newRecordForm.schema_key}
+                    onChange={(e) => setNewRecordForm({ ...newRecordForm, schema_key: e.target.value, fields: {} })}
+                  >
+                    {schemas.map((s) => (
+                      <option key={s.schema_key} value={s.schema_key}>{s.title}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label>Tanggal</label>
+                  <input
+                    type="date"
+                    value={newRecordForm.record_date}
+                    onChange={(e) => setNewRecordForm({ ...newRecordForm, record_date: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="form-group">
+                <label>Judul Catatan</label>
+                <input
+                  value={newRecordForm.title}
+                  onChange={(e) => setNewRecordForm({ ...newRecordForm, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label>Ringkasan</label>
+                <textarea
+                  rows={2}
+                  value={newRecordForm.summary}
+                  onChange={(e) => setNewRecordForm({ ...newRecordForm, summary: e.target.value })}
+                />
+              </div>
+              {(activeSchemaObj?.fields || []).map((f) => (
+                <div className="form-group" key={f.key}>
+                  <label>{f.label}</label>
+                  <input
+                    value={newRecordForm.fields[f.key] || ''}
+                    onChange={(e) =>
+                      setNewRecordForm({
+                        ...newRecordForm,
+                        fields: { ...newRecordForm.fields, [f.key]: e.target.value },
+                      })
+                    }
+                  />
+                </div>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setShowNewRecordModal(false)}>Batal</button>
+                <button type="submit" className="btn btn-primary">Simpan Catatan</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

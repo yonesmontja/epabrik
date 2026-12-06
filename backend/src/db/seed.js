@@ -36,6 +36,12 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'hr_attendance_notes',
+        'hr_training_logs',
+        'hr_profiles',
+        'media_assets',
+        'dynamic_records',
+        'dynamic_schemas',
         'audit_logs',
         'machine_maintenance',
         'stes_revisions',
@@ -447,6 +453,9 @@ function seedDatabase(db, { reset = false } = {}) {
     // 17. Seed Preventive Maintenance Schedules (including LET180B 4-Roller post-Nov 30 alert)
     seedMachineMaintenance(db);
 
+    // 18. Seed Dynamic Schemas & HR Empowerment Profiles/Trainings/Attendance
+    seedDynamicSchemasAndHr(db);
+
     db.prepare(`
       INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -626,6 +635,108 @@ function seedDriveFilesSnapshot(db, { useTransaction = false } = {}) {
   }
 }
 
+function seedDynamicSchemasAndHr(db) {
+  const schemaCount = db.prepare('SELECT COUNT(*) AS cnt FROM dynamic_schemas').get().cnt;
+  if (schemaCount === 0) {
+    const defaultSchemas = [
+      [
+        'aktivitas_harian_pabrik',
+        'Aktivitas Harian Pabrik',
+        'Pencatatan kegiatan harian lapangan di luar batch produksi (giling jagung, jemur, pembersihan, koordinasi PLN, pengurusan toko lokal).',
+        'Teknologi',
+        JSON.stringify([
+          { key: 'aktivitas', label: 'Ringkasan Aktivitas', type: 'text' },
+          { key: 'pic', label: 'PIC / Pelaksana', type: 'text' },
+          { key: 'lokasi', label: 'Lokasi', type: 'text' },
+          { key: 'dampak_operasional', label: 'Dampak Operasional', type: 'text' },
+          { key: 'tindak_lanjut', label: 'Tindak Lanjut', type: 'text' },
+        ]),
+        'Template dinamis bawaan untuk menampung laporan harian WA tim pabrik yang tidak masuk tabel batch produksi.',
+        'AI MARTEN',
+      ],
+      [
+        'diskusi_temuan_wa',
+        'Diskusi & Temuan WA Grup',
+        'Dokumentasi diskusi teknis, temuan lapangan, kondisi pasar/kerusuhan/toko tutup, dan ide perbaikan dari grup WhatsApp KPG.',
+        'Sains',
+        JSON.stringify([
+          { key: 'topik', label: 'Topik Diskusi / Temuan', type: 'text' },
+          { key: 'partisipan', label: 'Partisipan', type: 'text' },
+          { key: 'kesimpulan', label: 'Kesimpulan / Keputusan', type: 'text' },
+          { key: 'kategori_dampak', label: 'Kategori Dampak', type: 'text' },
+        ]),
+        'Menangkap pengetahuan praktis (λ-knowledge) dari diskusi grup WhatsApp agar tidak hilang di riwayat chat.',
+        'AI MARTEN',
+      ],
+      [
+        'logistik_bandara_ekspedisi',
+        'Logistik Bandara & Ekspedisi',
+        'Catatan perjalanan logistik antar-jemput pakan, kopi, sampel, atau suku cadang ke Bandara Nabire / Pelabuhan / Ekspedisi.',
+        'Entrepreneurship',
+        JSON.stringify([
+          { key: 'rute', label: 'Rute / Tujuan', type: 'text' },
+          { key: 'muatan', label: 'Muatan (Pakan / Kopi / Barang)', type: 'text' },
+          { key: 'jumlah_trip', label: 'Jumlah Trip', type: 'number' },
+          { key: 'petugas', label: 'Petugas', type: 'text' },
+          { key: 'status_barang', label: 'Status Barang', type: 'text' },
+        ]),
+        'Terinspirasi dari temuan chat WA Theo 05 Des (2x ke bandara & pengembalian kopi/pakan).',
+        'AI MARTEN',
+      ],
+    ];
+    const insSchema = db.prepare(`
+      INSERT OR IGNORE INTO dynamic_schemas (schema_key, title, description, pillar_stes, fields_json, source_reason, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const s of defaultSchemas) insSchema.run(...s);
+  }
+
+  const hrCount = db.prepare('SELECT COUNT(*) AS cnt FROM hr_profiles').get().cnt;
+  if (hrCount === 0) {
+    const profiles = [
+      ['theo', 'Theo', 'Penanggung Jawab Pabrik (PJ)', 'Serah Terima PJ', 'Manajer Operasional Pabrik Nabire', 0, 72, 78, 70, 88, 82, 86, 'Dion', 'Memimpin operasional harian, koordinasi PLN 23 kVA, logistik bandara & pengadaan lokal Oyehe.'],
+      ['gabriel', 'Gabriel', 'Pelaksana Lapangan Senior', 'Kandidat Farm Manager', 'Farm Manager & Kepala Produksi', 1, 86, 94, 92, 90, 93, 76, 'Dion', 'Menguasai penuh SOP Air Panas & Lignobond, kalibrasi LET180B/160B, serta mentor teknis bagi Pit & Jerry.'],
+      ['pit', 'Pit', 'Operator Pabrik Bersertifikat', 'Operator Tetap', 'Operator Senior & Teknisi PM Mesin', 1, 68, 84, 88, 85, 82, 60, 'Gabriel', 'Sangat andal menggantikan shift utama (terbukti 30 Nov saat Gabriel sakit); target berikutnya pemeliharaan die 4-roller.'],
+      ['jerry', 'Jerry', 'Staf Lapangan (Masa Uji Coba)', 'Masa Uji Coba', 'Operator Bersertifikat Tahap 1', 0, 42, 62, 48, 65, 58, 45, 'Gabriel / Theo', 'Fokus disiplin kehadiran, bantu timbang/jemur/kemas; belum diizinkan mengoperasikan mesin utama sendirian.'],
+      ['shanti', 'Shanti', 'Pengadaan & Keuangan (PR / UM)', 'Aktif', 'Supervisor Keuangan & Supply Chain', 0, 65, 55, 45, 70, 75, 92, 'Pak Eng Go', 'Mengelola FORM_PR, UM Closingan, koordinasi kapal Surabaya–Nabire (25 hari lead time), & administrasi PLN.'],
+      ['jidon', 'Jidon', 'Penjualan & Pemasaran', 'Aktif', 'Koordinator Pemasaran & Jaringan Agen Papua', 0, 64, 58, 42, 68, 72, 89, 'Theo / Dion', 'Mengelola pelanggan P1/P2, distribusi sampel 25 kg, dan ekspansi agen konsinyasi Nabire–Kaliharapan.'],
+    ];
+    const insHr = db.prepare(`
+      INSERT OR IGNORE INTO hr_profiles (
+        username, full_name, role_title, employment_stage, career_target, certified_operator,
+        skill_formulasi, skill_sop_air_panas, skill_mesin, skill_k3_listrik, skill_qc_yield, skill_manajemen,
+        mentor_name, empowerment_notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const p of profiles) insHr.run(...p);
+
+    const trainings = [
+      ['2026-10-12', 'Gabriel', 'Kalibrasi Seed Moisture Meter & SOP Air Panas 85–95°C + Lignobond Kering', 'SOP Air Panas', 'Dion', 4, 95, 'Lulus Unggul', 'Berhasil menurunkan kadar air adonan dari 42% ke 27% dan pelet kokoh tanpa tapioka.'],
+      ['2026-10-20', 'Pit', 'Sertifikasi Operasi Aman Mesin Pelet LET160B/LET180B & Giliran Daya PLN 7.7 kVA', 'Mesin & K3', 'Dion & Gabriel', 6, 88, 'Tersertifikasi', 'Lulus ujian praktik start-stop motor 5,5 kW tanpa trip MCB.'],
+      ['2026-11-14', 'Theo', 'Briefing Serah Terima PJ Pabrik: Target 170–400 Sak, Batas Wewenang & K3 Stop', 'Manajemen & K3', 'Dion', 3, 90, 'Selesai', 'Termasuk pemaparan PKWT bersama Bu Yulia.'],
+      ['2026-11-22', 'Jerry', 'Pengenalan K3 Area Konveyor, Penimbangan Batch & Penjemuran Green House', 'K3 Dasar', 'Gabriel', 2.5, 72, 'Lanjut Pendampingan', 'Wajib pendampingan operator bersertifikat untuk seluruh mesin berputar.'],
+    ];
+    const insTr = db.prepare(`
+      INSERT INTO hr_training_logs (training_date, trainee_name, topic, skill_domain, trainer_name, duration_hours, score, outcome, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const t of trainings) insTr.run(...t);
+
+    const attendances = [
+      ['2026-11-30', 'Gabriel', 'Sakit', 'Pagi', 0, 'log_produksi', 'Gabriel sakit (catatan LOG PRODUKSI 30 Nov); produksi ditangani Pit.'],
+      ['2026-11-30', 'Jerry', 'Tidak Hadir', 'Pagi', 0, 'log_produksi', 'Tidak hadir pada shift 30 Nov — bahan evaluasi masa uji coba.'],
+      ['2026-11-30', 'Pit', 'Hadir', 'Pagi', 2, 'log_produksi', 'Pit masuk menggantikan shift penuh & menangani perpindahan mesin 4-roller ke 3-roller.'],
+      ['2026-12-03', 'Theo', 'Hadir', 'Pagi', 1, 'wa_ai', 'Memimpin produksi 6 sak 15 kg + giling jagung 7 karung & cek benang jahit Oyehe.'],
+      ['2026-12-05', 'Theo', 'Tugas Luar', 'Pagi', 2, 'wa_ai', '3x ke kantor PLN mengurus gangguan tiang listrik + 2x ke Bandara Nabire.'],
+    ];
+    const insAtt = db.prepare(`
+      INSERT INTO hr_attendance_notes (log_date, member_name, status, shift, overtime_hours, source, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const a of attendances) insAtt.run(...a);
+  }
+}
+
 function ensureNewTablesPopulated(db) {
   const catCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_catalog').get().cnt;
   if (catCount === 0) {
@@ -639,6 +750,7 @@ function ensureNewTablesPopulated(db) {
   if (pmCount === 0) {
     seedMachineMaintenance(db);
   }
+  seedDynamicSchemasAndHr(db);
   ensureDefaultStesRevisions(db);
   // Ensure connector config keys exist on upgraded DBs
   const extraConfigs = [
@@ -670,4 +782,5 @@ module.exports = {
   seedDatabase,
   seedIfEmpty,
   seedMachineCatalog,
+  seedDynamicSchemasAndHr,
 };

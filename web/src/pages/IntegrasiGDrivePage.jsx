@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Search,
   Copy,
+  Sparkles,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -68,7 +69,7 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify({ ok: true, appended: rows.length })).setMimeType(ContentService.MimeType.JSON);
 }`;
 
-export default function IntegrasiGDrivePage({ onNotify }) {
+export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
   const [status, setStatus] = useState(null);
   const [tab, setTab] = useState('files');
   const [search, setSearch] = useState('');
@@ -242,6 +243,16 @@ export default function IntegrasiGDrivePage({ onNotify }) {
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onOpenAiAnalyze && (
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={onOpenAiAnalyze}
+                style={{ background: 'rgba(255,215,153,0.22)', color: '#fff7e6', borderColor: 'rgba(255,215,153,0.55)' }}
+                title="Analisis seluruh file Google Drive menjadi taksonomi STES & rekomendasi aksi"
+              >
+                <Sparkles size={14} /> Analisis AI Folder GDrive
+              </button>
+            )}
             <button
               className="btn btn-outline btn-sm"
               onClick={handleRefreshFolder}

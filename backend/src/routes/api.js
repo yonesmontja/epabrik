@@ -1,3 +1,5 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const express = require('express');
 const { getDb } = require('../db/database');
 const {
@@ -39,11 +41,14 @@ const {
   generateStesMarkdown,
 } = require('../services/stesService');
 const {
-  extractTextFromZipBuffer,
+  WA_MEDIA_DIR,
+  guessMediaMeta,
+  extractArchiveFromZipBuffer,
   parseWhatsAppWithAi,
   commitParsedCandidates,
   SAMPLE_THEO_WA_CHAT,
 } = require('../services/waAiParser');
+const { analyzeGoogleDriveFolder } = require('../services/gdriveAiAnalyzer');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -1336,24 +1341,27 @@ function createApiRouter() {
       const body = req.body || {};
       let rawText = String(body.raw_text || '');
       let extractedFrom = body.filename || '';
+      let mediaFiles = [];
 
       if (!rawText.trim() && body.zip_base64) {
         const buf = Buffer.from(String(body.zip_base64), 'base64');
-        const extracted = extractTextFromZipBuffer(buf);
+        const extracted = extractArchiveFromZipBuffer(buf, { saveMedia: true });
         if (!extracted) {
-          return res.status(400).json({ error: 'File ZIP tidak mengandung file chat WhatsApp (.txt / .md) yang valid.' });
+          return res.status(400).json({ error: 'File ZIP tidak mengandung file chat WhatsApp (.txt / .md) maupun media foto/video yang valid.' });
         }
-        rawText = extracted.text;
-        extractedFrom = `${body.filename || 'export.zip'} → ${extracted.name}`;
+        rawText = extracted.chat?.text || '';
+        mediaFiles = extracted.media_files || [];
+        extractedFrom = `${body.filename || 'export.zip'} → ${extracted.chat?.name || 'media-only'}${mediaFiles.length ? ` (+${mediaFiles.length} media)` : ''}`;
       }
 
-      if (!rawText.trim()) {
+      if (!rawText.trim() && !mediaFiles.length) {
         return res.status(400).json({ error: 'Tempelkan pesan WhatsApp atau unggah file .txt / .md / .zip terlebih dahulu.' });
       }
 
       const result = await parseWhatsAppWithAi(db, rawText, {
         apiKey: body.api_key || '',
         provider: body.provider || 'gemini',
+        mediaFiles,
       });
       res.json({ ...result, extracted_from: extractedFrom, raw_preview: rawText.slice(0, 600) });
     } catch (err) {
@@ -1375,6 +1383,391 @@ function createApiRouter() {
       details: `Impor AI WhatsApp: ${outcome.committed} data tersimpan (${outcome.results.filter((r) => r.ok).map((r) => r.label).join('; ')}).`,
     });
     res.status(201).json(outcome);
+  });
+
+  // =========================================================================
+  // DYNAMIC SCHEMA-EVOLVING DATABASE (Aktivitas Harian, Temuan WA Grup, dll.)
+  // =========================================================================
+  router.get('/dynamic/schemas', (_req, res) => {
+    const db = getDb();
+    const schemas = db.prepare('SELECT * FROM dynamic_schemas ORDER BY id ASC').all().map((s) => {
+      const count = db.prepare('SELECT COUNT(*) AS cnt FROM dynamic_records WHERE schema_key = ?').get(s.schema_key).cnt;
+      let fields = [];
+      try {
+        fields = JSON.parse(s.fields_json || '[]');
+      } catch {
+        fields = [];
+      }
+      return { ...s, fields, record_count: count };
+    });
+    res.json({ schemas });
+  });
+
+  router.post('/dynamic/schemas', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.title) return res.status(400).json({ error: 'Judul skema pencatatan dinamis wajib diisi.' });
+    const schemaKey = String(b.schema_key || b.title)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 48);
+    if (!schemaKey) return res.status(400).json({ error: 'Kode skema tidak valid.' });
+    const exists = db.prepare('SELECT id FROM dynamic_schemas WHERE schema_key = ?').get(schemaKey);
+    if (exists) return res.status(409).json({ error: `Skema "${schemaKey}" sudah tersedia.` });
+
+    const fields = Array.isArray(b.fields)
+      ? b.fields.map((f) => ({
+          key: String(f.key || f.label || 'kolom').toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+          label: String(f.label || f.key || 'Kolom').trim(),
+          type: f.type || 'text',
+        }))
+      : [];
+
+    const info = db
+      .prepare(`
+        INSERT INTO dynamic_schemas (schema_key, title, description, pillar_stes, fields_json, source_reason, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        schemaKey,
+        String(b.title).trim(),
+        b.description || '',
+        b.pillar_stes || 'Teknologi',
+        JSON.stringify(fields),
+        b.source_reason || 'Dibuat manual oleh pengguna ePabrik',
+        req.user?.full_name || 'Theo'
+      );
+    const created = db.prepare('SELECT * FROM dynamic_schemas WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_DYNAMIC_SCHEMA',
+      entity: 'dynamic_schemas',
+      entity_id: created.schema_key,
+      details: `Skema dinamis baru dibuat: ${created.title} (${created.schema_key}).`,
+    });
+    res.status(201).json({ schema: { ...created, fields, record_count: 0 } });
+  });
+
+  router.get('/dynamic/records', (req, res) => {
+    const db = getDb();
+    const schemaKey = req.query.schema_key;
+    let sql = 'SELECT * FROM dynamic_records WHERE 1=1';
+    const params = [];
+    if (schemaKey && schemaKey !== 'ALL') {
+      sql += ' AND schema_key = ?';
+      params.push(schemaKey);
+    }
+    sql += ' ORDER BY record_date DESC, id DESC LIMIT 200';
+    const records = db.prepare(sql).all(...params).map((r) => {
+      let data = {};
+      let media = [];
+      try {
+        data = JSON.parse(r.data_json || '{}');
+      } catch {
+        data = {};
+      }
+      try {
+        media = JSON.parse(r.media_json || '[]');
+      } catch {
+        media = [];
+      }
+      return { ...r, data, media };
+    });
+    res.json({ records });
+  });
+
+  router.post('/dynamic/records', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.schema_key || !b.title) {
+      return res.status(400).json({ error: 'Skema dan judul catatan wajib diisi.' });
+    }
+    const schema = db.prepare('SELECT * FROM dynamic_schemas WHERE schema_key = ?').get(b.schema_key);
+    if (!schema) return res.status(404).json({ error: `Skema "${b.schema_key}" tidak ditemukan.` });
+
+    const fieldsData = b.fields && typeof b.fields === 'object' ? b.fields : b.data || {};
+    const info = db
+      .prepare(`
+        INSERT INTO dynamic_records (schema_key, record_date, title, summary, data_json, source_type, source_ref, media_json, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.schema_key,
+        b.record_date || new Date().toISOString().slice(0, 10),
+        String(b.title).trim(),
+        b.summary || '',
+        JSON.stringify(fieldsData),
+        b.source_type || 'manual',
+        b.source_ref || 'Input langsung ePabrik',
+        JSON.stringify(Array.isArray(b.media) ? b.media : []),
+        req.user?.full_name || 'Theo'
+      );
+    const created = db.prepare('SELECT * FROM dynamic_records WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_DYNAMIC_RECORD',
+      entity: 'dynamic_records',
+      entity_id: created.id,
+      details: `Catatan dinamis [${created.schema_key}]: ${created.title.slice(0, 70)}.`,
+    });
+    res.status(201).json({ record: { ...created, data: fieldsData, media: Array.isArray(b.media) ? b.media : [] } });
+  });
+
+  // =========================================================================
+  // GALERI MEDIA LAPANGAN (Foto & Video WhatsApp / Upload Langsung)
+  // =========================================================================
+  router.get('/media', (req, res) => {
+    const db = getDb();
+    const mediaType = req.query.media_type;
+    let sql = 'SELECT * FROM media_assets WHERE 1=1';
+    const params = [];
+    if (mediaType && mediaType !== 'ALL') {
+      sql += ' AND media_type = ?';
+      params.push(mediaType);
+    }
+    sql += ' ORDER BY linked_date DESC, id DESC LIMIT 120';
+    const items = db.prepare(sql).all(...params);
+    res.json({ items });
+  });
+
+  router.post('/media/upload', requireAuth, (req, res) => {
+    try {
+      const db = getDb();
+      const b = req.body || {};
+      if (!b.filename || !b.file_base64) {
+        return res.status(400).json({ error: 'File media (filename & file_base64) wajib dikirim.' });
+      }
+      const meta = guessMediaMeta(b.filename) || {
+        media_type: String(b.mime_type || '').startsWith('video/') ? 'video' : 'photo',
+        mime_type: b.mime_type || 'application/octet-stream',
+      };
+      const rawB64 = String(b.file_base64).includes(',')
+        ? String(b.file_base64).split(',')[1]
+        : String(b.file_base64);
+      const buf = Buffer.from(rawB64, 'base64');
+      if (!buf.length) return res.status(400).json({ error: 'Isi file kosong.' });
+
+      fs.mkdirSync(WA_MEDIA_DIR, { recursive: true });
+      const safeName = path.basename(String(b.filename)).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storedName = `${Date.now()}_${safeName}`;
+      fs.writeFileSync(path.join(WA_MEDIA_DIR, storedName), buf);
+      const publicUrl = `/wa-media/${storedName}`;
+
+      const info = db
+        .prepare(`
+          INSERT INTO media_assets (filename, stored_name, media_type, mime_type, size_bytes, source_channel, linked_date, sender, caption, public_url, tags)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          safeName,
+          storedName,
+          meta.media_type,
+          b.mime_type || meta.mime_type,
+          buf.length,
+          b.source_channel || 'direct_upload',
+          b.linked_date || new Date().toISOString().slice(0, 10),
+          b.sender || req.user?.full_name || 'Tim Pabrik',
+          b.caption || '',
+          publicUrl,
+          b.tags || `lapangan,${meta.media_type}`
+        );
+      const created = db.prepare('SELECT * FROM media_assets WHERE id = ?').get(info.lastInsertRowid);
+      recordAudit(db, req, {
+        action: 'UPLOAD_MEDIA_ASSET',
+        entity: 'media_assets',
+        entity_id: created.id,
+        details: `Unggah media ${created.media_type}: ${created.filename} (${Math.round(buf.length / 1024)} KB).`,
+      });
+      res.status(201).json({ item: created });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // PEMBERDAYAAN SDM (HR Competency Matrix, Sertifikasi, Pelatihan & Kehadiran)
+  // =========================================================================
+  router.get('/hr', (_req, res) => {
+    const db = getDb();
+    const profiles = db.prepare('SELECT * FROM hr_profiles ORDER BY id ASC').all().map((p) => {
+      const avgSkill = round(
+        (p.skill_formulasi + p.skill_sop_air_panas + p.skill_mesin + p.skill_k3_listrik + p.skill_qc_yield + p.skill_manajemen) / 6,
+        1
+      );
+      return { ...p, avg_skill: avgSkill };
+    });
+    const trainings = db.prepare('SELECT * FROM hr_training_logs ORDER BY training_date DESC, id DESC LIMIT 100').all();
+    const attendance = db.prepare('SELECT * FROM hr_attendance_notes ORDER BY log_date DESC, id DESC LIMIT 120').all();
+
+    const totalTeam = profiles.length;
+    const certifiedCount = profiles.filter((p) => p.certified_operator === 1).length;
+    const teamAvgSkill = totalTeam
+      ? round(profiles.reduce((s, p) => s + p.avg_skill, 0) / totalTeam, 1)
+      : 0;
+    const totalTrainingHours = round(trainings.reduce((s, t) => s + Number(t.duration_hours || 0), 0), 1);
+
+    // Compute domain averages across the whole KPG team (for gap analysis)
+    const domainAverages = totalTeam
+      ? {
+          formulasi: round(profiles.reduce((s, p) => s + p.skill_formulasi, 0) / totalTeam, 1),
+          sop_air_panas: round(profiles.reduce((s, p) => s + p.skill_sop_air_panas, 0) / totalTeam, 1),
+          mesin: round(profiles.reduce((s, p) => s + p.skill_mesin, 0) / totalTeam, 1),
+          k3_listrik: round(profiles.reduce((s, p) => s + p.skill_k3_listrik, 0) / totalTeam, 1),
+          qc_yield: round(profiles.reduce((s, p) => s + p.skill_qc_yield, 0) / totalTeam, 1),
+          manajemen: round(profiles.reduce((s, p) => s + p.skill_manajemen, 0) / totalTeam, 1),
+        }
+      : {};
+
+    res.json({
+      kpi: {
+        total_team: totalTeam,
+        certified_count: certifiedCount,
+        certified_pct: totalTeam ? round((certifiedCount / totalTeam) * 100, 1) : 0,
+        team_avg_skill: teamAvgSkill,
+        total_training_hours: totalTrainingHours,
+        trainings_count: trainings.length,
+        attendance_count: attendance.length,
+      },
+      domain_averages: domainAverages,
+      profiles,
+      trainings,
+      attendance,
+    });
+  });
+
+  router.patch('/hr/profiles/:username', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur', 'supervisor'), (req, res) => {
+    const db = getDb();
+    const uname = String(req.params.username).toLowerCase();
+    const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
+    if (!existing) return res.status(404).json({ error: 'Profil SDM tidak ditemukan.' });
+    const b = req.body || {};
+    const clampSkill = (val, fallback) => {
+      if (val === undefined || val === null || val === '') return fallback;
+      return Math.max(0, Math.min(100, Math.round(Number(val))));
+    };
+    db.prepare(`
+      UPDATE hr_profiles
+      SET role_title = ?,
+          employment_stage = ?,
+          career_target = ?,
+          certified_operator = ?,
+          skill_formulasi = ?,
+          skill_sop_air_panas = ?,
+          skill_mesin = ?,
+          skill_k3_listrik = ?,
+          skill_qc_yield = ?,
+          skill_manajemen = ?,
+          mentor_name = ?,
+          empowerment_notes = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE username = ?
+    `).run(
+      b.role_title ?? existing.role_title,
+      b.employment_stage ?? existing.employment_stage,
+      b.career_target ?? existing.career_target,
+      b.certified_operator !== undefined ? (b.certified_operator ? 1 : 0) : existing.certified_operator,
+      clampSkill(b.skill_formulasi, existing.skill_formulasi),
+      clampSkill(b.skill_sop_air_panas, existing.skill_sop_air_panas),
+      clampSkill(b.skill_mesin, existing.skill_mesin),
+      clampSkill(b.skill_k3_listrik, existing.skill_k3_listrik),
+      clampSkill(b.skill_qc_yield, existing.skill_qc_yield),
+      clampSkill(b.skill_manajemen, existing.skill_manajemen),
+      b.mentor_name ?? existing.mentor_name,
+      b.empowerment_notes ?? existing.empowerment_notes,
+      uname
+    );
+    const updated = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
+    recordAudit(db, req, {
+      action: 'UPDATE_HR_PROFILE',
+      entity: 'hr_profiles',
+      entity_id: uname,
+      details: `Pembaruan kompetensi SDM ${updated.full_name} (sertifikasi: ${updated.certified_operator ? 'Ya' : 'Belum'}).`,
+    });
+    res.json({ profile: updated });
+  });
+
+  router.post('/hr/trainings', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.trainee_name || !b.topic) {
+      return res.status(400).json({ error: 'Nama peserta dan topik pelatihan wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO hr_training_logs (training_date, trainee_name, topic, skill_domain, trainer_name, duration_hours, score, outcome, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.training_date || new Date().toISOString().slice(0, 10),
+        String(b.trainee_name).trim(),
+        String(b.topic).trim(),
+        b.skill_domain || 'SOP & Teknis',
+        b.trainer_name || req.user?.full_name || 'Dion',
+        Number(b.duration_hours || 2),
+        Number(b.score || 80),
+        b.outcome || 'Lulus',
+        b.notes || ''
+      );
+    const created = db.prepare('SELECT * FROM hr_training_logs WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_TRAINING',
+      entity: 'hr_training_logs',
+      entity_id: created.id,
+      details: `Pelatihan SDM: ${created.trainee_name} — ${created.topic} (${created.duration_hours} jam, skor ${created.score}).`,
+    });
+    res.status(201).json({ training: created });
+  });
+
+  router.post('/hr/attendance', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!b.member_name || !b.status) {
+      return res.status(400).json({ error: 'Nama personel dan status kehadiran wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO hr_attendance_notes (log_date, member_name, status, shift, overtime_hours, source, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        b.log_date || new Date().toISOString().slice(0, 10),
+        String(b.member_name).trim(),
+        String(b.status).trim(),
+        b.shift || 'Pagi',
+        Number(b.overtime_hours || 0),
+        b.source || 'manual',
+        b.notes || ''
+      );
+    const created = db.prepare('SELECT * FROM hr_attendance_notes WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_HR_ATTENDANCE',
+      entity: 'hr_attendance_notes',
+      entity_id: created.id,
+      details: `Kehadiran SDM (${created.log_date}): ${created.member_name} — ${created.status}.`,
+    });
+    res.status(201).json({ attendance: created });
+  });
+
+  // =========================================================================
+  // ANALISIS AI FOLDER GOOGLE DRIVE (Organisasi Data & Dampak Proses Pabrik)
+  // =========================================================================
+  router.post('/ai/gdrive-analyze', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const body = req.body || {};
+      const report = await analyzeGoogleDriveFolder(db, {
+        apiKey: body.api_key || '',
+        provider: body.provider || 'gemini',
+      });
+      recordAudit(db, req, {
+        action: 'AI_GDRIVE_ANALYZE',
+        entity: 'gdrive_files',
+        entity_id: String(report.total_files),
+        details: `Analisis AI Folder GDrive: ${report.total_files} file diorganisasi ke ${report.taxonomy.length} klaster (${report.version_sprawl.length} duplikasi versi, ${report.recommendations.length} rekomendasi).`,
+      });
+      res.json(report);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
   });
 
   return router;

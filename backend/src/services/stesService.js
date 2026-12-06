@@ -42,6 +42,13 @@ function ensureDefaultStesRevisions(db) {
       'Penambahan penerjemah pesan & arsip ekspor WhatsApp (.zip/.txt/.md) ke data terstruktur ePabrik (Log Produksi, FORM_PR, Log Padam PLN, Stok Masuk, Buku Kas, PM Mesin, Insiden K3, & Tugas 4W1H) dengan alur Human-in-the-Loop, diuji langsung pada chat operasional Theo Nabire (03–05 Des 2026).',
       'Tim Rekayasa & Riset STES PT KPG',
     ],
+    [
+      'v1.5.0',
+      'ALL',
+      'AI WhatsApp Dinamis (Schema-Evolving) + Galeri Media, Modul Pemberdayaan SDM, & Analisis AI Folder GDrive',
+      'Pengembangan arsitektur database dinamis (25 tabel SQLite) yang mampu mengusulkan & membentuk skema pencatatan baru secara otomatis dari temuan/diskusi WA grup (Aktivitas Harian Pabrik, Logistik Bandara, Keamanan & Akses Lokal, Diskusi WA) disertai ekstraksi foto/video dari ekspor WA (.zip), penambahan modul fungsional Pemberdayaan SDM (matriks kompetensi 6 personel KPG, sertifikasi, pelatihan, & kehadiran), serta Analisis AI Folder Google Drive (taksonomi 7 klaster STES, deteksi duplikasi versi, dan rekomendasi 1-klik ke tugas 4W1H).',
+      'Tim Rekayasa & Riset STES PT KPG',
+    ],
   ];
 
   const existingVersions = new Set(
@@ -192,12 +199,12 @@ function generateStesMarkdown(db, docKey = 'ALL') {
 ### 1. Abstrak (Indonesia & English)
 **Abstrak:** Pembangunan industri pakan ternak lokal di wilayah 3T (Papua Tengah) menghadapi tantangan keterbatasan daya listrik (PLN 7.700 VA), konektivitas internet tidak stabil, *lead time* logistik antarpulau 25 hari, serta fragmentasi pencatatan manual berbasis lembar kerja (*spreadsheet*). Dokumen ini merumuskan *blueprint* rekayasa perangkat lunak setingkat disertasi untuk **MARTEN Feed Mill Management System** menggunakan metodologi *Design Science Research* (Hevner et al., 2004). Sistem mengintegrasikan aplikasi Web (React 18 + Vite), REST API Node.js 22 + SQLite WAL, aplikasi Android *offline-first* (Flutter 3.50 Material 3), *linear optimization solver* formulasi Metabolizable Energy (ME = 3.100 kkal/kg), dan konektor adaptif 4-jalur ke Google Drive & Google Sheets. Validasi empiris atas **${m.total_batches_active} batch aktif** (**${m.total_output_sak50} sak @50 kg**, yield valid **${m.valid_yield_pct}%**) menunjukkan paritas numerik 100% terhadap model formulasi KPG v9.1 dan kesiapan operasional penuh pada skenario *intermittent connectivity*.
 
-**Abstract:** Developing localized animal feed manufacturing in frontier regions such as Central Papua faces severe electrical constraints (7.7 kVA single-phase grid), intermittent connectivity, 25-day inter-island raw material lead times, and fragmented spreadsheet operations. Following Design Science Research (Hevner et al., 2004), this dissertation-grade software engineering blueprint specifies the architecture, relational data model (19 normalized tables), two-equation ME linear formulation engine, offline-first Android synchronization queue, RBAC security & audit trail, K3 safety interlock state machine (HTTP 423), and 2-way adaptive Google Workspace connector powering the MARTEN Feed Mill Management System at PT Kampung Papua Global (KPG).
+**Abstract:** Developing localized animal feed manufacturing in frontier regions such as Central Papua faces severe electrical constraints (7.7 kVA single-phase grid), intermittent connectivity, 25-day inter-island raw material lead times, and fragmented spreadsheet operations. Following Design Science Research (Hevner et al., 2004), this dissertation-grade software engineering blueprint specifies the architecture, relational + dynamic schema-evolving data model (25 normalized tables), two-equation ME linear formulation engine, offline-first Android synchronization queue, RBAC security & audit trail, K3 safety interlock state machine (HTTP 423), AI WhatsApp-to-ePabrik & Google Drive analyzer, HR empowerment module, and 2-way adaptive Google Workspace connector powering the MARTEN Feed Mill Management System at PT Kampung Papua Global (KPG).
 
 ### 2. Arsitektur Sistem Multi-Tier & Deployment (IEEE 42010 / C4 Model)
 - **Presentation Tier**: Web SPA (React 18, Vite 6, Glassmorphic Collapsible Sidebar, Light/Dark/Auto Theme & Color Widget) & Native Android App (Flutter 3.50 Material 3, offline-first \`SharedPreferences\` + \`PendingSyncOp\` write queue).
-- **Application & Domain Engine Tier**: Express REST API (\`/api/*\`), HMAC-SHA256 stateless JWT, \`scrypt\` PIN auth + RBAC (\`requireAuth\`, \`requireRoles\`) + Audit Trail, \`formulaEngine.js\` (ME Solver + Reverse Mixing + SOP Air Panas), \`analyticsService.js\` (Inventory Coverage, Reorder Point 32 hari, WA 17:00 Generator), \`googleConnector.js\` (Apps Script 2-Way / Drive API v3 / CLI / Public HTTPS).
-- **Persistence & Containerization Tier**: Embedded SQLite 3 (WAL mode, 19 tabel relasional), multi-stage Docker container (\`node:22-slim\`) dengan volume persisten \`marten_kpg_data\`, dan pipeline CI/CD GitHub Actions.
+- **Application & Domain Engine Tier**: Express REST API (\`/api/*\`), HMAC-SHA256 stateless JWT, \`scrypt\` PIN auth + RBAC (\`requireAuth\`, \`requireRoles\`) + Audit Trail, \`formulaEngine.js\` (ME Solver + Reverse Mixing + SOP Air Panas), \`analyticsService.js\` (Inventory Coverage, Reorder Point 32 hari, WA 17:00 Generator), \`waAiParser.js\` (Dynamic Schema-Evolving WhatsApp AI + ZIP Media Extractor), \`gdriveAiAnalyzer.js\` (AI Folder Taxonomy & Knowledge Gap Analyzer), dan \`googleConnector.js\` (Apps Script 2-Way / Drive API v3 / CLI / Public HTTPS).
+- **Persistence & Containerization Tier**: Embedded SQLite 3 (WAL mode, 25 tabel relasional + skema dinamis), multi-stage Docker container (\`node:22-slim\`) dengan volume persisten \`marten_kpg_data\`, dan pipeline CI/CD GitHub Actions.
 
 ### 3. Pemodelan Matematis Solver Formulasi ME (Skenario B — Tanpa Minyak)
 Diberikan fraksi dosis tetap $w_F = w_{\\text{Lignobond}} + w_{\\text{Mineral10}} + w_{\\text{Pigmix}} = 1,60\\%$ dan inklusi tepung ikan $w_I$ (33% Starter / 27% Grower / 21% Finisher), maka sisa proporsi $S = 100 - w_F - w_I$ dipecahkan melalui sistem dua persamaan linier:
@@ -206,8 +213,8 @@ Diberikan fraksi dosis tetap $w_F = w_{\\text{Lignobond}} + w_{\\text{Mineral10}
 - Solusi analitik tertutup: $w_J = \\frac{100 \\cdot ME_{\\text{target}} - w_I \\cdot ME_I - S \\cdot ME_D}{ME_J - ME_D}$, $w_D = S - w_J$
 - Profil Dedak Custom dinamis (rasio bekatul $r = 0,92$): $N_{\\text{Dedak}} = r \\cdot N_{\\text{Bekatul}} + (1 - r) \\cdot N_{\\text{Sekam}}$.
 
-### 4. Skema Basis Data Relasional (19 Tabel)
-\`users\`, \`system_config\`, \`raw_materials\`, \`stock_receipts\`, \`production_logs\`, \`customers\`, \`sales_transactions\`, \`purchase_requests\`, \`machines\`, \`machine_catalog\` (${m.catalog_machines_count} model), \`machine_maintenance\`, \`pln_outages\`, \`safety_incidents\`, \`tasks_4w1h\` (${m.tasks_total} tugas), \`contacts\`, \`gdrive_files\` (${m.gdrive_files_count} file), \`sync_logs\`, \`stes_revisions\`, \`audit_logs\`.
+### 4. Skema Basis Data Relasional & Dinamis (25 Tabel)
+\`users\`, \`system_config\`, \`raw_materials\`, \`stock_receipts\`, \`production_logs\`, \`customers\`, \`sales_transactions\`, \`purchase_requests\`, \`machines\`, \`machine_catalog\` (${m.catalog_machines_count} model), \`machine_maintenance\`, \`pln_outages\`, \`safety_incidents\`, \`tasks_4w1h\` (${m.tasks_total} tugas), \`contacts\`, \`gdrive_files\` (${m.gdrive_files_count} file), \`sync_logs\`, \`stes_revisions\`, \`audit_logs\`, \`dynamic_schemas\`, \`dynamic_records\`, \`media_assets\`, \`hr_profiles\`, \`hr_training_logs\`, \`hr_attendance_notes\`.
 
 ### 5. Pengujian Kualitas Perangkat Lunak (ISO/IEC 25010)
 - **Functional Suitability & Security**: Uji integrasi backend lulus 100% (paritas eksak HPP Grower Rp ${g.economics.hpp_bahan_kg}/kg, ME 3.100 kkal/kg, K3 HTTP 423 lock, RBAC & Ganti PIN, PR routing, 3-Sheet Sync, Preventive Maintenance, & Living Document STES API).

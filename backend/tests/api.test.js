@@ -267,7 +267,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(mdRes.status, 200);
     const mdText = await mdRes.text();
     assert.match(mdText, /DOKUMEN STES 1/);
-    assert.match(mdText, /19 Tabel/);
+    assert.match(mdText, /25 Tabel/);
     assert.match(mdText, /Joel Mokyr/);
   });
 
@@ -368,5 +368,90 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(committed.data.committed, parsed.data.candidates.length);
     assert.equal(committed.data.failed, 0);
   });
+
+  it('Dynamic Schema-Evolving WA AI proposes new schemas, saves dynamic records, & uploads media', async () => {
+    const sample = await request('GET', '/api/ai/wa-sample');
+    const parsed = await request('POST', '/api/ai/wa-parse', {
+      raw_text: sample.data.sample_text,
+    }, theoToken);
+    assert.equal(parsed.status, 200);
+    assert.ok(Array.isArray(parsed.data.recommended_schemas) && parsed.data.recommended_schemas.length >= 2);
+    const hasNewSecuritySchema = parsed.data.recommended_schemas.some((s) => s.schema_key === 'keamanan_akses_lokal');
+    const hasHrAttendance = parsed.data.candidates.some((c) => c.target_table === 'hr_attendance_notes');
+    const hasDynamic = parsed.data.candidates.some((c) => c.target_table === 'dynamic_records');
+    assert.ok(hasNewSecuritySchema, 'AI should propose keamanan_akses_lokal schema for Oyehe store closure/kerusuhan');
+    assert.ok(hasHrAttendance, 'AI should detect HR attendance (Gabriel sakit, Jerry tidak hadir, Pit Masuk)');
+    assert.ok(hasDynamic, 'AI should emit dynamic_records candidates');
+
+    const dynCands = parsed.data.candidates.filter((c) => c.target_table === 'dynamic_records' || c.target_table === 'hr_attendance_notes');
+    const committed = await request('POST', '/api/ai/wa-commit', { candidates: dynCands }, theoToken);
+    assert.equal(committed.status, 201);
+    assert.equal(committed.data.failed, 0);
+
+    const schemasRes = await request('GET', '/api/dynamic/schemas');
+    assert.equal(schemasRes.status, 200);
+    assert.ok(schemasRes.data.schemas.some((s) => s.schema_key === 'keamanan_akses_lokal'));
+
+    const recordsRes = await request('GET', '/api/dynamic/records?schema_key=aktivitas_harian_pabrik');
+    assert.equal(recordsRes.status, 200);
+    assert.ok(recordsRes.data.records.length >= 1);
+
+    // Direct media upload (tiny 1x1 PNG)
+    const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+    const mediaRes = await request('POST', '/api/media/upload', {
+      filename: 'foto_pelet_qc.png',
+      file_base64: tinyPngB64,
+      caption: 'Foto hasil uji pelet Grower kadar air 10.8%',
+      tags: 'qc,pelet',
+    }, theoToken);
+    assert.equal(mediaRes.status, 201);
+    assert.equal(mediaRes.data.item.media_type, 'photo');
+    assert.match(mediaRes.data.item.public_url, /^\/wa-media\//);
+  });
+
+  it('Pemberdayaan SDM (HR) module supports competency matrix, profile updates, trainings, & attendance', async () => {
+    const hrRes = await request('GET', '/api/hr');
+    assert.equal(hrRes.status, 200);
+    assert.ok(hrRes.data.profiles.length >= 6);
+    assert.ok(hrRes.data.kpi.team_avg_skill > 50);
+
+    const patchRes = await request('PATCH', '/api/hr/profiles/pit', {
+      certified_operator: true,
+      skill_mesin: 82,
+      empowerment_notes: 'Lulus uji praktik operator mesin pelet LET160B.',
+    }, theoToken);
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.data.profile.certified_operator, 1);
+    assert.equal(patchRes.data.profile.skill_mesin, 82);
+
+    const trainRes = await request('POST', '/api/hr/trainings', {
+      trainee_name: 'Pit',
+      topic: 'Sertifikasi Kalibrasi Roller & K3 Pelet',
+      skill_domain: 'Mesin & K3',
+      duration_hours: 3,
+      score: 90,
+      outcome: 'Lulus Sertifikasi',
+    }, theoToken);
+    assert.equal(trainRes.status, 201);
+
+    const attRes = await request('POST', '/api/hr/attendance', {
+      log_date: '2026-12-06',
+      member_name: 'Gabriel',
+      status: 'Hadir',
+      shift: 'Pagi',
+      notes: 'Kembali sehat dan bertugas penuh.',
+    }, theoToken);
+    assert.equal(attRes.status, 201);
+  });
+
+  it('POST /api/ai/gdrive-analyze organizes Drive files into STES taxonomy, detects version sprawl, & recommends 4W1H actions', async () => {
+    const res = await request('POST', '/api/ai/gdrive-analyze', {}, theoToken);
+    assert.equal(res.status, 200);
+    assert.ok(res.data.total_files >= 20);
+    assert.ok(Array.isArray(res.data.taxonomy) && res.data.taxonomy.length >= 5);
+    assert.ok(Array.isArray(res.data.recommendations) && res.data.recommendations.length >= 3);
+    assert.ok(res.data.organization_blueprint && res.data.organization_blueprint.naming_standard);
+  });
 });
+
 

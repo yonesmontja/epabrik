@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   KeyRound,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -30,6 +31,7 @@ import Tugas4W1HPage from './pages/Tugas4W1HPage';
 import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import DokumenStesPage from './pages/DokumenStesPage';
 import AiWhatsAppPage from './pages/AiWhatsAppPage';
+import PemberdayaanSdmPage from './pages/PemberdayaanSdmPage';
 import WhatsAppModal from './components/WhatsAppModal';
 import ChangePinModal from './components/ChangePinModal';
 import ThemeWidget, {
@@ -40,12 +42,13 @@ import ThemeWidget, {
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
-  { id: 'ai_wa', label: 'AI WhatsApp → Data', subtitle: 'Terjemahkan Chat WA (.zip/.txt) ke Data ePabrik', icon: Sparkles, group: 'Operasional Utama' },
+  { id: 'ai_wa', label: 'AI Hub (WA, Media & GDrive)', subtitle: 'WA Dinamis, Galeri Media & Analisis Folder GDrive', icon: Sparkles, group: 'Operasional Utama' },
   { id: 'formulasi', label: 'Formulasi & Mixing', subtitle: 'Solver ME v9.1 & SOP Air Panas', icon: FlaskConical, group: 'Operasional Utama' },
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
   { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
   { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
   { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, PM Mesin, Katalog & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
+  { id: 'sdm', label: 'Pemberdayaan SDM', subtitle: 'Kompetensi Tim, Sertifikasi, Pelatihan & Kehadiran', icon: Users, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Audit Trail & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
   { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
   { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },
@@ -54,6 +57,7 @@ const NAV_ITEMS = [
 export default function App() {
   const [auth, setAuth] = useState(() => getStoredAuth());
   const [activePage, setActivePage] = useState('dashboard');
+  const [aiHubInitialTab, setAiHubInitialTab] = useState('wa');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -288,7 +292,11 @@ export default function App() {
             />
           )}
           {activePage === 'ai_wa' && (
-            <AiWhatsAppPage onNavigate={handleNavigate} onNotify={notify} />
+            <AiWhatsAppPage
+              initialTab={aiHubInitialTab}
+              onNavigate={handleNavigate}
+              onNotify={notify}
+            />
           )}
           {activePage === 'formulasi' && (
             <FormulasiPage onTransferToProduction={handleTransferToProduction} onNotify={notify} />
@@ -306,8 +314,19 @@ export default function App() {
           {activePage === 'mesin' && (
             <MesinK3Page onEmergencyChange={setEmergencyStop} onNotify={notify} />
           )}
+          {activePage === 'sdm' && (
+            <PemberdayaanSdmPage currentUser={auth.user} onNotify={notify} />
+          )}
           {activePage === 'tugas' && <Tugas4W1HPage onNotify={notify} />}
-          {activePage === 'gdrive' && <IntegrasiGDrivePage onNotify={notify} />}
+          {activePage === 'gdrive' && (
+            <IntegrasiGDrivePage
+              onNotify={notify}
+              onOpenAiAnalyze={() => {
+                setAiHubInitialTab('gdrive_ai');
+                handleNavigate('ai_wa');
+              }}
+            />
+          )}
           {activePage === 'stes' && <DokumenStesPage currentUser={auth.user} onNotify={notify} />}
         </main>
       </div>

@@ -335,6 +335,93 @@ function initSchema(db) {
       notes TEXT DEFAULT '',
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS dynamic_schemas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      schema_key TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      pillar_stes TEXT DEFAULT 'Teknologi',
+      fields_json TEXT NOT NULL DEFAULT '[]',
+      source_reason TEXT DEFAULT '',
+      created_by TEXT DEFAULT 'AI MARTEN',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS dynamic_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      schema_key TEXT NOT NULL,
+      record_date TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT DEFAULT '',
+      data_json TEXT NOT NULL DEFAULT '{}',
+      source_type TEXT DEFAULT 'wa_ai',
+      source_ref TEXT DEFAULT '',
+      media_json TEXT DEFAULT '[]',
+      created_by TEXT DEFAULT 'Theo',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      filename TEXT NOT NULL,
+      stored_name TEXT NOT NULL,
+      media_type TEXT NOT NULL,
+      mime_type TEXT DEFAULT 'application/octet-stream',
+      size_bytes INTEGER DEFAULT 0,
+      source_channel TEXT DEFAULT 'whatsapp',
+      linked_date TEXT DEFAULT '',
+      sender TEXT DEFAULT '',
+      caption TEXT DEFAULT '',
+      public_url TEXT NOT NULL,
+      tags TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      role_title TEXT NOT NULL,
+      employment_stage TEXT NOT NULL DEFAULT 'Aktif',
+      career_target TEXT DEFAULT '',
+      certified_operator INTEGER NOT NULL DEFAULT 0,
+      skill_formulasi INTEGER NOT NULL DEFAULT 50,
+      skill_sop_air_panas INTEGER NOT NULL DEFAULT 50,
+      skill_mesin INTEGER NOT NULL DEFAULT 50,
+      skill_k3_listrik INTEGER NOT NULL DEFAULT 50,
+      skill_qc_yield INTEGER NOT NULL DEFAULT 50,
+      skill_manajemen INTEGER NOT NULL DEFAULT 50,
+      mentor_name TEXT DEFAULT 'Dion',
+      empowerment_notes TEXT DEFAULT '',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_training_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      training_date TEXT NOT NULL,
+      trainee_name TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      skill_domain TEXT NOT NULL DEFAULT 'SOP & Teknis',
+      trainer_name TEXT NOT NULL DEFAULT 'Dion',
+      duration_hours REAL NOT NULL DEFAULT 2,
+      score INTEGER DEFAULT 80,
+      outcome TEXT DEFAULT 'Lulus',
+      notes TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS hr_attendance_notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      log_date TEXT NOT NULL,
+      member_name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Hadir',
+      shift TEXT DEFAULT 'Pagi',
+      overtime_hours REAL DEFAULT 0,
+      source TEXT DEFAULT 'manual',
+      notes TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");

@@ -1,6 +1,10 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const zlib = require('node:zlib');
 const { solveAllFormulas, evaluateProductionBatch, round } = require('./formulaEngine');
 const { getConfigMap, getMaterialsMap, computeProductionStats } = require('./analyticsService');
+
+const WA_MEDIA_DIR = path.join(__dirname, '..', '..', 'data', 'wa_media');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -9,14 +13,31 @@ function addDays(dateStr, days) {
   return d.toISOString().slice(0, 10);
 }
 
+function guessMediaMeta(filename) {
+  const low = String(filename || '').toLowerCase();
+  if (/\.(jpg|jpeg)$/i.test(low)) return { media_type: 'photo', mime_type: 'image/jpeg' };
+  if (/\.png$/i.test(low)) return { media_type: 'photo', mime_type: 'image/png' };
+  if (/\.webp$/i.test(low)) return { media_type: 'photo', mime_type: 'image/webp' };
+  if (/\.gif$/i.test(low)) return { media_type: 'photo', mime_type: 'image/gif' };
+  if (/\.mp4$/i.test(low)) return { media_type: 'video', mime_type: 'video/mp4' };
+  if (/\.mov$/i.test(low)) return { media_type: 'video', mime_type: 'video/quicktime' };
+  if (/\.(opus|ogg|m4a|mp3|wav)$/i.test(low)) return { media_type: 'audio', mime_type: 'audio/ogg' };
+  if (/\.pdf$/i.test(low)) return { media_type: 'document', mime_type: 'application/pdf' };
+  return null;
+}
+
 /**
- * Pure-Node zero-dependency ZIP text extractor for WhatsApp export archives (.zip containing chat.txt / _chat.txt / *.md)
+ * Pure-Node zero-dependency ZIP extractor for WhatsApp export archives (.zip):
+ * Extracts BOTH chat text (.txt/.md) AND embedded media files (photos, videos, audio, PDFs) into backend/data/wa_media/
  */
-function extractTextFromZipBuffer(buf) {
+function extractArchiveFromZipBuffer(buf, { saveMedia = true } = {}) {
   if (!Buffer.isBuffer(buf) || buf.length < 30 || buf.readUInt32LE(0) !== 0x04034b50) {
     return null;
   }
-  const files = [];
+  const textFiles = [];
+  const mediaFiles = [];
+  if (saveMedia) fs.mkdirSync(WA_MEDIA_DIR, { recursive: true });
+
   let offset = 0;
   while (offset + 30 <= buf.length && buf.readUInt32LE(offset) === 0x04034b50) {
     const compression = buf.readUInt16LE(offset + 8);
@@ -28,30 +49,56 @@ function extractTextFromZipBuffer(buf) {
     const dataEnd = dataStart + compSize;
     if (dataEnd > buf.length) break;
 
-    if (/\.(txt|md)$/i.test(name) && !name.startsWith('__MACOSX/')) {
+    if (!name.startsWith('__MACOSX/') && !name.endsWith('/')) {
       const rawData = buf.subarray(dataStart, dataEnd);
+      let fileBuf = null;
       try {
-        const text =
-          compression === 0
-            ? rawData.toString('utf8')
-            : compression === 8
-            ? zlib.inflateRawSync(rawData).toString('utf8')
-            : null;
-        if (text) files.push({ name, text });
+        fileBuf = compression === 0 ? rawData : compression === 8 ? zlib.inflateRawSync(rawData) : null;
       } catch {
-        // skip corrupted entry
+        fileBuf = null;
+      }
+
+      if (fileBuf) {
+        if (/\.(txt|md)$/i.test(name)) {
+          textFiles.push({ name, text: fileBuf.toString('utf8') });
+        } else {
+          const meta = guessMediaMeta(name);
+          if (meta) {
+            const base = path.basename(name).replace(/[^a-zA-Z0-9._-]/g, '_');
+            const storedName = `${Date.now()}_${mediaFiles.length}_${base}`;
+            if (saveMedia) {
+              fs.writeFileSync(path.join(WA_MEDIA_DIR, storedName), fileBuf);
+            }
+            mediaFiles.push({
+              filename: path.basename(name),
+              stored_name: storedName,
+              media_type: meta.media_type,
+              mime_type: meta.mime_type,
+              size_bytes: fileBuf.length,
+              public_url: `/wa-media/${storedName}`,
+            });
+          }
+        }
       }
     }
+
     offset = dataEnd;
-    // Skip optional data descriptor if present
     if (offset + 16 <= buf.length && buf.readUInt32LE(offset) === 0x08074b50) {
       offset += 16;
     }
   }
-  if (!files.length) return null;
-  // Prefer chat.txt / _chat.txt over .md
-  files.sort((a, b) => (a.name.endsWith('.txt') ? -1 : 1) - (b.name.endsWith('.txt') ? -1 : 1));
-  return files[0];
+
+  if (!textFiles.length && !mediaFiles.length) return null;
+  textFiles.sort((a, b) => (a.name.endsWith('.txt') ? -1 : 1) - (b.name.endsWith('.txt') ? -1 : 1));
+  return {
+    chat: textFiles[0] || null,
+    media_files: mediaFiles,
+  };
+}
+
+function extractTextFromZipBuffer(buf) {
+  const res = extractArchiveFromZipBuffer(buf, { saveMedia: false });
+  return res?.chat || null;
 }
 
 /**
@@ -201,7 +248,7 @@ function parseIndonesianCurrency(text) {
  * Domain-specific NLP Heuristic AI tailored to MARTEN PT KPG (Papua/Indonesian colloquial WA messages)
  * Works 100% offline inside Docker without needing any external API key!
  */
-function runDomainHeuristicParser(db, messages) {
+function runDomainHeuristicParser(db, messages, mediaFiles = []) {
   const config = getConfigMap(db);
   const materialsMap = getMaterialsMap(db);
   const prodStats = computeProductionStats(db);
@@ -211,14 +258,31 @@ function runDomainHeuristicParser(db, messages) {
   });
   const growerComp = formulaResult.variants.Grower.composition;
 
+  const existingSchemaKeys = new Set(
+    db.prepare('SELECT schema_key FROM dynamic_schemas').all().map((r) => r.schema_key)
+  );
+  const recommendedSchemasMap = new Map();
+  const registerRecommendedSchema = (schemaDef) => {
+    if (!recommendedSchemasMap.has(schemaDef.schema_key)) {
+      recommendedSchemasMap.set(schemaDef.schema_key, {
+        ...schemaDef,
+        exists_in_db: existingSchemaKeys.has(schemaDef.schema_key),
+      });
+    }
+  };
+
   const candidates = [];
   let ignoredCount = 0;
+  let mediaOmittedCount = 0;
 
   // Track procurement threads across multiple turns (e.g. "benang jahit habis" -> "Sumber Jaya Teknik" -> "sdh beli benang jahit")
   const procurementByItem = new Map();
 
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
+    if (/(gambar tidak disertakan|video tidak disertakan|image omitted|video omitted|pesan album|media omitted)/i.test(msg.text || '')) {
+      mediaOmittedCount++;
+    }
     const txt = msg.cleaned;
     if (!txt || txt.length < 4) {
       ignoredCount++;
@@ -615,20 +679,340 @@ function runDomainHeuristicParser(db, messages) {
       });
     }
 
+    // 8. HR ATTENDANCE & TEAM READINESS DETECTION (Pemberdayaan SDM)
+    // E.g. "Gabriel sakit, Jerry tidak hadir, Pit Masuk" or "Pit izin besok", "Gabriel lembur"
+    const teamMembers = ['Theo', 'Gabriel', 'Pit', 'Jerry', 'Shanti', 'Jidon'];
+    const isHrAttendance =
+      /(sakit|tidak\s*hadir|tdk\s*hadir|tidak\s*masuk|tdk\s*masuk|izin|absen|cuti|lembur|hadir\s*penuh|masuk\s*kerja)/i.test(low) &&
+      teamMembers.some((n) => new RegExp(`\\b${n}\\b`, 'i').test(txt));
+
+    if (isHrAttendance) {
+      matchedAny = true;
+      const detectedPairs = [];
+      for (const name of teamMembers) {
+        const rx = new RegExp(`\\b${name}\\b[^.,;\\n]{0,36}`, 'i');
+        const m = txt.match(rx);
+        if (!m) continue;
+        const seg = m[0].toLowerCase();
+        let status = null;
+        if (/sakit/i.test(seg)) status = 'Sakit';
+        else if (/tidak\s*(hadir|masuk)|tdk\s*(hadir|masuk)|absen/i.test(seg)) status = 'Tidak Hadir';
+        else if (/izin|cuti/i.test(seg)) status = 'Izin';
+        else if (/lembur/i.test(seg)) status = 'Lembur';
+        else if (/masuk|hadir/i.test(seg)) status = 'Hadir';
+        if (status) detectedPairs.push({ name, status, snippet: m[0].trim() });
+      }
+      if (!detectedPairs.length) {
+        const firstMember = teamMembers.find((n) => new RegExp(`\\b${n}\\b`, 'i').test(txt)) || operator;
+        const st = /sakit/i.test(low) ? 'Sakit' : /izin/i.test(low) ? 'Izin' : /lembur/i.test(low) ? 'Lembur' : 'Tidak Hadir';
+        detectedPairs.push({ name: firstMember, status: st, snippet: txt.slice(0, 80) });
+      }
+      for (const pair of detectedPairs) {
+        candidates.push({
+          id: `wa-hr-${i}-${pair.name.toLowerCase()}`,
+          target_table: 'hr_attendance_notes',
+          target_label: 'Pemberdayaan SDM — Kehadiran Tim',
+          confidence: 0.92,
+          source_date: msg.date,
+          source_sender: msg.sender,
+          source_quote: txt.slice(0, 220),
+          reasoning: `Terdeteksi status kehadiran/kesiapan personel (${pair.name}: ${pair.status}) yang berdampak langsung pada perencanaan shift & SDM pabrik.`,
+          data: {
+            log_date: msg.date,
+            member_name: pair.name,
+            status: pair.status,
+            shift: /malam/i.test(low) ? 'Malam' : /siang|sore/i.test(low) ? 'Siang' : 'Pagi',
+            overtime_hours: pair.status === 'Lembur' ? 2 : 0,
+            source: 'wa_ai',
+            notes: `WA (${msg.sender}): ${pair.snippet}`,
+          },
+        });
+      }
+    }
+
+    // 9. DYNAMIC SCHEMA: AKTIVITAS HARIAN PABRIK (Non-Batch Factory Operations)
+    // E.g. "giling jagung dapat 7 karung", "tidak ada aktivitas di pabrik", "jemur jagung", "bersih-bersih gudang"
+    const isFactoryActivity =
+      /(giling\s*jagung|tidak\s*ada\s*aktivitas\s*di\s*pabrik|tdk\s*ada\s*aktivitas|jemur\s*jagung|jemur\s*pakan|bersih|susun\s*karung|packing|persiapan\s*pabrik|abdet\s*kegiatan|update\s*kegiatan)/i.test(low);
+
+    if (isFactoryActivity) {
+      matchedAny = true;
+      const schemaDef = {
+        schema_key: 'aktivitas_harian_pabrik',
+        title: 'Aktivitas Harian Pabrik',
+        description: 'Pencatatan kegiatan non-batch seperti giling jagung bahan baku, jemur pakan, bersih-bersih gudang, dan alasan pabrik libur/standby.',
+        pillar_stes: 'Teknologi',
+        source_reason: 'Aktivitas harian lapangan (seperti giling jagung 7 karung atau pabrik standby) tidak cukup diwakili tabel batch produksi saja.',
+        fields: [
+          { key: 'kategori_aktivitas', label: 'Kategori Aktivitas', type: 'text' },
+          { key: 'hasil_kuantitatif', label: 'Hasil / Volume', type: 'text' },
+          { key: 'tim_terlibat', label: 'Tim Terlibat', type: 'text' },
+          { key: 'kendala_lapangan', label: 'Kendala Lapangan', type: 'text' },
+          { key: 'tindak_lanjut', label: 'Tindak Lanjut', type: 'text' },
+        ],
+      };
+      registerRecommendedSchema(schemaDef);
+
+      const mGiling = txt.match(/giling\s+jagung\s*(?:dapat|ada|:)?\s*(\d+(?:[.,]\d+)?\s*(?:karung|sak|kg))/i);
+      const isIdle = /tidak\s*ada\s*aktivitas|tdk\s*ada\s*aktivitas/i.test(low);
+      candidates.push({
+        id: `wa-dyn-act-${i}`,
+        target_table: 'dynamic_records',
+        target_label: 'Skema Dinamis: Aktivitas Harian Pabrik',
+        confidence: 0.91,
+        source_date: msg.date,
+        source_sender: msg.sender,
+        source_quote: txt.slice(0, 240),
+        reasoning: isIdle
+          ? 'Pabrik tidak beraktivitas karena kendala lapangan — AI merekomendasikan pencatatan di Skema Dinamis "Aktivitas Harian Pabrik" agar histori downtime non-batch terekam lengkap.'
+          : 'Aktivitas pra-produksi/pendukung (seperti giling jagung atau perawatan harian) tidak muat sepenuhnya di kolom batch pelet; AI merekomendasikan tabel "Aktivitas Harian Pabrik".',
+        recommended_schema: schemaDef,
+        data: {
+          schema_key: schemaDef.schema_key,
+          record_date: msg.date,
+          title: isIdle
+            ? `Pabrik Standby / Tanpa Aktivitas (${msg.date})`
+            : mGiling
+            ? `Giling Jagung ${mGiling[1]} & Persiapan Produksi (${msg.date})`
+            : `Aktivitas Harian Pabrik (${msg.date})`,
+          summary: txt.slice(0, 260),
+          source_type: 'wa_ai',
+          source_ref: `WA ${msg.sender} (${msg.date})`,
+          created_by: operator,
+          fields: {
+            kategori_aktivitas: isIdle ? 'Standby / Kendala Eksternal' : mGiling ? 'Pra-Produksi (Hammer Mill)' : 'Operasional Harian',
+            hasil_kuantitatif: mGiling ? mGiling[1] : isIdle ? '0 batch (standby)' : 'Selesai sesuai laporan WA',
+            tim_terlibat: operator,
+            kendala_lapangan: /pln|listrik|gangguan/i.test(low) ? 'Gangguan listrik PLN / tiang depan' : /benang.*habis/i.test(low) ? 'Benang jahit habis' : '-',
+            tindak_lanjut: /pln/i.test(low) ? 'Koordinasi teknisi PLN & lanjut produksi saat tegangan stabil' : 'Lanjut sesi berikutnya',
+          },
+        },
+      });
+    }
+
+    // 10. DYNAMIC SCHEMA: LOGISTIK BANDARA & EKSPEDISI
+    const isAirportLogistics =
+      /(bandra|bandara|ekspedisi|pelabuhan|kapal\s*pelni|kargo|kopi\s*dan\s*pakan|kirim\s*paket)/i.test(low);
+
+    if (isAirportLogistics) {
+      matchedAny = true;
+      const schemaDef = {
+        schema_key: 'logistik_bandara_ekspedisi',
+        title: 'Logistik Bandara & Ekspedisi',
+        description: 'Pelacakan perjalanan kurir/tim ke Bandara Nabire, pelabuhan, pengiriman sampel pakan, serta paket lintas unit KPG (kopi & pakan).',
+        pillar_stes: 'Entrepreneurship',
+        source_reason: 'Mobilitas bandara/ekspedisi dan pengiriman sampel lintas kota (Timika/Nabire) belum memiliki kolom khusus di tabel penjualan.',
+        fields: [
+          { key: 'rute_tujuan', label: 'Rute / Lokasi', type: 'text' },
+          { key: 'muatan', label: 'Muatan / Paket', type: 'text' },
+          { key: 'frekuensi_trip', label: 'Frekuensi Trip', type: 'text' },
+          { key: 'status_serah_terima', label: 'Status Serah Terima', type: 'text' },
+          { key: 'petugas', label: 'Petugas', type: 'text' },
+        ],
+      };
+      registerRecommendedSchema(schemaDef);
+
+      const mTrip = txt.match(/(\d+)\s*kali\s*ke\s*(?:bandra|bandara)/i);
+      candidates.push({
+        id: `wa-dyn-log-${i}`,
+        target_table: 'dynamic_records',
+        target_label: 'Skema Dinamis: Logistik Bandara & Ekspedisi',
+        confidence: 0.89,
+        source_date: msg.date,
+        source_sender: msg.sender,
+        source_quote: txt.slice(0, 240),
+        reasoning: 'Terdeteksi aktivitas mobilitas logistik bandara/ekspedisi — AI merekomendasikan pencatatan terstruktur pada Skema Dinamis "Logistik Bandara & Ekspedisi".',
+        recommended_schema: schemaDef,
+        data: {
+          schema_key: schemaDef.schema_key,
+          record_date: msg.date,
+          title: mTrip
+            ? `Mobilitas Bandara Nabire (${mTrip[1]}x Trip) — ${msg.date}`
+            : `Logistik Bandara / Ekspedisi (${msg.date})`,
+          summary: txt.slice(0, 260),
+          source_type: 'wa_ai',
+          source_ref: `WA ${msg.sender} (${msg.date})`,
+          created_by: operator,
+          fields: {
+            rute_tujuan: /bandra|bandara/i.test(low) ? 'Bandara Nabire ↔ Wonorejo' : 'Ekspedisi Nabire',
+            muatan: /kopi/i.test(low) ? 'Kopi & Pakan MARTEN' : 'Dokumen / Paket Operasional KPG',
+            frekuensi_trip: mTrip ? `${mTrip[1]} kali perjalanan` : '1 kali perjalanan',
+            status_serah_terima: /sudah|sdh|bawa\s*kembali/i.test(low) ? 'Dalam Konfirmasi / Dibawa Kembali' : 'Berjalan',
+            petugas: operator,
+          },
+        },
+      });
+    }
+
+    // 11. NEW DYNAMIC SCHEMA PROPOSAL: KEAMANAN, SOSIAL & AKSES PEMASOK LOKAL
+    // E.g. "Pas kerusuhan kemarin mereka masih tutup / Kata mereka bisa minggu depan"
+    const isSecurityOrAccess =
+      /(kerusuhan|demo|palang|blokir|toko.*tutup|masih\s*tutup|situasi\s*keamanan|keamanan\s*nabire|oyehe)/i.test(low);
+
+    if (isSecurityOrAccess) {
+      matchedAny = true;
+      const schemaDef = {
+        schema_key: 'keamanan_akses_lokal',
+        title: 'Kondisi Keamanan & Akses Pemasok Lokal',
+        description: 'Skema baru yang direkomendasikan AI untuk merekam dinamika sosial/keamanan lokal (kerusuhan, tutup toko teknik/bahan baku, blokir akses) yang memengaruhi rantai pasok Nabire.',
+        pillar_stes: 'Sosial',
+        source_reason: 'Ditemukan informasi kondisi sosial/keamanan & tutupnya toko pemasok lokal (Oyehe) di WA yang tidak tercakup pada template ERP standar namun krusial untuk manajemen risiko rantai pasok.',
+        fields: [
+          { key: 'lokasi_area', label: 'Lokasi / Area', type: 'text' },
+          { key: 'toko_pemasok', label: 'Toko / Pemasok Terdampak', type: 'text' },
+          { key: 'status_akses', label: 'Status Akses / Operasional', type: 'text' },
+          { key: 'dampak_pabrik', label: 'Dampak ke Pabrik', type: 'text' },
+          { key: 'mitigasi', label: 'Rencana Mitigasi', type: 'text' },
+        ],
+      };
+      registerRecommendedSchema(schemaDef);
+
+      candidates.push({
+        id: `wa-dyn-sec-${i}`,
+        target_table: 'dynamic_records',
+        target_label: 'Rekomendasi Skema BARU: Keamanan & Akses Lokal',
+        confidence: 0.90,
+        source_date: msg.date,
+        source_sender: msg.sender,
+        source_quote: txt.slice(0, 240),
+        reasoning: 'Template database standar belum memiliki tabel risiko sosial/akses toko lokal. AI mengusulkan skema baru "Kondisi Keamanan & Akses Pemasok Lokal" (Pilar Sosial STES) dan siap membentuk tabelnya secara otomatis saat disimpan.',
+        recommended_schema: schemaDef,
+        data: {
+          schema_key: schemaDef.schema_key,
+          record_date: msg.date,
+          title: `Pemantauan Akses Toko & Keamanan Lokal (${msg.date})`,
+          summary: txt.slice(0, 260),
+          source_type: 'wa_ai',
+          source_ref: `WA ${msg.sender} (${msg.date})`,
+          created_by: operator,
+          fields: {
+            lokasi_area: /oyehe/i.test(low) ? 'Oyehe, Nabire' : 'Nabire / Wonorejo',
+            toko_pemasok: /sumber\s*jaya|jaya\s*teknik/i.test(low) ? 'Sumber Jaya Teknik / Jaya Teknik Oyehe' : 'Toko Pemasok Lokal',
+            status_akses: /masih\s*tutup/i.test(low) ? 'Masih Tutup Sementara' : 'Waspada / Terbatas',
+            dampak_pabrik: 'Potensi keterlambatan pengadaan suku cadang/perlengkapan pabrik (benang jahit, baut, komponen)',
+            mitigasi: 'Siapkan stok pengaman (buffer) perlengkapan kecil minimal 2 minggu & siapkan toko alternatif',
+          },
+        },
+      });
+    }
+
+    // 12. DYNAMIC SCHEMA: DISKUSI & TEMUAN WA GRUP (Catch-all for valuable group discussions / insights)
+    const isGroupFinding =
+      !matchedAny &&
+      txt.length >= 28 &&
+      /(saran|ide|masukan|evaluasi|temuan|diskusi|rencana|solusi|kesimpulan|catatan|masalah|kendala|kualitas|pelanggan|harga\s*pasar|kompetitor|fermentasi|formula|resep|pelet|karung|pakan|gudang|mesin|pln|tim\s*pabrik|pengiriman)/i.test(low) &&
+      !/(motor|laundry|baju|celana|kaos|pulang\s*tidur|makan\s*siang)/i.test(low);
+
+    if (isGroupFinding) {
+      matchedAny = true;
+      const schemaDef = {
+        schema_key: 'diskusi_temuan_wa',
+        title: 'Diskusi & Temuan WA Grup',
+        description: 'Repositori pengetahuan dari diskusi WA grup: ide perbaikan formula/mesin, umpan balik pelanggan, evaluasi mutu, dan keputusan rapat informal.',
+        pillar_stes: 'Sains',
+        source_reason: 'Diskusi dan temuan lapangan di WA grup mengandung pengetahuan praktis (Useful Knowledge) yang terlalu berharga untuk dibuang meski di luar tabel transaksi baku.',
+        fields: [
+          { key: 'topik', label: 'Topik Diskusi', type: 'text' },
+          { key: 'pengusul', label: 'Pengusul / Kontributor', type: 'text' },
+          { key: 'pilar_stes', label: 'Pilar STES', type: 'text' },
+          { key: 'intisari_temuan', label: 'Intisari Temuan', type: 'text' },
+          { key: 'status_tindak_lanjut', label: 'Status Tindak Lanjut', type: 'text' },
+        ],
+      };
+      registerRecommendedSchema(schemaDef);
+
+      const pillar = /formula|nutrisi|kadar\s*air|fermentasi|pelet/i.test(low)
+        ? 'Sains'
+        : /mesin|pln|listrik|gudang/i.test(low)
+        ? 'Teknologi'
+        : /pelanggan|harga|jual|pasar|kompetitor/i.test(low)
+        ? 'Entrepreneurship'
+        : 'Sosial';
+
+      candidates.push({
+        id: `wa-dyn-disc-${i}`,
+        target_table: 'dynamic_records',
+        target_label: 'Skema Dinamis: Diskusi & Temuan WA Grup',
+        confidence: 0.84,
+        source_date: msg.date,
+        source_sender: msg.sender,
+        source_quote: txt.slice(0, 240),
+        reasoning: `Pesan mengandung temuan/diskusi operasional bernilai (${pillar}) di luar tabel baku — AI mengklasifikasikannya ke Skema Dinamis "Diskusi & Temuan WA Grup".`,
+        recommended_schema: schemaDef,
+        data: {
+          schema_key: schemaDef.schema_key,
+          record_date: msg.date,
+          title: `Temuan WA (${pillar}) — ${msg.sender} (${msg.date})`,
+          summary: txt.slice(0, 260),
+          source_type: 'wa_ai',
+          source_ref: `WA ${msg.sender} (${msg.date})`,
+          created_by: operator,
+          fields: {
+            topik: txt.slice(0, 70),
+            pengusul: msg.sender,
+            pilar_stes: pillar,
+            intisari_temuan: txt.slice(0, 220),
+            status_tindak_lanjut: 'Perlu Kajian Tim',
+          },
+        },
+      });
+    }
+
     if (!matchedAny) {
       ignoredCount++;
     }
   }
 
+  // 13. MEDIA ASSETS FROM ZIP ARCHIVE (Photos, Videos, Audio, PDFs bundled inside WA export .zip!)
+  const latestDate = messages.length ? messages[messages.length - 1].date : new Date().toISOString().slice(0, 10);
+  const latestSender = messages.length ? messages[messages.length - 1].sender : 'Tim Pabrik';
+  for (let mIdx = 0; mIdx < (mediaFiles || []).length; mIdx++) {
+    const mf = mediaFiles[mIdx];
+    const refMsg = messages.find((m) => (m.text || '').includes(mf.filename));
+    const linkedDate = refMsg?.date || latestDate;
+    const sender = refMsg?.sender || latestSender;
+    const caption = refMsg?.cleaned || `Lampiran ${mf.media_type} dari ekspor WhatsApp (${mf.filename})`;
+    candidates.push({
+      id: `wa-media-${mIdx}`,
+      target_table: 'media_assets',
+      target_label: mf.media_type === 'video' ? 'Galeri Media — Video Lapangan' : mf.media_type === 'photo' ? 'Galeri Media — Foto Lapangan' : 'Galeri Media — Dokumen/Audio',
+      confidence: 0.96,
+      source_date: linkedDate,
+      source_sender: sender,
+      source_quote: `${mf.filename} (${Math.max(1, Math.round(mf.size_bytes / 1024))} KB)`,
+      reasoning: `File ${mf.media_type} berhasil diekstrak dari arsip ZIP WhatsApp dan siap diarsipkan sebagai bukti visual operasional ePabrik.`,
+      data: {
+        filename: mf.filename,
+        stored_name: mf.stored_name,
+        media_type: mf.media_type,
+        mime_type: mf.mime_type,
+        size_bytes: mf.size_bytes,
+        source_channel: 'whatsapp_zip',
+        linked_date: linkedDate,
+        sender,
+        caption: caption.slice(0, 240),
+        public_url: mf.public_url,
+        tags: `whatsapp,${mf.media_type}`,
+      },
+    });
+  }
+
+  const recommendedSchemas = Array.from(recommendedSchemasMap.values());
+  const newSchemasCount = recommendedSchemas.filter((s) => !s.exists_in_db).length;
+
   return {
-    engine: 'marten_domain_nlp',
+    engine: 'marten_domain_nlp_v2_dynamic',
     summary:
       candidates.length > 0
-        ? `AI berhasil menerjemahkan ${candidates.length} data operasional dari ${messages.length} pesan WhatsApp (${ignoredCount} pesan obrolan non-operasional disaring otomatis).`
-        : `Tidak ditemukan data operasional pabrik yang jelas pada ${messages.length} pesan tersebut. Coba tempelkan pesan laporan produksi, stok, penjualan, pengadaan, atau gangguan PLN.`,
+        ? `AI berhasil menerjemahkan ${candidates.length} data (${recommendedSchemas.length} skema dinamis terkait${newSchemasCount ? `, termasuk ${newSchemasCount} usulan skema BARU` : ''}${(mediaFiles || []).length ? `, ${mediaFiles.length} file foto/video` : ''}) dari ${messages.length} pesan WhatsApp (${ignoredCount} pesan obrolan non-operasional disaring otomatis).`
+        : `Tidak ditemukan data operasional pabrik yang jelas pada ${messages.length} pesan tersebut. Coba tempelkan pesan laporan produksi, stok, aktivitas harian, kehadiran tim, atau unggah ekspor WA (.zip dengan media).`,
     messages_total: messages.length,
     messages_relevant: messages.length - ignoredCount,
     messages_ignored: ignoredCount,
+    media_extracted_count: (mediaFiles || []).length,
+    media_omitted_count: mediaOmittedCount,
+    extracted_media: mediaFiles || [],
+    recommended_schemas: recommendedSchemas,
     candidates,
   };
 }
@@ -637,31 +1021,39 @@ function runDomainHeuristicParser(db, messages) {
  * Optional LLM-Enhanced WhatsApp Extraction (Gemini / OpenAI) if API Key is provided
  * Automatically falls back to runDomainHeuristicParser if no key or network error!
  */
-async function parseWhatsAppWithAi(db, rawText, { apiKey = '', provider = 'gemini' } = {}) {
+async function parseWhatsAppWithAi(db, rawText, { apiKey = '', provider = 'gemini', mediaFiles = [] } = {}) {
   const messages = parseWhatsAppMessages(rawText);
   const cfg = getConfigMap(db);
   const resolvedKey = (apiKey || cfg.ai_api_key || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim();
   const resolvedProvider = (provider || cfg.ai_provider || (process.env.GEMINI_API_KEY ? 'gemini' : 'openai')).toLowerCase();
 
   if (!resolvedKey) {
-    return runDomainHeuristicParser(db, messages);
+    return runDomainHeuristicParser(db, messages, mediaFiles);
   }
 
-  const systemPrompt = `Anda adalah asisten AI sistem ERP Pabrik Pakan MARTEN PT Kampung Papua Global (KPG) di Wonorejo, Nabire, Papua Tengah.
+  const existingSchemas = db.prepare('SELECT schema_key, title, description FROM dynamic_schemas').all();
+  const existingSchemasDesc = existingSchemas.map((s) => `- ${s.schema_key} (${s.title}): ${s.description}`).join('\n');
+
+  const systemPrompt = `Anda adalah asisten AI adaptif sistem ERP Pabrik Pakan MARTEN PT Kampung Papua Global (KPG) di Wonorejo, Nabire, Papua Tengah.
 Terjemahkan percakapan WhatsApp berbahasa Indonesia/Papua berikut menjadi JSON terstruktur untuk modul ePabrik.
-HANYA ekstrak kejadian operasional nyata (abaikan basa-basi, pesan suara kosong, motor/laundry, transit pribadi).
-Modul target yang sah (target_table):
-1. "production_logs": { prod_date (YYYY-MM-DD), session ("Pagi"|"Siang"|"Malam"), variant ("Starter"|"Grower"|"Finisher"), output_sak25 (number), output_sak50 (number), weighed_kg (number), jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg, moisture_dry_pct, operator_name, notes }
+PENTING: Sistem ini bersifat DINAMIS (Schema-Evolving). Jika ada temuan/diskusi/aktivitas penting yang TIDAK MUAT pada 9 tabel baku, gunakan "dynamic_records" dan sertakan "recommended_schema" (baik memakai skema dinamis yang sudah ada maupun MENGUSULKAN SKEMA BARU yang paling relevan!).
+Skema dinamis yang sudah ada saat ini:
+${existingSchemasDesc}
+
+Modul target baku (target_table):
+1. "production_logs": { prod_date (YYYY-MM-DD), session ("Pagi"|"Siang"|"Malam"), variant ("Starter"|"Grower"|"Finisher"), output_sak25, output_sak50, weighed_kg, jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg, moisture_dry_pct, operator_name, notes }
 2. "pln_outages": { outage_date, start_time, end_time, duration_minutes, affected_machines, reported_by, notes }
 3. "purchase_requests": { req_date, item_name, category, quantity, unit, estimated_cost, supplier, requested_by, status, notes }
 4. "stock_receipts": { receipt_date, material_code ("JAGUNG"|"BEKATUL"|"TEPUNG_IKAN"|"MINERAL10"|"PIGMIX"|"LIGNOBOND"), weight_kg, supplier, created_by, notes }
 5. "sales_transactions": { tx_date, customer_name, tx_type ("Order"|"Marketing"|"Ongkir"|"Operasional"), variant, sak_25kg, sak_50kg, total_amount, pic_name, notes }
 6. "machine_maintenance": { machine_code, machine_name, task_name, interval_hours, priority, performed_by, notes }
 7. "safety_incidents": { incident_date, severity, area, machine_code, description, action_taken, reported_by }
-8. "tasks_4w1h": { phase, what_task, who_pj, who_executor, when_start, when_end, where_loc, why_reason, how_method, evidence, status ("Belum"|"Proses"|"Selesai") }
+8. "tasks_4w1h": { phase, what_task, who_pj, who_executor, when_start, when_end, where_loc, why_reason, how_method, evidence, status }
+9. "hr_attendance_notes": { log_date, member_name, status ("Hadir"|"Sakit"|"Izin"|"Tidak Hadir"|"Lembur"), shift, overtime_hours, source:"wa_ai", notes }
+10. "dynamic_records" (DINAMIS / EVOLUTIF): { schema_key, record_date, title, summary, source_type:"wa_ai", source_ref, created_by, fields: { ...key_value_dinamis } } — WAJIB sertakan object "recommended_schema": { schema_key, title, description, pillar_stes ("Sains"|"Teknologi"|"Entrepreneurship"|"Sosial"), source_reason, fields: [{key, label, type:"text"}] }.
 
 Balas HANYA JSON valid berbentuk:
-{"summary":"...","candidates":[{"id":"ai-1","target_table":"...","target_label":"...","confidence":0.95,"source_date":"YYYY-MM-DD","source_sender":"...","source_quote":"...","reasoning":"...","data":{...}}]}`;
+{"summary":"...","recommended_schemas":[...],"candidates":[{"id":"ai-1","target_table":"...","target_label":"...","confidence":0.95,"source_date":"YYYY-MM-DD","source_sender":"...","source_quote":"...","reasoning":"...","recommended_schema":{...optional...},"data":{...}}]}`;
 
   try {
     let rawJsonText = '';
@@ -672,9 +1064,9 @@ Balas HANYA JSON valid berbentuk:
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\n--- PESAN WHATSAPP ---\n${rawText.slice(0, 14000)}` }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.15 },
         }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(22000),
       });
       if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
       const json = await res.json();
@@ -688,14 +1080,14 @@ Balas HANYA JSON valid berbentuk:
         },
         body: JSON.stringify({
           model: 'gpt-4o-mini',
-          temperature: 0.1,
+          temperature: 0.15,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: rawText.slice(0, 14000) },
           ],
         }),
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(22000),
       });
       if (!res.ok) throw new Error(`OpenAI HTTP ${res.status}`);
       const json = await res.json();
@@ -704,24 +1096,36 @@ Balas HANYA JSON valid berbentuk:
 
     const parsed = JSON.parse(rawJsonText);
     if (Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
+      const heuristic = runDomainHeuristicParser(db, messages, mediaFiles);
+      const mediaCands = heuristic.candidates.filter((c) => c.target_table === 'media_assets');
+      const existingKeys = new Set(existingSchemas.map((s) => s.schema_key));
+      const recSchemas = (parsed.recommended_schemas || []).map((s) => ({
+        ...s,
+        exists_in_db: existingKeys.has(s.schema_key),
+      }));
       return {
-        engine: resolvedProvider === 'gemini' ? 'gemini_ai' : 'openai_ai',
-        summary: parsed.summary || `LLM AI (${resolvedProvider}) mengekstrak ${parsed.candidates.length} data operasional.`,
+        engine: resolvedProvider === 'gemini' ? 'gemini_ai_dynamic' : 'openai_ai_dynamic',
+        summary: parsed.summary || `LLM AI (${resolvedProvider}) mengekstrak ${parsed.candidates.length} data operasional & dinamis.`,
         messages_total: messages.length,
         messages_relevant: parsed.candidates.length,
         messages_ignored: Math.max(0, messages.length - parsed.candidates.length),
-        candidates: parsed.candidates,
+        media_extracted_count: mediaFiles.length,
+        media_omitted_count: heuristic.media_omitted_count,
+        extracted_media: mediaFiles,
+        recommended_schemas: recSchemas,
+        candidates: [...parsed.candidates, ...mediaCands],
       };
     }
   } catch {
-    // Graceful fallback to offline domain NLP parser
+    // Graceful fallback to offline dynamic domain NLP parser
   }
 
-  return runDomainHeuristicParser(db, messages);
+  return runDomainHeuristicParser(db, messages, mediaFiles);
 }
 
 /**
  * Commits approved candidates from AI WhatsApp review into real SQLite tables
+ * Supports BOTH standard ERP tables AND dynamic schema creation/records + HR attendance + Media Gallery!
  */
 function commitParsedCandidates(db, candidates, currentUser) {
   const config = getConfigMap(db);
@@ -951,6 +1355,89 @@ function commitParsedCandidates(db, candidates, currentUser) {
             d.status || 'Proses'
           );
         results.push({ id: cand.id, target_table: table, ok: true, record_id: info.lastInsertRowid, label: `Tugas 4W1H #${maxNo + 1}` });
+      } else if (table === 'hr_attendance_notes') {
+        const info = db
+          .prepare(`
+            INSERT INTO hr_attendance_notes (log_date, member_name, status, shift, overtime_hours, source, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            d.log_date || new Date().toISOString().slice(0, 10),
+            d.member_name || actorName,
+            d.status || 'Hadir',
+            d.shift || 'Pagi',
+            Number(d.overtime_hours || 0),
+            d.source || 'wa_ai',
+            d.notes || ''
+          );
+        results.push({ id: cand.id, target_table: table, ok: true, record_id: info.lastInsertRowid, label: `SDM Kehadiran: ${d.member_name} (${d.status})` });
+      } else if (table === 'dynamic_records') {
+        const schemaKey = String(d.schema_key || cand.recommended_schema?.schema_key || 'diskusi_temuan_wa')
+          .toLowerCase()
+          .replace(/[^a-z0-9_]+/g, '_');
+        let schemaCreated = false;
+        const exists = db.prepare('SELECT id FROM dynamic_schemas WHERE schema_key = ?').get(schemaKey);
+        if (!exists) {
+          const rs = cand.recommended_schema || {};
+          db.prepare(`
+            INSERT OR IGNORE INTO dynamic_schemas (schema_key, title, description, pillar_stes, fields_json, source_reason, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            schemaKey,
+            rs.title || schemaKey.replace(/_/g, ' '),
+            rs.description || 'Skema dinamis yang dibentuk otomatis oleh AI ePabrik.',
+            rs.pillar_stes || 'Teknologi',
+            JSON.stringify(Array.isArray(rs.fields) ? rs.fields : []),
+            rs.source_reason || 'Usulan AI WhatsApp untuk mengakomodasi data non-template.',
+            actorName
+          );
+          schemaCreated = true;
+        }
+        const fieldsPayload = d.fields && typeof d.fields === 'object' ? d.fields : {};
+        const info = db
+          .prepare(`
+            INSERT INTO dynamic_records (schema_key, record_date, title, summary, data_json, source_type, source_ref, media_json, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            schemaKey,
+            d.record_date || new Date().toISOString().slice(0, 10),
+            String(d.title || 'Catatan Dinamis WA').trim(),
+            d.summary || '',
+            JSON.stringify(fieldsPayload),
+            d.source_type || 'wa_ai',
+            d.source_ref || `WA (${cand.source_sender || actorName})`,
+            JSON.stringify(Array.isArray(d.media) ? d.media : []),
+            d.created_by || actorName
+          );
+        results.push({
+          id: cand.id,
+          target_table: table,
+          ok: true,
+          record_id: info.lastInsertRowid,
+          schema_created: schemaCreated,
+          label: `${schemaCreated ? '[SKEMA BARU] ' : ''}${schemaKey}: ${String(d.title || '').slice(0, 50)}`,
+        });
+      } else if (table === 'media_assets') {
+        const info = db
+          .prepare(`
+            INSERT INTO media_assets (filename, stored_name, media_type, mime_type, size_bytes, source_channel, linked_date, sender, caption, public_url, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(
+            d.filename || 'media_wa',
+            d.stored_name || d.filename || 'media_wa',
+            d.media_type || 'photo',
+            d.mime_type || 'application/octet-stream',
+            Number(d.size_bytes || 0),
+            d.source_channel || 'whatsapp_zip',
+            d.linked_date || new Date().toISOString().slice(0, 10),
+            d.sender || actorName,
+            d.caption || '',
+            d.public_url || '',
+            d.tags || 'whatsapp'
+          );
+        results.push({ id: cand.id, target_table: table, ok: true, record_id: info.lastInsertRowid, label: `Media (${d.media_type}): ${d.filename}` });
       } else {
         results.push({ id: cand.id, target_table: table, ok: false, error: `Modul target tidak dikenal: ${table}` });
       }
@@ -971,6 +1458,7 @@ const SAMPLE_THEO_WA_CHAT = `[12/3/26, 4:11:01 PM] Theo Timika: Kk benang jahit 
 
 Produksi hari ini
 karung 25 ada 6 sak 15 kilo dan giling jagung dapat 7 karung
+Gabriel sakit, Jerry tidak hadir, Pit Masuk
 
 Total
 Karung 25 ada 72 sak
@@ -985,6 +1473,9 @@ Pas kerusuhan kemarin mereka masih tutup
 [12/5/26, 4:58:49 PM] Theo Timika: Tepat di depan jln keluar rumahnya pak marten`;
 
 module.exports = {
+  WA_MEDIA_DIR,
+  guessMediaMeta,
+  extractArchiveFromZipBuffer,
   extractTextFromZipBuffer,
   parseWhatsAppMessages,
   parseWhatsAppWithAi,

@@ -20,8 +20,13 @@ function createApp() {
     })
   );
   app.use(cors());
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
   app.use(attachUser);
+
+  // Serve uploaded/extracted WhatsApp media assets (photos/videos) persistently
+  const waMediaDir = path.join(__dirname, '..', 'data', 'wa_media');
+  fs.mkdirSync(waMediaDir, { recursive: true });
+  app.use('/wa-media', express.static(waMediaDir));
 
   // REST API routes
   app.use('/api', createApiRouter());
@@ -31,7 +36,7 @@ function createApp() {
   if (fs.existsSync(webDistDir)) {
     app.use(express.static(webDistDir));
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api')) return next();
+      if (req.path.startsWith('/api') || req.path.startsWith('/wa-media')) return next();
       res.sendFile(path.join(webDistDir, 'index.html'));
     });
   }
