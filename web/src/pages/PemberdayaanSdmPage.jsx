@@ -1517,16 +1517,22 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
       {/* MODAL: ADD / EDIT STAFF PROFILE */}
       {staffModal && (
         <div className="modal-backdrop" onClick={() => setStaffModal(null)}>
-          <div className="modal" style={{ maxWidth: 660, maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0 }}>
-                {staffModal.isNew ? 'Tambah Staf SDM Baru' : `Ubah Data & Pemetaan Fungsi — ${staffModal.full_name}`}
-              </h3>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setStaffModal(null)}><X size={15} /></button>
+          <form className="modal-card" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveStaff}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">
+                  {staffModal.isNew ? 'Tambah Staf SDM Baru' : `Ubah Data & Pemetaan Fungsi — ${staffModal.full_name}`}
+                </h3>
+                <p className="card-desc">Kelola identitas staf, departemen, daftar fungsi utama, wewenang, dan skor kompetensi.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setStaffModal(null)} aria-label="Tutup">
+                <X size={16} />
+              </button>
             </div>
-            <form onSubmit={handleSaveStaff} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
                   <label>Nama Lengkap Staf *</label>
                   <input
                     required
@@ -1535,7 +1541,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setStaffModal({ ...staffModal, full_name: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Jabatan / Peran *</label>
                   <input
                     required
@@ -1544,7 +1550,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setStaffModal({ ...staffModal, role_title: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Departemen / Unit Fungsi</label>
                   <select
                     value={staffModal.department || 'Produksi & QC'}
@@ -1555,7 +1561,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>No. HP / WhatsApp</label>
                   <input
                     placeholder="0812-xxxx-xxxx"
@@ -1563,7 +1569,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setStaffModal({ ...staffModal, phone: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Tahap Kaderisasi / Status</label>
                   <select
                     value={staffModal.employment_stage || 'Aktif'}
@@ -1577,7 +1583,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Operator Tetap">Operator Tetap</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Tanggal Bergabung</label>
                   <input
                     type="date"
@@ -1585,7 +1591,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setStaffModal({ ...staffModal, join_date: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Target Karier</label>
                   <input
                     placeholder="Mis. Operator Senior / Kepala Produksi"
@@ -1593,7 +1599,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setStaffModal({ ...staffModal, career_target: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Mentor / Pembimbing</label>
                   <input
                     value={staffModal.mentor_name || ''}
@@ -1602,7 +1608,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 </div>
               </div>
 
-              <div className="form-group">
+              <div className="field">
                 <label>Pemetaan Daftar Fungsi Utama (pisahkan dengan koma)</label>
                 <input
                   placeholder="Mis. Operasi Hammer Mill, Kalibrasi Roller, QC Kadar Air, Checklist K3"
@@ -1611,7 +1617,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 />
               </div>
 
-              <div className="form-group">
+              <div className="field">
                 <label>Uraian Peran &amp; Wewenang</label>
                 <textarea
                   rows={2}
@@ -1621,58 +1627,95 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 />
               </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.88rem',
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  background: 'var(--bg-surface-subtle)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
                 <input
                   type="checkbox"
+                  style={{ width: 16, height: 16 }}
                   checked={Boolean(staffModal.certified_operator)}
                   onChange={(e) => setStaffModal({ ...staffModal, certified_operator: e.target.checked ? 1 : 0 })}
                 />
                 Lulus Sertifikasi Operator Pabrik MARTEN
               </label>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                {SKILL_DOMAINS.map((d) => (
-                  <div key={d.key} className="form-group" style={{ margin: 0 }}>
-                    <label>{d.label}: <strong>{staffModal[d.key]}</strong></label>
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={staffModal[d.key] || 0}
-                      onChange={(e) => setStaffModal({ ...staffModal, [d.key]: Number(e.target.value) })}
-                    />
-                  </div>
-                ))}
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'var(--bg-surface-subtle)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 10, color: 'var(--ink-secondary)' }}>
+                  Penilaian 6 Domain Kompetensi (0–100)
+                </div>
+                <div className="form-grid">
+                  {SKILL_DOMAINS.map((d) => (
+                    <div key={d.key} className="field">
+                      <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>{d.label}</span>
+                        <strong style={{ color: 'var(--brand-forest)' }}>{staffModal[d.key]}</strong>
+                      </label>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={staffModal[d.key] || 0}
+                        onChange={(e) => setStaffModal({ ...staffModal, [d.key]: Number(e.target.value) })}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
 
-              <div className="form-group">
+              <div className="field">
                 <label>Catatan Pembinaan &amp; Pemberdayaan</label>
                 <textarea
                   rows={2}
+                  placeholder="Catatan perkembangan, kekuatan, atau target pelatihan berikutnya..."
                   value={staffModal.empowerment_notes || ''}
                   onChange={(e) => setStaffModal({ ...staffModal, empowerment_notes: e.target.value })}
                 />
               </div>
+            </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setStaffModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary" disabled={savingStaff}>
-                  {savingStaff ? 'Menyimpan...' : 'Simpan Data Staf'}
-                </button>
-              </div>
-            </form>
-          </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setStaffModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary" disabled={savingStaff}>
+                {savingStaff ? 'Menyimpan...' : 'Simpan Data Staf'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD / EDIT ROLE MAPPING */}
       {roleModal && (
         <div className="modal-backdrop" onClick={() => setRoleModal(null)}>
-          <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>{roleModal.id ? 'Ubah Pemetaan Fungsi & Peran' : 'Petakan Fungsi & Peran (RACI)'}</h3>
-            <form onSubmit={handleSaveRoleMapping} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveRoleMapping}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">{roleModal.id ? 'Ubah Pemetaan Fungsi & Peran' : 'Petakan Fungsi & Peran (RACI)'}</h3>
+                <p className="card-desc">Tetapkan tanggung jawab, peran RACI, dan indikator KPI utama staf.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRoleModal(null)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
                   <label>Pilih Staf *</label>
                   <select
                     value={roleModal.staff_username}
@@ -1684,7 +1727,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Level Peran (RACI)</label>
                   <select
                     value={roleModal.role_level}
@@ -1698,7 +1741,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </select>
                 </div>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Bidang Fungsi *</label>
                 <input
                   required
@@ -1707,7 +1750,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setRoleModal({ ...roleModal, function_area: e.target.value })}
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Uraian Tanggung Jawab *</label>
                 <textarea
                   required
@@ -1716,7 +1759,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setRoleModal({ ...roleModal, responsibility: e.target.value })}
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Indikator Kinerja Utama (KPI)</label>
                 <input
                   placeholder="Mis. Yield ≥ 95%, Downtime < 5%, 0 Insiden K3"
@@ -1724,22 +1767,30 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setRoleModal({ ...roleModal, primary_kpi: e.target.value })}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setRoleModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Pemetaan</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setRoleModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Pemetaan</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD / EDIT WORK CALENDAR */}
       {calModal && (
         <div className="modal-backdrop" onClick={() => setCalModal(null)}>
-          <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>{calModal.id ? 'Ubah Agenda Kalender Kerja' : 'Tambah Agenda Kalender Kerja'}</h3>
-            <form onSubmit={handleSaveCalendar} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="form-group">
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveCalendar}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">{calModal.id ? 'Ubah Agenda Kalender Kerja' : 'Tambah Agenda Kalender Kerja'}</h3>
+                <p className="card-desc">Jadwalkan shift produksi, evaluasi TDU, pelatihan, atau maintenance.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCalModal(null)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="field">
                 <label>Judul Agenda *</label>
                 <input
                   required
@@ -1748,8 +1799,8 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setCalModal({ ...calModal, title: e.target.value })}
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+              <div className="form-grid">
+                <div className="field">
                   <label>Tanggal Mulai *</label>
                   <input
                     type="date"
@@ -1758,7 +1809,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setCalModal({ ...calModal, event_date: e.target.value, end_date: calModal.end_date || e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Tanggal Selesai</label>
                   <input
                     type="date"
@@ -1766,7 +1817,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setCalModal({ ...calModal, end_date: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Jenis Kegiatan</label>
                   <select value={calModal.event_type} onChange={(e) => setCalModal({ ...calModal, event_type: e.target.value })}>
                     {Object.keys(EVENT_COLORS).map((k) => (
@@ -1774,51 +1825,62 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
-                  <label>Shift &amp; Status</label>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <select value={calModal.shift} onChange={(e) => setCalModal({ ...calModal, shift: e.target.value })}>
-                      <option value="Pagi">Pagi</option>
-                      <option value="Siang">Siang</option>
-                      <option value="Malam">Malam</option>
-                    </select>
-                    <select value={calModal.status} onChange={(e) => setCalModal({ ...calModal, status: e.target.value })}>
-                      <option value="Terjadwal">Terjadwal</option>
-                      <option value="Berjalan">Berjalan</option>
-                      <option value="Selesai">Selesai</option>
-                      <option value="Batal">Batal</option>
-                    </select>
-                  </div>
+                <div className="field">
+                  <label>Shift</label>
+                  <select value={calModal.shift} onChange={(e) => setCalModal({ ...calModal, shift: e.target.value })}>
+                    <option value="Pagi">Pagi</option>
+                    <option value="Siang">Siang</option>
+                    <option value="Malam">Malam</option>
+                  </select>
                 </div>
               </div>
-              <div className="form-group">
-                <label>Staf yang Ditugaskan</label>
-                <input
-                  placeholder="Mis. Gabriel, Pit, Jerry"
-                  value={calModal.assigned_staff || ''}
-                  onChange={(e) => setCalModal({ ...calModal, assigned_staff: e.target.value })}
-                />
+              <div className="form-grid">
+                <div className="field">
+                  <label>Staf yang Ditugaskan</label>
+                  <input
+                    placeholder="Mis. Gabriel, Pit, Jerry"
+                    value={calModal.assigned_staff || ''}
+                    onChange={(e) => setCalModal({ ...calModal, assigned_staff: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Status</label>
+                  <select value={calModal.status} onChange={(e) => setCalModal({ ...calModal, status: e.target.value })}>
+                    <option value="Terjadwal">Terjadwal</option>
+                    <option value="Berjalan">Berjalan</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Batal">Batal</option>
+                  </select>
+                </div>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Catatan</label>
                 <textarea rows={2} value={calModal.notes || ''} onChange={(e) => setCalModal({ ...calModal, notes: e.target.value })} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setCalModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Agenda</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setCalModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Agenda</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD / EDIT GANTT ITEM */}
       {ganttModal && (
         <div className="modal-backdrop" onClick={() => setGanttModal(null)}>
-          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>{ganttModal.id ? 'Ubah Program Gantt Chart' : 'Tambah Program Gantt Chart SDM'}</h3>
-            <form onSubmit={handleSaveGantt} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="form-group">
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveGantt}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">{ganttModal.id ? 'Ubah Program Gantt Chart' : 'Tambah Program Gantt Chart SDM'}</h3>
+                <p className="card-desc">Atur linimasa, pemilik program, status, dan persentase progres.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGanttModal(null)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="field">
                 <label>Judul Program / Tahapan *</label>
                 <input
                   required
@@ -1827,8 +1889,8 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setGanttModal({ ...ganttModal, title: e.target.value })}
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+              <div className="form-grid">
+                <div className="field">
                   <label>Kategori</label>
                   <select value={ganttModal.category} onChange={(e) => setGanttModal({ ...ganttModal, category: e.target.value })}>
                     <option value="Program TDU">Program TDU</option>
@@ -1838,22 +1900,23 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Upgrade Skill">Upgrade Skill</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>PIC / Pemilik Program</label>
                   <input value={ganttModal.owner_name} onChange={(e) => setGanttModal({ ...ganttModal, owner_name: e.target.value })} />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Tanggal Mulai *</label>
                   <input type="date" required value={ganttModal.start_date} onChange={(e) => setGanttModal({ ...ganttModal, start_date: e.target.value })} />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Tanggal Selesai *</label>
                   <input type="date" required value={ganttModal.end_date} onChange={(e) => setGanttModal({ ...ganttModal, end_date: e.target.value })} />
                 </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10, alignItems: 'center' }}>
-                <div className="form-group" style={{ margin: 0 }}>
-                  <label>Progres Penyelesaian: <strong>{ganttModal.progress_pct}%</strong></label>
+                <div className="field">
+                  <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Progres Penyelesaian</span>
+                    <strong style={{ color: 'var(--brand-forest)' }}>{ganttModal.progress_pct}%</strong>
+                  </label>
                   <input
                     type="range"
                     min="0"
@@ -1862,7 +1925,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setGanttModal({ ...ganttModal, progress_pct: Number(e.target.value) })}
                   />
                 </div>
-                <div className="form-group" style={{ margin: 0 }}>
+                <div className="field">
                   <label>Status</label>
                   <select value={ganttModal.status} onChange={(e) => setGanttModal({ ...ganttModal, status: e.target.value })}>
                     <option value="Rencana">Rencana</option>
@@ -1872,39 +1935,48 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </select>
                 </div>
               </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.86rem' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: '0.86rem', fontWeight: 600 }}>
                 <input
                   type="checkbox"
+                  style={{ width: 16, height: 16 }}
                   checked={Boolean(ganttModal.milestone)}
                   onChange={(e) => setGanttModal({ ...ganttModal, milestone: e.target.checked ? 1 : 0 })}
                 />
                 Tandai sebagai ◆ Milestone Strategis
               </label>
-              <div className="form-group">
+              <div className="field">
                 <label>Catatan</label>
                 <textarea rows={2} value={ganttModal.notes || ''} onChange={(e) => setGanttModal({ ...ganttModal, notes: e.target.value })} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setGanttModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Gantt</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setGanttModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Gantt</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD / EDIT LOG BOOK */}
       {lbModal && (
         <div className="modal-backdrop" onClick={() => setLbModal(null)}>
-          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>{lbModal.id ? 'Ubah Catatan Log Book' : 'Tulis Log Book Harian SDM'}</h3>
-            <form onSubmit={handleSaveLogbook} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveLogbook}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">{lbModal.id ? 'Ubah Catatan Log Book' : 'Tulis Log Book Harian SDM'}</h3>
+                <p className="card-desc">Dokumentasikan pekerjaan, capaian output, kendala, dan rating harian staf.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLbModal(null)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
                   <label>Tanggal *</label>
                   <input type="date" required value={lbModal.log_date} onChange={(e) => setLbModal({ ...lbModal, log_date: e.target.value })} />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Staf *</label>
                   <select value={lbModal.staff_name} onChange={(e) => setLbModal({ ...lbModal, staff_name: e.target.value })}>
                     {profiles.map((p) => (
@@ -1912,7 +1984,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Shift</label>
                   <select value={lbModal.shift} onChange={(e) => setLbModal({ ...lbModal, shift: e.target.value })}>
                     <option value="Pagi">Pagi</option>
@@ -1920,7 +1992,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Malam">Malam</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Jenis Aktivitas</label>
                   <select value={lbModal.activity_type} onChange={(e) => setLbModal({ ...lbModal, activity_type: e.target.value })}>
                     <option value="Operasional">Operasional</option>
@@ -1931,11 +2003,11 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </select>
                 </div>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Ringkasan Aktivitas *</label>
                 <textarea required rows={3} value={lbModal.summary} onChange={(e) => setLbModal({ ...lbModal, summary: e.target.value })} />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Output / Hasil yang Dicapai</label>
                 <input
                   placeholder="Mis. 4 batch pelet Grower (200 kg), kadar air 10,8%"
@@ -1943,12 +2015,15 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setLbModal({ ...lbModal, output_achieved: e.target.value })}
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Kendala / Catatan Tindak Lanjut</label>
                 <input value={lbModal.issue_notes || ''} onChange={(e) => setLbModal({ ...lbModal, issue_notes: e.target.value })} />
               </div>
-              <div className="form-group">
-                <label>Penilaian Harian (1–5 Bintang): <strong>{lbModal.rating_1_5} / 5</strong></label>
+              <div className="field">
+                <label style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Penilaian Harian (1–5 Bintang)</span>
+                  <strong style={{ color: '#d97706' }}>{'★'.repeat(lbModal.rating_1_5)} ({lbModal.rating_1_5}/5)</strong>
+                </label>
                 <input
                   type="range"
                   min="1"
@@ -1957,30 +2032,35 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   onChange={(e) => setLbModal({ ...lbModal, rating_1_5: Number(e.target.value) })}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setLbModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Log Book</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setLbModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Log Book</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD / EDIT TEST & UKUR (TDU) */}
       {tduModal && (
         <div className="modal-backdrop" onClick={() => setTduModal(null)}>
-          <div className="modal" style={{ maxWidth: 620, maxHeight: '90vh', overflowY: 'auto' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>{tduModal.id ? `Ubah Evaluasi ${tduModal.test_code}` : 'Input Evaluasi Test & Ukur (TDU) SDM'}</h3>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setTduModal(null)}><X size={15} /></button>
+          <form className="modal-card" style={{ maxWidth: 660 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSaveTdu}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">{tduModal.id ? `Ubah Evaluasi ${tduModal.test_code}` : 'Input Evaluasi Test & Ukur (TDU) SDM'}</h3>
+                <p className="card-desc">Bobot otomatis: 30% Teori + 50% Praktik Lapangan + 20% Sikap/K3 (Lulus ≥ 75).</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTduModal(null)}><X size={16} /></button>
             </div>
-            <form onSubmit={handleSaveTdu} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
                   <label>Tanggal Uji *</label>
                   <input type="date" required value={tduModal.test_date} onChange={(e) => setTduModal({ ...tduModal, test_date: e.target.value })} />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Staf yang Diuji *</label>
                   <select value={tduModal.staff_name} onChange={(e) => setTduModal({ ...tduModal, staff_name: e.target.value })}>
                     {profiles.map((p) => (
@@ -1988,7 +2068,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Kategori Uji TDU</label>
                   <select value={tduModal.category} onChange={(e) => setTduModal({ ...tduModal, category: e.target.value })}>
                     <option value="Praktik Mesin Pelet">Praktik Mesin Pelet</option>
@@ -1998,13 +2078,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Simulasi Manajemen">Simulasi Manajemen</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Evaluator / Penguji</label>
                   <input value={tduModal.evaluator_name} onChange={(e) => setTduModal({ ...tduModal, evaluator_name: e.target.value })} />
                 </div>
               </div>
 
-              <div className="form-group">
+              <div className="field">
                 <label>Judul Uji / Instrumen TDU *</label>
                 <input
                   required
@@ -2014,25 +2094,24 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 />
               </div>
 
-              {/* Live Auto-Weighted Scoring Box */}
-              <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-muted)', border: '1px solid var(--border-subtle)' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 10 }}>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label>Teori (30%): <strong>{tduModal.score_teori}</strong></label>
+              <div style={{ padding: 14, borderRadius: 10, background: 'var(--bg-surface-subtle)', border: '1px solid var(--border-subtle)' }}>
+                <div className="form-grid-3" style={{ marginBottom: 12 }}>
+                  <div className="field">
+                    <label>Teori (30%)</label>
                     <input type="number" min="0" max="100" value={tduModal.score_teori} onChange={(e) => setTduModal({ ...tduModal, score_teori: Number(e.target.value) })} />
                   </div>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label>Praktik (50%): <strong>{tduModal.score_praktik}</strong></label>
+                  <div className="field">
+                    <label>Praktik (50%)</label>
                     <input type="number" min="0" max="100" value={tduModal.score_praktik} onChange={(e) => setTduModal({ ...tduModal, score_praktik: Number(e.target.value) })} />
                   </div>
-                  <div className="form-group" style={{ margin: 0 }}>
-                    <label>Sikap &amp; K3 (20%): <strong>{tduModal.score_sikap}</strong></label>
+                  <div className="field">
+                    <label>Sikap &amp; K3 (20%)</label>
                     <input type="number" min="0" max="100" value={tduModal.score_sikap} onChange={(e) => setTduModal({ ...tduModal, score_sikap: Number(e.target.value) })} />
                   </div>
                 </div>
                 {tduPreview && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.88rem' }}>
-                    <span>Skor Akhir Otomatis: <strong style={{ fontSize: '1.1rem' }}>{tduPreview.total}</strong> / 100</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9rem' }}>
+                    <span>Skor Akhir Otomatis: <strong style={{ fontSize: '1.15rem', color: 'var(--brand-forest)' }}>{tduPreview.total}</strong> / 100</span>
                     <span className={`badge ${tduPreview.pass === 'Lulus' ? 'badge-ok' : 'badge-danger'}`}>
                       {tduPreview.pass} · {tduPreview.grade}
                     </span>
@@ -2040,8 +2119,8 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 )}
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+              <div className="form-grid">
+                <div className="field">
                   <label>Target Terukur</label>
                   <input
                     placeholder="Mis. Kadar air ≤ 12%, 0 trip MCB"
@@ -2049,7 +2128,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     onChange={(e) => setTduModal({ ...tduModal, target_metric: e.target.value })}
                   />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Hasil Aktual Terukur</label>
                   <input
                     placeholder="Mis. Kadar air 10,8%, 3 batch lancar"
@@ -2059,47 +2138,55 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 </div>
               </div>
 
-              <div className="form-group">
+              <div className="field">
                 <label>Umpan Balik Penguji</label>
                 <textarea rows={2} value={tduModal.feedback_notes || ''} onChange={(e) => setTduModal({ ...tduModal, feedback_notes: e.target.value })} />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Rencana Tindak Lanjut / Remedial</label>
                 <input value={tduModal.follow_up_plan || ''} onChange={(e) => setTduModal({ ...tduModal, follow_up_plan: e.target.value })} />
               </div>
 
               {!tduModal.id && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', fontSize: '0.86rem', fontWeight: 600 }}>
                   <input
                     type="checkbox"
+                    style={{ width: 16, height: 16 }}
                     checked={Boolean(tduModal.sync_to_profile)}
                     onChange={(e) => setTduModal({ ...tduModal, sync_to_profile: e.target.checked })}
                   />
                   Sinkronkan skor TDU otomatis ke domain kompetensi staf terkait
                 </label>
               )}
+            </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setTduModal(null)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Evaluasi TDU</button>
-              </div>
-            </form>
-          </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setTduModal(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Evaluasi TDU</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD TRAINING */}
       {showTrainingModal && (
         <div className="modal-backdrop" onClick={() => setShowTrainingModal(false)}>
-          <div className="modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>Catat Sesi Pelatihan / Coaching SDM</h3>
-            <form onSubmit={handleAddTraining} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
-                  <label>Tanggal</label>
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleAddTraining}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Catat Sesi Pelatihan / Coaching SDM</h3>
+                <p className="card-desc">Dokumentasikan transfer keterampilan praktis (λ-Knowledge) di lapangan.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowTrainingModal(false)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
+                  <label>Tanggal *</label>
                   <input type="date" value={trainingForm.training_date} onChange={(e) => setTrainingForm({ ...trainingForm, training_date: e.target.value })} required />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Peserta</label>
                   <select value={trainingForm.trainee_name} onChange={(e) => setTrainingForm({ ...trainingForm, trainee_name: e.target.value })}>
                     {profiles.map((p) => (
@@ -2109,12 +2196,12 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </select>
                 </div>
               </div>
-              <div className="form-group">
-                <label>Topik Pelatihan</label>
+              <div className="field">
+                <label>Topik Pelatihan *</label>
                 <input value={trainingForm.topic} onChange={(e) => setTrainingForm({ ...trainingForm, topic: e.target.value })} required />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+              <div className="form-grid-3">
+                <div className="field">
                   <label>Domain</label>
                   <select value={trainingForm.skill_domain} onChange={(e) => setTrainingForm({ ...trainingForm, skill_domain: e.target.value })}>
                     <option value="SOP & Teknis">SOP &amp; Teknis</option>
@@ -2123,40 +2210,48 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Manajemen & Keuangan">Manajemen &amp; Keuangan</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Durasi (Jam)</label>
                   <input type="number" step="0.5" min="0.5" value={trainingForm.duration_hours} onChange={(e) => setTrainingForm({ ...trainingForm, duration_hours: Number(e.target.value) })} />
                 </div>
-                <div className="form-group">
-                  <label>Skor</label>
+                <div className="field">
+                  <label>Skor (0–100)</label>
                   <input type="number" min="0" max="100" value={trainingForm.score} onChange={(e) => setTrainingForm({ ...trainingForm, score: Number(e.target.value) })} />
                 </div>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Catatan Hasil</label>
                 <textarea rows={2} value={trainingForm.notes} onChange={(e) => setTrainingForm({ ...trainingForm, notes: e.target.value })} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowTrainingModal(false)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Pelatihan</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowTrainingModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Pelatihan</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD ATTENDANCE */}
       {showAttModal && (
         <div className="modal-backdrop" onClick={() => setShowAttModal(false)}>
-          <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>Catat Kehadiran &amp; Kesiapan Shift</h3>
-            <form onSubmit={handleAddAttendance} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
-                  <label>Tanggal</label>
+          <form className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()} onSubmit={handleAddAttendance}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Catat Kehadiran &amp; Kesiapan Shift</h3>
+                <p className="card-desc">Rekam status hadir, sakit, izin, tugas luar, atau lembur staf.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAttModal(false)}><X size={16} /></button>
+            </div>
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
+                  <label>Tanggal *</label>
                   <input type="date" value={attForm.log_date} onChange={(e) => setAttForm({ ...attForm, log_date: e.target.value })} required />
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Personel</label>
                   <select value={attForm.member_name} onChange={(e) => setAttForm({ ...attForm, member_name: e.target.value })}>
                     {profiles.map((p) => (
@@ -2164,7 +2259,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Status</label>
                   <select value={attForm.status} onChange={(e) => setAttForm({ ...attForm, status: e.target.value })}>
                     <option value="Hadir">Hadir</option>
@@ -2175,7 +2270,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <option value="Tidak Hadir">Tidak Hadir</option>
                   </select>
                 </div>
-                <div className="form-group">
+                <div className="field">
                   <label>Shift</label>
                   <select value={attForm.shift} onChange={(e) => setAttForm({ ...attForm, shift: e.target.value })}>
                     <option value="Pagi">Pagi</option>
@@ -2184,16 +2279,17 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </select>
                 </div>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Catatan Lapangan</label>
                 <textarea rows={2} value={attForm.notes} onChange={(e) => setAttForm({ ...attForm, notes: e.target.value })} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowAttModal(false)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Kehadiran</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowAttModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Kehadiran</button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -1161,16 +1161,20 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
       {/* MODAL: CREATE NEW DYNAMIC SCHEMA */}
       {showNewSchemaModal && (
         <div className="modal-backdrop" onClick={() => setShowNewSchemaModal(false)}>
-          <div className="modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>Buat Skema Pencatatan Dinamis Baru</h3>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowNewSchemaModal(false)}>
-                <X size={15} />
+          <form className="modal-card" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()} onSubmit={handleCreateSchema}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Buat Skema Pencatatan Dinamis Baru</h3>
+                <p className="card-desc">Bentuk tabel pencatatan fleksibel baru untuk data lapangan non-standar.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowNewSchemaModal(false)}>
+                <X size={16} />
               </button>
             </div>
-            <form onSubmit={handleCreateSchema} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="form-group">
-                <label>Nama Skema</label>
+
+            <div className="modal-body">
+              <div className="field">
+                <label>Nama Skema *</label>
                 <input
                   placeholder="Mis. Evaluasi Uji Coba Pakan di Kandang"
                   value={newSchemaForm.title}
@@ -1178,7 +1182,7 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   required
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Pilar STES</label>
                 <select
                   value={newSchemaForm.pillar_stes}
@@ -1190,7 +1194,7 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   <option value="Sosial">Sosial</option>
                 </select>
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Deskripsi</label>
                 <textarea
                   rows={2}
@@ -1198,35 +1202,40 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   onChange={(e) => setNewSchemaForm({ ...newSchemaForm, description: e.target.value })}
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Daftar Kolom (pisahkan dengan koma)</label>
                 <input
                   value={newSchemaForm.fields_csv}
                   onChange={(e) => setNewSchemaForm({ ...newSchemaForm, fields_csv: e.target.value })}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowNewSchemaModal(false)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Skema</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowNewSchemaModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Skema</button>
+            </div>
+          </form>
         </div>
       )}
 
       {/* MODAL: ADD DYNAMIC RECORD */}
       {showNewRecordModal && (
         <div className="modal-backdrop" onClick={() => setShowNewRecordModal(false)}>
-          <div className="modal" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>Tambah Catatan Dinamis</h3>
-              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowNewRecordModal(false)}>
-                <X size={15} />
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleCreateDynamicRecord}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Tambah Catatan Dinamis</h3>
+                <p className="card-desc">Input catatan terstruktur pada skema dinamis terpilih.</p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowNewRecordModal(false)}>
+                <X size={16} />
               </button>
             </div>
-            <form onSubmit={handleCreateDynamicRecord} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-group">
+
+            <div className="modal-body">
+              <div className="form-grid">
+                <div className="field">
                   <label>Pilih Skema</label>
                   <select
                     value={newRecordForm.schema_key}
@@ -1237,8 +1246,8 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                     ))}
                   </select>
                 </div>
-                <div className="form-group">
-                  <label>Tanggal</label>
+                <div className="field">
+                  <label>Tanggal *</label>
                   <input
                     type="date"
                     value={newRecordForm.record_date}
@@ -1247,15 +1256,15 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   />
                 </div>
               </div>
-              <div className="form-group">
-                <label>Judul Catatan</label>
+              <div className="field">
+                <label>Judul Catatan *</label>
                 <input
                   value={newRecordForm.title}
                   onChange={(e) => setNewRecordForm({ ...newRecordForm, title: e.target.value })}
                   required
                 />
               </div>
-              <div className="form-group">
+              <div className="field">
                 <label>Ringkasan</label>
                 <textarea
                   rows={2}
@@ -1264,7 +1273,7 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                 />
               </div>
               {(activeSchemaObj?.fields || []).map((f) => (
-                <div className="form-group" key={f.key}>
+                <div className="field" key={f.key}>
                   <label>{f.label}</label>
                   <input
                     value={newRecordForm.fields[f.key] || ''}
@@ -1277,12 +1286,13 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   />
                 </div>
               ))}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" className="btn btn-outline" onClick={() => setShowNewRecordModal(false)}>Batal</button>
-                <button type="submit" className="btn btn-primary">Simpan Catatan</button>
-              </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowNewRecordModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Catatan</button>
+            </div>
+          </form>
         </div>
       )}
     </div>

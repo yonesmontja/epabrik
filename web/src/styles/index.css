@@ -5,8 +5,10 @@
   --bg-canvas: #f5f2eb;
   --bg-surface: #ffffff;
   --bg-surface-subtle: #faf8f4;
+  --bg-muted: var(--bg-surface-subtle);
   --bg-surface-glass: rgba(255, 255, 255, 0.78);
   --bg-input: #ffffff;
+  --text-primary: var(--ink-primary);
   --bg-table-hover: #faf8f3;
   --bg-table-row-border: #f0ece3;
   --bg-tabs: #ebe6db;
@@ -864,13 +866,15 @@ tbody tr:hover {
   gap: 12px;
 }
 
-.field {
+.field,
+.form-group {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
 
-.field label {
+.field label,
+.form-group label {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -878,7 +882,10 @@ tbody tr:hover {
 
 .field input,
 .field select,
-.field textarea {
+.field textarea,
+.form-group input,
+.form-group select,
+.form-group textarea {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--border-strong);
@@ -889,9 +896,26 @@ tbody tr:hover {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.field input[type='range'],
+.form-group input[type='range'] {
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  accent-color: var(--brand-forest);
+  cursor: pointer;
+}
+
+.field input[type='range']:focus,
+.form-group input[type='range']:focus {
+  box-shadow: none;
+}
+
 .field input:focus,
 .field select:focus,
-.field textarea:focus {
+.field textarea:focus,
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
   outline: none;
   border-color: var(--brand-forest);
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.22);
@@ -960,7 +984,8 @@ tbody tr:hover {
   padding: 20px;
 }
 
-.modal-card {
+.modal-card,
+.modal {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
