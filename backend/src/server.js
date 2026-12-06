@@ -13,13 +13,33 @@ function createApp() {
   seedIfEmpty(db);
 
   const app = express();
+  // Trust reverse proxy headers from Cloudflare Tunnel (CF-Connecting-IP, X-Forwarded-Proto, X-Forwarded-For)
+  app.set('trust proxy', true);
+
   app.use(
     helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
     })
   );
-  app.use(cors());
+
+  const allowedOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  app.use(
+    cors(
+      allowedOrigins.length
+        ? {
+            origin: (origin, cb) => {
+              if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+              return cb(new Error('Origin tidak diizinkan oleh kebijakan CORS.'));
+            },
+            credentials: true,
+          }
+        : undefined
+    )
+  );
   app.use(express.json({ limit: '25mb' }));
   app.use(attachUser);
 
@@ -53,9 +73,10 @@ function createApp() {
 if (require.main === module) {
   const PORT = Number(process.env.PORT || 4000);
   const HOST = process.env.HOST || '0.0.0.0';
+  const PUBLIC_URL = process.env.PUBLIC_URL || '';
   const app = createApp();
   app.listen(PORT, HOST, () => {
-    console.log(`[MARTEN KPG] Server aktif di http://${HOST}:${PORT}`);
+    console.log(`[MARTEN KPG] Server aktif di http://${HOST}:${PORT}${PUBLIC_URL ? ` (Publik: ${PUBLIC_URL})` : ''}`);
   });
 }
 

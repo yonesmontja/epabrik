@@ -77,7 +77,11 @@ function requireRoles(...allowedRoles) {
 function recordAudit(db, req, { action, entity, entity_id = '', details = '' }) {
   try {
     const user = req?.user || {};
-    const ip = req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || '';
+    const ip =
+      req?.headers?.['cf-connecting-ip'] ||
+      req?.headers?.['x-forwarded-for'] ||
+      req?.socket?.remoteAddress ||
+      '';
     db.prepare(`
       INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details, ip_address)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)

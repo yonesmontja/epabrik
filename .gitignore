@@ -7,5 +7,8 @@ android/.dart_tool/
 android/.flutter-plugins*
 android/android/.gradle/
 android/android/local.properties
+.env
+.env.local
+backend/data/wa_media/
 .DS_Store
 *.log

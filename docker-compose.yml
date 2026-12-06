@@ -10,10 +10,35 @@ services:
       - PORT=4000
       - HOST=0.0.0.0
       - MARTEN_DB_PATH=/app/backend/data/marten.db
+      - PUBLIC_URL=${PUBLIC_URL:-https://kpg.saprapor.com}
+      - MARTEN_JWT_SECRET=${MARTEN_JWT_SECRET:-marten-kpg-wonorejo-nabire-2026-secret-key}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
       - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
       - GDRIVE_APPS_SCRIPT_URL=${GDRIVE_APPS_SCRIPT_URL:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     volumes:
       - marten_kpg_data:/app/backend/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s
+    restart: unless-stopped
+
+  # Cloudflare Tunnel (aktifkan dengan: docker compose --profile tunnel up -d --build)
+  # Di Cloudflare Zero Trust Dashboard -> Tunnels -> Public Hostname:
+  #   Subdomain: kpg | Domain: saprapor.com | Service: HTTP -> marten-kpg:4000
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: marten-kpg-cloudflared
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      marten-kpg:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

@@ -59,13 +59,25 @@ marten-kpg/
 
 ## Cara Menjalankan
 
-### Opsi 1: Dengan Docker (Paling Cepat — Disarankan untuk VS Code / Laptop)
+### Opsi 1: Dengan Docker (Lokal — `http://localhost:4000`)
 ```bash
 git clone https://github.com/yonesmontja/epabrik.git
 cd epabrik
 docker compose up -d --build
 ```
 Server terpadu (Web + REST API + database SQLite persisten) langsung berjalan di `http://localhost:4000` (PIN bawaan akun tim KPG: `1234`).
+
+### Opsi 1B: Akses Internet via Cloudflare Tunnel (`https://kpg.saprapor.com/`)
+1. Buka **Cloudflare Zero Trust Dashboard** → **Networks** → **Tunnels** → **Create a tunnel** (`Cloudflared`), beri nama `epabrik-kpg`, lalu salin **Tunnel Token** (string panjang setelah `--token`).
+2. Di tab **Public Hostname** tunnel tersebut, tambahkan rute:
+   - **Subdomain**: `kpg` · **Domain**: `saprapor.com`
+   - **Service Type**: `HTTP` · **URL**: `marten-kpg:4000`
+3. Di folder `epabrik` pada laptop/server Anda, salin `.env.example` menjadi `.env`, isi `CLOUDFLARE_TUNNEL_TOKEN=...` dan ganti `MARTEN_JWT_SECRET`, lalu jalankan:
+```bash
+docker compose --profile tunnel up -d --build
+```
+Aplikasi langsung aktif di `https://kpg.saprapor.com/` (Web + Android bisa diarahkan ke `https://kpg.saprapor.com`). **Penting:** segera ganti PIN bawaan `1234` lewat tombol **Ganti PIN** di sidebar sebelum dipakai publik!
+
 
 ### Opsi 2: Manual dengan Node.js 22 (Tanpa Docker)
 ```bash
