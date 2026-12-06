@@ -35,7 +35,9 @@ services:
     container_name: marten-kpg-cloudflared
     profiles:
       - tunnel
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    command: tunnel --no-autoupdate run
     depends_on:
       marten-kpg:
         condition: service_healthy
