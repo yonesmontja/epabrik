@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Palette,
   Sun,
@@ -9,6 +9,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  GripVertical,
+  EyeOff,
+  Move,
 } from 'lucide-react';
 
 export const THEME_PRESETS = [
@@ -69,6 +72,7 @@ export const THEME_PRESETS = [
 ];
 
 const STORAGE_KEY = 'marten_theme_prefs_v1';
+const POS_STORAGE_KEY = 'marten_theme_widget_pos_v1';
 
 export const DEFAULT_THEME = {
   mode: 'auto', // 'light' | 'dark' | 'auto'
@@ -158,54 +162,237 @@ export function applyThemeToDocument(prefs) {
   }
 }
 
+function getDefaultPos(fabW = 148, fabH = 44) {
+  if (typeof window === 'undefined') return { x: 20, y: 20 };
+  return {
+    x: Math.max(12, window.innerWidth - fabW - 22),
+    y: Math.max(12, window.innerHeight - fabH - 20),
+  };
+}
+
+function clampPos(pos, fabW = 148, fabH = 44) {
+  if (typeof window === 'undefined') return pos;
+  return {
+    x: Math.max(12, Math.min(window.innerWidth - fabW - 12, pos.x)),
+    y: Math.max(12, Math.min(window.innerHeight - fabH - 12, pos.y)),
+  };
+}
+
+function loadSavedPos() {
+  try {
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (typeof p?.x === 'number' && typeof p?.y === 'number') {
+      return clampPos(p);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export default function ThemeWidget({
   theme,
   onChangeTheme,
   sidebarCollapsed,
   onToggleSidebar,
   showSidebarControl = true,
+  hidden = false,
+  onSetHidden,
+  openSignal = 0,
 }) {
   const [open, setOpen] = useState(false);
-  const panelRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+  const [pos, setPos] = useState(() => loadSavedPos() || getDefaultPos());
+  const rootRef = useRef(null);
+  const fabRef = useRef(null);
+  const dragStateRef = useRef({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  });
 
+  // Allow external trigger (e.g. Top Bar Theme button) to reveal & open the widget
   useEffect(() => {
+    if (openSignal > 0) {
+      onSetHidden?.(false);
+      setOpen(true);
+    }
+  }, [openSignal]);
+
+  // Clamp position on mount & window resize so widget never leaves viewport
+  useLayoutEffect(() => {
+    function syncBounds() {
+      const fabRect = fabRef.current?.getBoundingClientRect();
+      const w = fabRect?.width || 148;
+      const h = fabRect?.height || 44;
+      setPos((curr) => clampPos(curr, w, h));
+    }
+    syncBounds();
+    window.addEventListener('resize', syncBounds);
+    return () => window.removeEventListener('resize', syncBounds);
+  }, [hidden]);
+
+  // Persist dragged position
+  useEffect(() => {
+    try {
+      localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos));
+    } catch {
+      // ignore
+    }
+  }, [pos]);
+
+  // Close panel on outside click or Escape
+  useEffect(() => {
+    if (!open) return undefined;
     function handleOutside(e) {
-      if (open && panelRef.current && !panelRef.current.contains(e.target)) {
+      if (rootRef.current && !rootRef.current.contains(e.target)) {
         setOpen(false);
       }
     }
     function handleEsc(e) {
       if (e.key === 'Escape') setOpen(false);
     }
-    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
     document.addEventListener('keydown', handleEsc);
     return () => {
-      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('pointerdown', handleOutside);
       document.removeEventListener('keydown', handleEsc);
     };
   }, [open]);
+
+  function startDrag(e) {
+    // Only primary mouse button or touch/pen
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Don't start drag when clicking interactive buttons inside header
+    if (e.target.closest?.('.theme-no-drag')) return;
+
+    const target = e.currentTarget;
+    target.setPointerCapture?.(e.pointerId);
+    dragStateRef.current = {
+      active: true,
+      moved: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+    };
+  }
+
+  function onDragMove(e) {
+    const ds = dragStateRef.current;
+    if (!ds.active) return;
+    const dx = e.clientX - ds.startX;
+    const dy = e.clientY - ds.startY;
+    if (!ds.moved && Math.hypot(dx, dy) >= 6) {
+      ds.moved = true;
+      setDragging(true);
+    }
+    if (ds.moved) {
+      const fabRect = fabRef.current?.getBoundingClientRect();
+      const w = fabRect?.width || 148;
+      const h = fabRect?.height || 44;
+      setPos(clampPos({ x: ds.origX + dx, y: ds.origY + dy }, w, h));
+    }
+  }
+
+  function endDrag(e) {
+    const ds = dragStateRef.current;
+    if (!ds.active) return;
+    e.currentTarget?.releasePointerCapture?.(e.pointerId);
+    ds.active = false;
+    if (ds.moved) {
+      setDragging(false);
+      // Keep moved=true briefly so the synthetic click event right after pointerup is ignored
+      setTimeout(() => {
+        dragStateRef.current.moved = false;
+      }, 60);
+    }
+  }
+
+  function handleFabClick() {
+    if (dragStateRef.current.moved) return;
+    setOpen((v) => !v);
+  }
+
+  function handleResetPos() {
+    const fabRect = fabRef.current?.getBoundingClientRect();
+    const def = getDefaultPos(fabRect?.width || 148, fabRect?.height || 44);
+    setPos(def);
+  }
+
+  if (hidden) return null;
 
   const ModeIcon = theme.mode === 'dark' ? Moon : theme.mode === 'light' ? Sun : Monitor;
   const activePreset = THEME_PRESETS.find((p) => p.id === theme.presetId);
   const swatchHex = theme.presetId === 'custom' ? theme.customColor : (activePreset?.primary || '#173b2d');
 
+  // Smart popover placement relative to current dragged position
+  const vpW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const vpH = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const openBelow = pos.y < vpH * 0.48;
+  const alignLeft = pos.x < vpW * 0.45;
+  const panelStyle = {
+    position: 'absolute',
+    ...(openBelow ? { top: 'calc(100% + 10px)' } : { bottom: 'calc(100% + 10px)' }),
+    ...(alignLeft ? { left: 0 } : { right: 0 }),
+  };
+
   return (
-    <div className="theme-widget-root" ref={panelRef}>
+    <div
+      className={`theme-widget-root ${dragging ? 'is-dragging' : ''}`}
+      ref={rootRef}
+      style={{ left: pos.x, top: pos.y, right: 'auto', bottom: 'auto' }}
+    >
       {open && (
-        <div className="theme-widget-panel" role="dialog" aria-label="Pengaturan Tema & Warna Halaman">
-          <div className="theme-widget-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          className="theme-widget-panel"
+          style={panelStyle}
+          role="dialog"
+          aria-label="Pengaturan Tema & Warna Halaman"
+        >
+          <div
+            className="theme-widget-header theme-drag-handle"
+            onPointerDown={startDrag}
+            onPointerMove={onDragMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            title="Seret bagian ini untuk menggeser posisi widget"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <GripVertical size={15} style={{ opacity: 0.55 }} />
               <Palette size={16} color="var(--brand-amber)" />
               <strong>Tampilan &amp; Warna</strong>
             </div>
-            <button
-              type="button"
-              className="theme-icon-btn"
-              onClick={() => setOpen(false)}
-              aria-label="Tutup widget tema"
-            >
-              <X size={15} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {onSetHidden && (
+                <button
+                  type="button"
+                  className="theme-icon-btn theme-no-drag"
+                  onClick={() => {
+                    setOpen(false);
+                    onSetHidden(true);
+                  }}
+                  title="Sembunyikan tombol melayang (bisa dibuka lagi dari ikon Tema di Top Bar)"
+                  aria-label="Sembunyikan widget tema"
+                >
+                  <EyeOff size={14} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="theme-icon-btn theme-no-drag"
+                onClick={() => setOpen(false)}
+                title="Tutup panel pengaturan tema"
+                aria-label="Tutup widget tema"
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
 
           {/* 1. Appearance Mode (Terang / Gelap / Otomatis) */}
@@ -300,32 +487,49 @@ export default function ThemeWidget({
           )}
 
           {/* Reset Footer */}
-          <div className="theme-widget-footer">
+          <div className="theme-widget-footer" style={{ display: 'flex', gap: 6 }}>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              style={{ width: '100%', fontSize: 12 }}
-              onClick={() => onChangeTheme(DEFAULT_THEME)}
+              style={{ flex: 1, fontSize: 11.5 }}
+              onClick={handleResetPos}
+              title="Kembalikan widget ke pojok kanan bawah"
             >
-              <RotateCcw size={13} /> Kembalikan ke Bawaan (Papua Forest)
+              <Move size={13} /> Reset Posisi
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ flex: 1, fontSize: 11.5 }}
+              onClick={() => onChangeTheme(DEFAULT_THEME)}
+              title="Kembalikan tema ke bawaan Papua Forest"
+            >
+              <RotateCcw size={13} /> Reset Tema
             </button>
           </div>
         </div>
       )}
 
-      <button
-        type="button"
-        id="theme-widget-trigger"
-        className={`theme-widget-fab ${open ? 'open' : ''}`}
-        onClick={() => setOpen((v) => !v)}
-        title="Ubah Gaya (Terang / Gelap / Otomatis) & Warna Halaman"
-        aria-expanded={open}
-      >
-        <span className="theme-fab-dot" style={{ background: swatchHex }} />
-        <Palette size={16} />
-        <ModeIcon size={14} style={{ opacity: 0.82 }} />
-        <span className="theme-fab-label">Tema</span>
-      </button>
+      <div className="theme-fab-group">
+        <button
+          ref={fabRef}
+          type="button"
+          id="theme-widget-trigger"
+          className={`theme-widget-fab ${open ? 'open' : ''} ${dragging ? 'dragging' : ''}`}
+          onPointerDown={startDrag}
+          onPointerMove={onDragMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onClick={handleFabClick}
+          title="Klik untuk buka/tutup pengaturan Tema (Terang/Gelap/Otomatis) — Seret untuk menggeser posisi"
+          aria-expanded={open}
+        >
+          <GripVertical size={14} style={{ opacity: 0.72, marginLeft: -4 }} />
+          <span className="theme-fab-dot" style={{ background: swatchHex }} />
+          <ModeIcon size={14} />
+          <span className="theme-fab-label">{open ? 'Tutup' : 'Tema'}</span>
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Lock, ShieldCheck, ArrowRight, Smartphone } from 'lucide-react';
 import { apiRequest, saveAuth } from '../api/client';
 
-export default function LoginPage({ onLoginSuccess }) {
+export default function LoginPage({ onLoginSuccess, onOpenApkModal }) {
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState('theo');
   const [pin, setPin] = useState('1234');
@@ -58,12 +58,30 @@ export default function LoginPage({ onLoginSuccess }) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12.5, color: 'rgba(247,245,240,0.72)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12.5, color: 'rgba(247,245,240,0.78)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <ShieldCheck size={16} color="#ffd799" />
               <span>Lokasi Operasional: Wonorejo, Nabire, Papua Tengah</span>
             </div>
             <div>Sinkron Formulasi ME v9.1 · Kalkulator Mixing & SOP Lignobond Air Panas · Gudang & Penjualan · PLN 7.7/23 kVA · 4W1H</div>
+            {onOpenApkModal && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onOpenApkModal}
+                style={{
+                  marginTop: 6,
+                  alignSelf: 'flex-start',
+                  background: 'rgba(255, 255, 255, 0.14)',
+                  color: '#ffffff',
+                  border: '1px solid rgba(255, 215, 153, 0.42)',
+                  padding: '8px 13px',
+                }}
+              >
+                <Smartphone size={15} color="#ffd799" />
+                Unduh Aplikasi Android (.apk) &amp; Panduan Pasang
+              </button>
+            )}
           </div>
         </div>
 

@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const express = require('express');
 const { getDb } = require('../db/database');
 const {
@@ -2645,6 +2646,119 @@ function createApiRouter() {
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
+  });
+
+  // =========================================================================
+  // DISTRIBUSI & UNDUH APLIKASI ANDROID (.APK) — PUBLIK UNTUK TIM LAPANGAN
+  // =========================================================================
+  const apkHashCache = new Map();
+
+  function getApkHash(filePath, stat) {
+    const cacheKey = `${filePath}:${stat.size}:${stat.mtimeMs}`;
+    if (apkHashCache.has(cacheKey)) return apkHashCache.get(cacheKey);
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    apkHashCache.set(cacheKey, hash);
+    return hash;
+  }
+
+  function resolveAndroidApkCatalog() {
+    const releasesDir = path.join(__dirname, '..', '..', 'releases');
+    const flutterOutDir = path.join(__dirname, '..', '..', '..', 'android', 'build', 'app', 'outputs', 'flutter-apk');
+
+    const candidates = [
+      {
+        id: 'arm64',
+        label: 'Android Modern 64-bit (Rekomendasi — 99% HP Android)',
+        arch: 'arm64-v8a',
+        recommended: true,
+        downloadName: 'MARTEN-KPG-v1.7.0-arm64.apk',
+        paths: [
+          path.join(releasesDir, 'MARTEN-KPG-v1.7.0-arm64.apk'),
+          path.join(flutterOutDir, 'app-arm64-v8a-release.apk'),
+        ],
+      },
+      {
+        id: 'armv7',
+        label: 'Android Lama 32-bit (HP Android keluaran lama)',
+        arch: 'armeabi-v7a',
+        recommended: false,
+        downloadName: 'MARTEN-KPG-v1.7.0-armv7.apk',
+        paths: [
+          path.join(releasesDir, 'MARTEN-KPG-v1.7.0-armv7.apk'),
+          path.join(flutterOutDir, 'app-armeabi-v7a-release.apk'),
+        ],
+      },
+      {
+        id: 'universal',
+        label: 'Android Universal (Semua Prosesor)',
+        arch: 'universal',
+        recommended: false,
+        downloadName: 'MARTEN-KPG-v1.7.0-universal.apk',
+        paths: [
+          path.join(releasesDir, 'MARTEN-KPG-v1.7.0-universal.apk'),
+          path.join(flutterOutDir, 'app-release.apk'),
+        ],
+      },
+    ];
+
+    const available = [];
+    for (const c of candidates) {
+      const foundPath = c.paths.find((p) => fs.existsSync(p));
+      if (!foundPath) continue;
+      const stat = fs.statSync(foundPath);
+      available.push({
+        id: c.id,
+        label: c.label,
+        arch: c.arch,
+        recommended: c.recommended,
+        filename: c.downloadName,
+        filePath: foundPath,
+        size_bytes: stat.size,
+        size_mb: Number((stat.size / (1024 * 1024)).toFixed(1)),
+        updated_at: stat.mtime.toISOString(),
+        sha256: getApkHash(foundPath, stat),
+        download_url: `/api/downloads/android-apk?variant=${c.id}`,
+      });
+    }
+
+    // If arm64 wasn't built yet, mark first available as recommended
+    if (available.length > 0 && !available.some((a) => a.recommended)) {
+      available[0].recommended = true;
+    }
+    return available;
+  }
+
+  router.get('/downloads/android-info', (_req, res) => {
+    const files = resolveAndroidApkCatalog().map(({ filePath, ...pub }) => pub);
+    res.json({
+      app_name: 'MARTEN KPG — Pabrik Pakan (Android)',
+      version: '1.7.0',
+      package_id: 'com.kpg.marten_kpg_android',
+      min_android: 'Android 6.0 (Marshmallow / API 23+)',
+      default_server: process.env.PUBLIC_URL || 'https://kpg.saprapor.com',
+      available: files.length > 0,
+      files,
+    });
+  });
+
+  router.get('/downloads/android-apk', (req, res) => {
+    const files = resolveAndroidApkCatalog();
+    if (!files.length) {
+      return res.status(404).json({
+        error: 'File APK Android belum tersedia di server. Jalankan flutter build apk --release terlebih dahulu.',
+      });
+    }
+    const requested = String(req.query.variant || '').toLowerCase();
+    const chosen =
+      files.find((f) => f.id === requested) ||
+      files.find((f) => f.recommended) ||
+      files[0];
+
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${chosen.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(chosen.filePath);
   });
 
   return router;

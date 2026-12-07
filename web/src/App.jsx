@@ -18,6 +18,8 @@ import {
   KeyRound,
   Sparkles,
   Users,
+  Smartphone,
+  Palette,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -34,6 +36,7 @@ import AiWhatsAppPage from './pages/AiWhatsAppPage';
 import PemberdayaanSdmPage from './pages/PemberdayaanSdmPage';
 import WhatsAppModal from './components/WhatsAppModal';
 import ChangePinModal from './components/ChangePinModal';
+import AndroidDownloadModal from './components/AndroidDownloadModal';
 import ThemeWidget, {
   applyThemeToDocument,
   loadSavedTheme,
@@ -67,11 +70,29 @@ export default function App() {
     }
   });
   const [theme, setTheme] = useState(() => loadSavedTheme());
+  const [themeWidgetHidden, setThemeWidgetHidden] = useState(() => {
+    try {
+      return localStorage.getItem('marten_theme_widget_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [themeOpenSignal, setThemeOpenSignal] = useState(0);
   const [showWaModal, setShowWaModal] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
+  const [showApkModal, setShowApkModal] = useState(false);
   const [emergencyStop, setEmergencyStop] = useState(false);
   const [prefillBatch, setPrefillBatch] = useState(null);
   const [toast, setToast] = useState(null);
+
+  function handleSetThemeWidgetHidden(next) {
+    setThemeWidgetHidden(next);
+    try {
+      localStorage.setItem('marten_theme_widget_hidden', next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -115,14 +136,21 @@ export default function App() {
   if (!auth) {
     return (
       <>
-        <LoginPage onLoginSuccess={(a) => setAuth(a)} />
+        <LoginPage onLoginSuccess={(a) => setAuth(a)} onOpenApkModal={() => setShowApkModal(true)} />
+        {showApkModal && <AndroidDownloadModal onClose={() => setShowApkModal(false)} onNotify={notify} />}
         <ThemeWidget
           theme={theme}
           onChangeTheme={setTheme}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebarCollapse}
           showSidebarControl={false}
+          hidden={false}
         />
+        {toast && (
+          <div className={`toast ${toast.isError ? 'error' : ''}`} role="status">
+            {toast.message}
+          </div>
+        )}
       </>
     );
   }
@@ -272,6 +300,27 @@ export default function App() {
               <span className="topbar-user-dot" />
               {auth.user?.full_name}
             </span>
+            <button
+              type="button"
+              id="btn-topbar-theme"
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                handleSetThemeWidgetHidden(false);
+                setThemeOpenSignal((n) => n + 1);
+              }}
+              title="Buka / Munculkan Widget Pengaturan Tema (Terang, Gelap, Otomatis)"
+            >
+              <Palette size={15} /> Tema
+            </button>
+            <button
+              type="button"
+              id="btn-download-apk"
+              className="btn btn-outline btn-sm"
+              onClick={() => setShowApkModal(true)}
+              title="Unduh Aplikasi Android (.apk) & Panduan Pemasangan HP"
+            >
+              <Smartphone size={15} /> Unduh APK
+            </button>
             <button className="btn btn-amber btn-sm" onClick={() => setShowWaModal(true)}>
               <MessageSquare size={15} /> Laporan Sore WA
             </button>
@@ -327,6 +376,7 @@ export default function App() {
       </div>
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
+      {showApkModal && <AndroidDownloadModal onClose={() => setShowApkModal(false)} onNotify={notify} />}
       {showPinModal && (
         <ChangePinModal
           currentUser={auth.user}
@@ -340,6 +390,9 @@ export default function App() {
         onChangeTheme={setTheme}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebarCollapse}
+        hidden={themeWidgetHidden}
+        onSetHidden={handleSetThemeWidgetHidden}
+        openSignal={themeOpenSignal}
       />
 
       {toast && (

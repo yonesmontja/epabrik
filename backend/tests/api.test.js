@@ -615,6 +615,19 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.ok(!cornWa.data.candidates.some((c) => c.target_table === 'production_logs'));
     assert.ok(cornWa.data.candidates.some((c) => c.target_table === 'dynamic_records'));
   });
+
+  it('GET /api/downloads/android-info & /api/downloads/android-apk serve release APK cleanly', async () => {
+    const infoRes = await request('GET', '/api/downloads/android-info');
+    assert.equal(infoRes.status, 200);
+    assert.equal(infoRes.data.available, true);
+    assert.ok(infoRes.data.files.length >= 1);
+    assert.ok(infoRes.data.files[0].sha256.length === 64);
+
+    const headRes = await fetch(`${baseUrl}/api/downloads/android-apk?variant=arm64`, { method: 'HEAD' });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('content-type'), 'application/vnd.android.package-archive');
+    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.0-arm64\.apk/);
+  });
 });
 
 

@@ -18,6 +18,7 @@ COPY backend/package.json backend/package-lock.json ./backend/
 RUN cd backend && npm ci --omit=dev
 
 COPY backend/src ./backend/src
+COPY backend/releases ./backend/releases
 COPY --from=web-builder /app/web/dist ./web/dist
 
 RUN mkdir -p /app/backend/data
