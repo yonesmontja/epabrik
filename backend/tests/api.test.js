@@ -556,7 +556,67 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const pitProfile = hr.data.profiles.find((p) => p.username === 'pit');
     assert.equal(pitProfile.skill_mesin, 86);
   });
+
+  it('Dion (manajer_proyek) can edit/verify production logs, stock receipts, sales, outages, and 4W1H tasks + corn-grinding WA filter', async () => {
+    const dionLogin = await request('POST', '/api/auth/login', { username: 'dion', pin: '1234' });
+    assert.equal(dionLogin.status, 200);
+    const dionToken = dionLogin.data.token;
+
+    // 1. Edit & verify an existing production batch (e.g., fixing WA-imported 0 kg row)
+    const prodList = await request('GET', '/api/production');
+    const targetBatch = prodList.data.logs[0];
+    const prodEdit = await request('PATCH', `/api/production/${targetBatch.id}`, {
+      output_sak25: 3,
+      weighed_kg: 70,
+      moisture_dry_pct: 10.6,
+      notes: 'Diverifikasi & diperbaiki oleh Dion',
+    }, dionToken);
+    assert.equal(prodEdit.status, 200);
+    assert.equal(prodEdit.data.log.effective_kg, 70);
+    assert.match(prodEdit.data.log.notes, /Diverifikasi/);
+
+    // 2. Edit & delete stock receipt
+    const rcv = await request('POST', '/api/inventory/receipts', {
+      material_code: 'JAGUNG',
+      weight_kg: 100,
+      supplier: 'Uji Pemasok',
+    }, dionToken);
+    assert.equal(rcv.status, 201);
+    const rcvEdit = await request('PATCH', `/api/inventory/receipts/${rcv.data.receipt.id}`, {
+      weight_kg: 150,
+      notes: 'Koreksi timbangan oleh Dion',
+    }, dionToken);
+    assert.equal(rcvEdit.status, 200);
+    assert.equal(rcvEdit.data.receipt.weight_kg, 150);
+    const rcvDel = await request('DELETE', `/api/inventory/receipts/${rcv.data.receipt.id}`, null, dionToken);
+    assert.equal(rcvDel.status, 200);
+
+    // 3. Edit & delete sale transaction
+    const sale = await request('POST', '/api/sales', {
+      customer_name: 'Pelanggan Uji',
+      tx_type: 'Order',
+      sak_25kg: 2,
+    }, dionToken);
+    assert.equal(sale.status, 201);
+    const saleEdit = await request('PATCH', `/api/sales/${sale.data.transaction.id}`, {
+      sak_25kg: 3,
+      notes: 'Verifikasi nota Dion',
+    }, dionToken);
+    assert.equal(saleEdit.status, 200);
+    assert.equal(saleEdit.data.transaction.sak_25kg, 3);
+    const saleDel = await request('DELETE', `/api/sales/${sale.data.transaction.id}`, null, dionToken);
+    assert.equal(saleDel.status, 200);
+
+    // 4. Pure corn-grinding WA message should NOT create a 0-kg production_logs batch
+    const cornWa = await request('POST', '/api/ai/wa-parse', {
+      raw_text: '[12/7/26, 4:00:00 PM] Theo Timika: LAPORAN KEGIATAN PRODUKSI Nabire 7 Desember 2026 - Hasil penggilingan jagung hari ini: 8 karung',
+    }, dionToken);
+    assert.equal(cornWa.status, 200);
+    assert.ok(!cornWa.data.candidates.some((c) => c.target_table === 'production_logs'));
+    assert.ok(cornWa.data.candidates.some((c) => c.target_table === 'dynamic_records'));
+  });
 });
+
 
 
 

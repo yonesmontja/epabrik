@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Phone, Shield, Clock, Plus, History } from 'lucide-react';
+import { Phone, Shield, Clock, Plus, History, Edit3, Trash2, CheckCircle2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import RowActionMenu from '../components/RowActionMenu';
 
 const PHASES = [
   'ALL',
@@ -12,24 +13,31 @@ const PHASES = [
   'F. Masa Dion Off',
 ];
 
-export default function Tugas4W1HPage({ onNotify }) {
+const EMPTY_TASK = {
+  phase: 'B. Produksi & Tambal Sulam',
+  what_task: '',
+  who_pj: 'Theo',
+  who_executor: 'Gabriel',
+  when_start: new Date().toISOString().slice(0, 10),
+  when_end: new Date().toISOString().slice(0, 10),
+  where_loc: 'Pabrik Wonorejo',
+  why_reason: '',
+  how_method: '',
+  evidence: '',
+  status: 'Belum',
+};
+
+export default function Tugas4W1HPage({ currentUser, onNotify }) {
   const [tasks, setTasks] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [phase, setPhase] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showAdd, setShowAdd] = useState(false);
-  const [form, setForm] = useState({
-    phase: 'B. Produksi & Tambal Sulam',
-    what_task: '',
-    who_pj: 'Theo',
-    who_executor: 'Gabriel',
-    when_start: new Date().toISOString().slice(0, 10),
-    when_end: new Date().toISOString().slice(0, 10),
-    where_loc: 'Pabrik Wonorejo',
-    why_reason: '',
-    how_method: '',
-  });
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [form, setForm] = useState(EMPTY_TASK);
+
+  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   async function load() {
     try {
@@ -50,9 +58,9 @@ export default function Tugas4W1HPage({ onNotify }) {
     load();
   }, [phase, statusFilter]);
 
-  async function cycleStatus(task) {
+  async function cycleStatus(task, explicitStatus = null) {
     const order = ['Belum', 'Proses', 'Selesai'];
-    const next = order[(order.indexOf(task.status) + 1) % order.length];
+    const next = explicitStatus || order[(order.indexOf(task.status) + 1) % order.length];
     try {
       await apiRequest(`/tasks/${task.id}`, { method: 'PATCH', body: { status: next } });
       onNotify?.(`Tugas #${task.task_no} diperbarui -> ${next}`);
@@ -62,13 +70,48 @@ export default function Tugas4W1HPage({ onNotify }) {
     }
   }
 
+  function openEditTask(t) {
+    setEditingTaskId(t.id);
+    setForm({
+      phase: t.phase || EMPTY_TASK.phase,
+      what_task: t.what_task || '',
+      who_pj: t.who_pj || 'Theo',
+      who_executor: t.who_executor || 'Gabriel',
+      when_start: t.when_start || EMPTY_TASK.when_start,
+      when_end: t.when_end || EMPTY_TASK.when_end,
+      where_loc: t.where_loc || 'Pabrik Wonorejo',
+      why_reason: t.why_reason || '',
+      how_method: t.how_method || '',
+      evidence: t.evidence || '',
+      status: t.status || 'Belum',
+    });
+    setShowAdd(true);
+  }
+
   async function handleAddTask(e) {
     e.preventDefault();
     try {
-      await apiRequest('/tasks', { method: 'POST', body: form });
-      onNotify?.('Tugas 4W1H baru ditambahkan.');
+      if (editingTaskId) {
+        await apiRequest(`/tasks/${editingTaskId}`, { method: 'PATCH', body: form });
+        onNotify?.('Tugas 4W1H diperbarui.');
+      } else {
+        await apiRequest('/tasks', { method: 'POST', body: form });
+        onNotify?.('Tugas 4W1H baru ditambahkan.');
+      }
       setShowAdd(false);
-      setForm({ ...form, what_task: '', why_reason: '', how_method: '' });
+      setEditingTaskId(null);
+      setForm(EMPTY_TASK);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleDeleteTask(t) {
+    if (!window.confirm(`Hapus tugas 4W1H #${t.task_no}: "${t.what_task}"?`)) return;
+    try {
+      await apiRequest(`/tasks/${t.id}`, { method: 'DELETE' });
+      onNotify?.(`Tugas #${t.task_no} dihapus.`);
       load();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -176,6 +219,7 @@ export default function Tugas4W1HPage({ onNotify }) {
                 <th>WHEN & WHERE</th>
                 <th>HOW & Bukti Selesai</th>
                 <th>Status</th>
+                <th style={{ width: 48, textAlign: 'right' }}>Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -208,6 +252,31 @@ export default function Tugas4W1HPage({ onNotify }) {
                     >
                       {t.status}
                     </button>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <RowActionMenu
+                      label={`Aksi tugas #${t.task_no}`}
+                      items={[
+                        {
+                          label: 'Edit Tugas 4W1H',
+                          icon: Edit3,
+                          onClick: () => openEditTask(t),
+                        },
+                        {
+                          label: t.status === 'Selesai' ? 'Kembalikan ke Proses' : 'Tandai Selesai',
+                          icon: CheckCircle2,
+                          onClick: () => cycleStatus(t, t.status === 'Selesai' ? 'Proses' : 'Selesai'),
+                        },
+                        {
+                          label: 'Hapus Tugas',
+                          icon: Trash2,
+                          danger: true,
+                          divider: true,
+                          hidden: !canDelete,
+                          onClick: () => handleDeleteTask(t),
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
@@ -287,11 +356,11 @@ export default function Tugas4W1HPage({ onNotify }) {
       </div>
 
       {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
+        <div className="modal-backdrop" onClick={() => { setShowAdd(false); setEditingTaskId(null); }}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleAddTask}>
             <div className="modal-header">
-              <h3 className="card-title">Tambah Tugas 4W1H Baru</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAdd(false)}>✕</button>
+              <h3 className="card-title">{editingTaskId ? 'Edit Tugas 4W1H' : 'Tambah Tugas 4W1H Baru'}</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowAdd(false); setEditingTaskId(null); }}>✕</button>
             </div>
             <div className="modal-body">
               <div className="form-grid">
@@ -312,8 +381,8 @@ export default function Tugas4W1HPage({ onNotify }) {
               <div className="field"><label>Cara Pelaksanaan (HOW)</label><input value={form.how_method} onChange={(e) => setForm({ ...form, how_method: e.target.value })} /></div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-outline" onClick={() => setShowAdd(false)}>Batal</button>
-              <button type="submit" className="btn btn-primary">Simpan Tugas</button>
+              <button type="button" className="btn btn-outline" onClick={() => { setShowAdd(false); setEditingTaskId(null); }}>Batal</button>
+              <button type="submit" className="btn btn-primary">{editingTaskId ? 'Simpan Perubahan' : 'Simpan Tugas'}</button>
             </div>
           </form>
         </div>

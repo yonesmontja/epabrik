@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'formula_engine.dart';
 
 class ProductionBatch {
+  final int? id;
   final String batchCode;
   final String prodDate;
   final String expiryDate;
@@ -28,6 +29,7 @@ class ProductionBatch {
   final String notes;
 
   const ProductionBatch({
+    this.id,
     required this.batchCode,
     required this.prodDate,
     required this.expiryDate,
@@ -52,6 +54,7 @@ class ProductionBatch {
   });
 
   Map<String, dynamic> toJson() => {
+        if (id != null) 'id': id,
         'batch_code': batchCode,
         'prod_date': prodDate,
         'expiry_date': expiryDate,
@@ -76,6 +79,7 @@ class ProductionBatch {
       };
 
   factory ProductionBatch.fromJson(Map<String, dynamic> j) => ProductionBatch(
+        id: (j['id'] as num?)?.toInt(),
         batchCode: (j['batch_code'] ?? '').toString(),
         prodDate: (j['prod_date'] ?? '').toString(),
         expiryDate: (j['expiry_date'] ?? '').toString(),
@@ -144,6 +148,7 @@ class StockItem {
 }
 
 class SalesEntry {
+  final int? id;
   final String date;
   final String customerName;
   final String type;
@@ -155,6 +160,7 @@ class SalesEntry {
   final String notes;
 
   const SalesEntry({
+    this.id,
     required this.date,
     required this.customerName,
     required this.type,
@@ -201,6 +207,7 @@ class Task4W1H {
 }
 
 class PlnOutage {
+  final int? id;
   final String date;
   final String startTime;
   final String endTime;
@@ -209,6 +216,7 @@ class PlnOutage {
   final String notes;
 
   const PlnOutage({
+    this.id,
     required this.date,
     required this.startTime,
     required this.endTime,
@@ -220,7 +228,7 @@ class PlnOutage {
 
 class PendingSyncOp {
   final String id;
-  final String method; // POST or PATCH
+  final String method; // POST, PATCH, or DELETE
   final String path; // e.g. /api/production
   final Map<String, dynamic> payload;
   final String label;
@@ -255,11 +263,11 @@ class PendingSyncOp {
 }
 
 class MartenStore extends ChangeNotifier {
-  String serverUrl = 'http://10.0.2.2:4000';
+  String serverUrl = 'https://kpg.saprapor.com';
   bool isSynced = false;
-  String syncStatus = 'Mode Offline Lapangan (Data s.d. 30 Nov 2026)';
-  String activeOperator = 'Gabriel';
-  String authUsername = 'gabriel';
+  String syncStatus = 'Mode Offline Lapangan (Server: kpg.saprapor.com)';
+  String activeOperator = 'Dion';
+  String authUsername = 'dion';
   String authPin = '1234';
   String? authToken;
   bool emergencyStop = false;
@@ -505,7 +513,7 @@ class MartenStore extends ChangeNotifier {
   Future<bool> _ensureAuthenticated() async {
     if (authToken != null && authToken!.isNotEmpty) return true;
     final uname = activeOperator.trim().toLowerCase().replaceAll(' ', '_');
-    final candidates = [authUsername, uname, 'theo', 'gabriel'];
+    final candidates = [authUsername, uname, 'dion', 'theo', 'gabriel'];
     for (final u in candidates) {
       if (u.isEmpty) continue;
       try {
@@ -535,9 +543,14 @@ class MartenStore extends ChangeNotifier {
     final uri = Uri.parse('$serverUrl${op.path}');
     final headers = _authHeaders();
     final encoded = jsonEncode(op.payload);
-    final res = op.method == 'PATCH'
-        ? await http.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 5))
-        : await http.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 5));
+    final http.Response res;
+    if (op.method == 'PATCH') {
+      res = await http.patch(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 6));
+    } else if (op.method == 'DELETE') {
+      res = await http.delete(uri, headers: headers).timeout(const Duration(seconds: 6));
+    } else {
+      res = await http.post(uri, headers: headers, body: encoded).timeout(const Duration(seconds: 6));
+    }
     return res.statusCode >= 200 && res.statusCode < 300;
   }
 
@@ -706,6 +719,47 @@ class MartenStore extends ChangeNotifier {
                   status: t['status'].toString(),
                 ))
             .toList();
+      }
+
+      final salesRes = await http.get(Uri.parse('$serverUrl/api/sales')).timeout(const Duration(seconds: 5));
+      if (salesRes.statusCode == 200) {
+        final sJson = jsonDecode(salesRes.body) as Map<String, dynamic>;
+        final list = (sJson['sales'] as List? ?? const []).cast<Map<String, dynamic>>();
+        if (list.isNotEmpty) {
+          sales = list
+              .map((s) => SalesEntry(
+                    id: (s['id'] as num?)?.toInt(),
+                    date: (s['tx_date'] ?? '').toString(),
+                    customerName: (s['customer_name'] ?? '').toString(),
+                    type: (s['tx_type'] ?? 'Order').toString(),
+                    sak25: (s['sak_25kg'] as num?)?.toDouble() ?? 0,
+                    sak50: (s['sak_50kg'] as num?)?.toDouble() ?? 0,
+                    debit: (s['debit'] as num?)?.round() ?? 0,
+                    credit: (s['credit'] as num?)?.round() ?? 0,
+                    status: (s['status'] ?? 'Lunas').toString(),
+                    notes: (s['notes'] ?? '').toString(),
+                  ))
+              .toList();
+        }
+      }
+
+      final machRes = await http.get(Uri.parse('$serverUrl/api/machines')).timeout(const Duration(seconds: 5));
+      if (machRes.statusCode == 200) {
+        final mJson = jsonDecode(machRes.body) as Map<String, dynamic>;
+        final list = (mJson['outages'] as List? ?? const []).cast<Map<String, dynamic>>();
+        if (list.isNotEmpty) {
+          outages = list
+              .map((o) => PlnOutage(
+                    id: (o['id'] as num?)?.toInt(),
+                    date: (o['outage_date'] ?? '').toString(),
+                    startTime: (o['start_time'] ?? '').toString(),
+                    endTime: (o['end_time'] ?? '').toString(),
+                    durationMinutes: (o['duration_minutes'] as num?)?.round() ?? 0,
+                    machines: (o['affected_machines'] ?? '').toString(),
+                    notes: (o['notes'] ?? '').toString(),
+                  ))
+              .toList();
+        }
       }
 
       isSynced = true;
@@ -944,6 +998,191 @@ class MartenStore extends ChangeNotifier {
       path: '/api/tasks/$id',
       payload: {'status': nextStatus},
       label: 'Tugas 4W1H #$id → $nextStatus',
+    );
+    notifyListeners();
+  }
+
+  Future<void> updateProductionBatch(
+    int index, {
+    required String variant,
+    required String session,
+    required double jagungKg,
+    required double dedakKg,
+    required double ikanKg,
+    required double min10Kg,
+    required double pigmixKg,
+    required double lignoKg,
+    required double outputSak25,
+    required double weighedKg,
+    required double moistureDough,
+    required double moistureDry,
+    required String notes,
+  }) async {
+    if (index < 0 || index >= batches.length) return;
+    final prev = batches[index];
+    final totalIn = jagungKg + dedakKg + ikanKg + min10Kg + pigmixKg + lignoKg;
+    final effKg = weighedKg > 0 ? weighedKg : outputSak25 * 25.0;
+    final yPct = totalIn > 0 ? double.parse(((effKg / totalIn) * 100).toStringAsFixed(1)) : 0.0;
+    final qc = moistureDry > 14.0
+        ? 'DITOLAK (>14%)'
+        : (moistureDry > 12.0 ? 'JEMUR ULANG (12-14%)' : 'LOLOS (≤12%)');
+
+    final updated = ProductionBatch(
+      id: prev.id,
+      batchCode: prev.batchCode,
+      prodDate: prev.prodDate,
+      expiryDate: prev.expiryDate,
+      session: session,
+      variant: variant,
+      jagungKg: jagungKg,
+      dedakKg: dedakKg,
+      tepungIkanKg: ikanKg,
+      mineral10Kg: min10Kg,
+      pigmixKg: pigmixKg,
+      lignobondKg: lignoKg,
+      totalInputKg: double.parse(totalIn.toStringAsFixed(2)),
+      outputSak25: outputSak25,
+      effectiveKg: effKg,
+      yieldPct: yPct,
+      moistureDoughPct: moistureDough,
+      moistureDryPct: moistureDry,
+      qcStatus: qc,
+      formulaCompliant: true,
+      operatorName: prev.operatorName,
+      notes: notes,
+    );
+
+    final nextList = [...batches];
+    nextList[index] = updated;
+    batches = nextList;
+
+    if (prev.id != null) {
+      await _sendOrQueue(
+        method: 'PATCH',
+        path: '/api/production/${prev.id}',
+        payload: {
+          'prod_date': updated.prodDate,
+          'session': session,
+          'variant': variant,
+          'jagung_kg': jagungKg,
+          'dedak_kg': dedakKg,
+          'tepung_ikan_kg': ikanKg,
+          'mineral10_kg': min10Kg,
+          'pigmix_kg': pigmixKg,
+          'lignobond_kg': lignoKg,
+          'output_sak25': outputSak25,
+          'weighed_kg': weighedKg,
+          'moisture_dough_pct': moistureDough,
+          'moisture_dry_pct': moistureDry,
+          'operator_name': updated.operatorName,
+          'notes': notes,
+        },
+        label: 'Verifikasi & Edit Batch ${updated.batchCode}',
+      );
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteProductionBatch(int index) async {
+    if (index < 0 || index >= batches.length) return;
+    final target = batches[index];
+    final nextList = [...batches]..removeAt(index);
+    batches = nextList;
+    if (target.id != null) {
+      await _sendOrQueue(
+        method: 'DELETE',
+        path: '/api/production/${target.id}',
+        payload: const {},
+        label: 'Hapus Batch ${target.batchCode}',
+      );
+    }
+    notifyListeners();
+  }
+
+  void updateSale(
+    int index, {
+    required String customerName,
+    required String type,
+    required double sak25,
+    required double sak50,
+    required int amountRp,
+    required String notes,
+  }) {
+    if (index < 0 || index >= sales.length) return;
+    final prev = sales[index];
+    final isExpense = type == 'Ongkir' || type == 'Operasional';
+    final isSample = type == 'Marketing';
+    final updated = SalesEntry(
+      id: prev.id,
+      date: prev.date,
+      customerName: customerName,
+      type: type,
+      sak25: sak25,
+      sak50: sak50,
+      debit: (isExpense || isSample) ? 0 : amountRp,
+      credit: isExpense ? amountRp : 0,
+      status: isSample ? 'Sampel' : 'Lunas',
+      notes: notes,
+    );
+    final nextList = [...sales];
+    nextList[index] = updated;
+    sales = nextList;
+    if (prev.id != null) {
+      _sendOrQueue(
+        method: 'PATCH',
+        path: '/api/sales/${prev.id}',
+        payload: {
+          'tx_date': updated.date,
+          'customer_name': customerName,
+          'tx_type': type,
+          'sak_25kg': sak25,
+          'sak_50kg': sak50,
+          'total_amount': amountRp,
+          'notes': notes,
+        },
+        label: 'Edit Kas — $customerName',
+      );
+    }
+    notifyListeners();
+  }
+
+  void deleteSale(int index) {
+    if (index < 0 || index >= sales.length) return;
+    final target = sales[index];
+    sales = [...sales]..removeAt(index);
+    if (target.id != null) {
+      _sendOrQueue(
+        method: 'DELETE',
+        path: '/api/sales/${target.id}',
+        payload: const {},
+        label: 'Hapus Kas — ${target.customerName}',
+      );
+    }
+    notifyListeners();
+  }
+
+  void deleteOutage(int index) {
+    if (index < 0 || index >= outages.length) return;
+    final target = outages[index];
+    outages = [...outages]..removeAt(index);
+    if (target.id != null) {
+      _sendOrQueue(
+        method: 'DELETE',
+        path: '/api/pln-outages/${target.id}',
+        payload: const {},
+        label: 'Hapus Log PLN ${target.date}',
+      );
+    }
+    notifyListeners();
+  }
+
+  void deleteTask(int id) {
+    tasks = tasks.where((t) => t.id != id).toList();
+    _sendOrQueue(
+      method: 'DELETE',
+      path: '/api/tasks/$id',
+      payload: const {},
+      label: 'Hapus Tugas 4W1H #$id',
     );
     notifyListeners();
   }

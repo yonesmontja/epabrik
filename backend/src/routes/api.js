@@ -386,6 +386,123 @@ function createApiRouter() {
     res.status(201).json({ log: created });
   });
 
+  router.patch('/production/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Log produksi tidak ditemukan.' });
+
+    const body = req.body || {};
+    const config = getConfigMap(db);
+    const materialsMap = getMaterialsMap(db);
+    const prodStats = computeProductionStats(db);
+    const formulaResult = solveAllFormulas(materialsMap, {
+      ...config,
+      actual_yield_ratio: prodStats.valid_yield_pct / 100,
+    });
+
+    const prodDate = body.prod_date || existing.prod_date;
+    const expiryDate = addDays(prodDate, 90);
+    const variant = body.variant || existing.variant;
+    const session = body.session || existing.session;
+    const jagungKg = body.jagung_kg !== undefined && body.jagung_kg !== '' ? Number(body.jagung_kg) : existing.jagung_kg;
+    const dedakKg = body.dedak_kg !== undefined && body.dedak_kg !== '' ? Number(body.dedak_kg) : existing.dedak_kg;
+    const ikanKg = body.tepung_ikan_kg !== undefined && body.tepung_ikan_kg !== '' ? Number(body.tepung_ikan_kg) : existing.tepung_ikan_kg;
+    const min10Kg = body.mineral10_kg !== undefined && body.mineral10_kg !== '' ? Number(body.mineral10_kg) : existing.mineral10_kg;
+    const pigmixKg = body.pigmix_kg !== undefined && body.pigmix_kg !== '' ? Number(body.pigmix_kg) : existing.pigmix_kg;
+    const lignoKg = body.lignobond_kg !== undefined && body.lignobond_kg !== '' ? Number(body.lignobond_kg) : existing.lignobond_kg;
+    const out25 = body.output_sak25 !== undefined && body.output_sak25 !== '' ? Number(body.output_sak25) : existing.output_sak25;
+    const out50 = body.output_sak50 !== undefined && body.output_sak50 !== '' ? Number(body.output_sak50) : existing.output_sak50;
+    const weighedKg =
+      body.weighed_kg !== undefined
+        ? body.weighed_kg === '' || body.weighed_kg === null
+          ? null
+          : Number(body.weighed_kg)
+        : existing.weighed_kg;
+    const moistureDough =
+      body.moisture_dough_pct !== undefined && body.moisture_dough_pct !== ''
+        ? Number(body.moisture_dough_pct)
+        : existing.moisture_dough_pct;
+    const moistureDry =
+      body.moisture_dry_pct !== undefined && body.moisture_dry_pct !== ''
+        ? Number(body.moisture_dry_pct)
+        : existing.moisture_dry_pct;
+
+    const evalRes = evaluateProductionBatch(
+      {
+        variant,
+        jagung_kg: jagungKg,
+        dedak_kg: dedakKg,
+        tepung_ikan_kg: ikanKg,
+        mineral10_kg: min10Kg,
+        pigmix_kg: pigmixKg,
+        lignobond_kg: lignoKg,
+        output_sak25: out25,
+        output_sak50: out50,
+        weighed_kg: weighedKg,
+        moisture_dry_pct: moistureDry,
+      },
+      formulaResult,
+      config
+    );
+
+    const waterLiters =
+      body.water_liters !== undefined && body.water_liters !== ''
+        ? Number(body.water_liters)
+        : round(evalRes.total_input_kg * 0.16, 1);
+
+    db.prepare(`
+      UPDATE production_logs
+      SET prod_date = ?, expiry_date = ?, session = ?, variant = ?,
+          jagung_kg = ?, dedak_kg = ?, tepung_ikan_kg = ?, mineral10_kg = ?, pigmix_kg = ?, lignobond_kg = ?,
+          total_input_kg = ?, output_sak25 = ?, output_sak50 = ?, weighed_kg = ?, effective_kg = ?, yield_pct = ?,
+          inhouse_sak25 = ?, sold_sak25 = ?, sample_sak25 = ?,
+          moisture_dough_pct = ?, moisture_dry_pct = ?, qc_status = ?, water_liters = ?,
+          formula_max_diff = ?, formula_compliant = ?, flag = ?, valid_batch = ?, operator_name = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      prodDate,
+      expiryDate,
+      session,
+      variant,
+      jagungKg,
+      dedakKg,
+      ikanKg,
+      min10Kg,
+      pigmixKg,
+      lignoKg,
+      evalRes.total_input_kg,
+      out25,
+      out50,
+      weighedKg,
+      evalRes.effective_kg,
+      evalRes.yield_pct,
+      body.inhouse_sak25 !== undefined ? Number(body.inhouse_sak25 || 0) : existing.inhouse_sak25,
+      body.sold_sak25 !== undefined ? Number(body.sold_sak25 || 0) : existing.sold_sak25,
+      body.sample_sak25 !== undefined ? Number(body.sample_sak25 || 0) : existing.sample_sak25,
+      moistureDough,
+      moistureDry,
+      evalRes.qc_status,
+      waterLiters,
+      evalRes.formula_max_diff,
+      evalRes.formula_compliant,
+      evalRes.flag,
+      evalRes.valid_batch,
+      body.operator_name ?? existing.operator_name,
+      body.notes !== undefined ? body.notes : existing.notes,
+      id
+    );
+
+    const updated = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'VERIFY_EDIT_PRODUCTION',
+      entity: 'production_logs',
+      entity_id: updated.batch_code,
+      details: `Verifikasi/Edit oleh ${req.user?.full_name}: ${updated.batch_code} (${updated.variant}, Input ${updated.total_input_kg} kg → Hasil ${updated.effective_kg} kg, Yield ${updated.yield_pct}%).`,
+    });
+    res.json({ log: updated });
+  });
+
   router.delete('/production/:id', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
@@ -479,6 +596,58 @@ function createApiRouter() {
     });
     pushToGoogleSheets(db, { type: 'receipt', payload: created }).catch(() => {});
     res.status(201).json({ receipt: created, inventory: computeInventory(db) });
+  });
+
+  router.patch('/inventory/receipts/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor', 'keuangan'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Catatan penerimaan stok tidak ditemukan.' });
+    const b = req.body || {};
+    const materialCode = b.material_code ? String(b.material_code).toUpperCase() : existing.material_code;
+    const weightKg = b.weight_kg !== undefined && b.weight_kg !== '' ? Number(b.weight_kg) : existing.weight_kg;
+    if (weightKg <= 0) return res.status(400).json({ error: 'Berat (kg) harus > 0.' });
+    const sacks50 = b.sacks_50kg !== undefined && b.sacks_50kg !== '' ? Number(b.sacks_50kg) : round(weightKg / 50, 2);
+    const pricePerKg = b.price_per_kg !== undefined && b.price_per_kg !== '' ? Number(b.price_per_kg) : existing.price_per_kg;
+    db.prepare(`
+      UPDATE stock_receipts
+      SET receipt_date = ?, material_code = ?, sacks_50kg = ?, weight_kg = ?, price_per_kg = ?,
+          supplier = ?, doc_number = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      b.receipt_date || existing.receipt_date,
+      materialCode,
+      sacks50,
+      weightKg,
+      pricePerKg,
+      b.supplier ?? existing.supplier,
+      b.doc_number ?? existing.doc_number,
+      b.notes ?? existing.notes,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'EDIT_RECEIPT',
+      entity: 'stock_receipts',
+      entity_id: updated.doc_number || id,
+      details: `Edit penerimaan stok oleh ${req.user?.full_name}: ${updated.material_code} ${updated.weight_kg} kg.`,
+    });
+    res.json({ receipt: updated, inventory: computeInventory(db) });
+  });
+
+  router.delete('/inventory/receipts/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Catatan penerimaan stok tidak ditemukan.' });
+    db.prepare('DELETE FROM stock_receipts WHERE id = ?').run(id);
+    recordAudit(db, req, {
+      action: 'DELETE_RECEIPT',
+      entity: 'stock_receipts',
+      entity_id: existing.doc_number || id,
+      details: `Menghapus penerimaan stok #${id} (${existing.material_code} ${existing.weight_kg} kg).`,
+    });
+    res.json({ deleted: true, inventory: computeInventory(db) });
   });
 
   router.post('/inventory/simulate', (req, res) => {
@@ -601,6 +770,74 @@ function createApiRouter() {
     });
     pushToGoogleSheets(db, { type: 'sale', payload: created }).catch(() => {});
     res.status(201).json({ transaction: created });
+  });
+
+  router.patch('/sales/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'keuangan'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM sales_transactions WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Transaksi penjualan/kas tidak ditemukan.' });
+    const body = req.body || {};
+    const txType = body.tx_type || existing.tx_type;
+    const sak25 = body.sak_25kg !== undefined ? Number(body.sak_25kg || 0) : existing.sak_25kg;
+    const sak50 = body.sak_50kg !== undefined ? Number(body.sak_50kg || 0) : existing.sak_50kg;
+    const price25 = body.price_25kg !== undefined ? Number(body.price_25kg || 0) : existing.price_25kg;
+    const price50 = body.price_50kg !== undefined ? Number(body.price_50kg || 0) : existing.price_50kg;
+    let totalAmount = body.total_amount !== undefined && body.total_amount !== '' ? Number(body.total_amount) : 0;
+    let debit = 0;
+    let credit = 0;
+    if (txType === 'Order' || txType === 'Order Distributor') {
+      totalAmount = totalAmount > 0 ? totalAmount : sak25 * price25 + sak50 * price50;
+      debit = totalAmount;
+    } else if (txType === 'Ongkir' || txType === 'Operasional') {
+      credit = totalAmount > 0 ? totalAmount : Number(body.credit ?? existing.credit ?? 0);
+      totalAmount = credit;
+    }
+    db.prepare(`
+      UPDATE sales_transactions
+      SET tx_date = ?, customer_name = ?, tx_type = ?, variant = ?,
+          sak_25kg = ?, sak_50kg = ?, price_25kg = ?, price_50kg = ?,
+          total_amount = ?, debit = ?, credit = ?, payment_status = ?, pic_name = ?, notes = ?
+      WHERE id = ?
+    `).run(
+      body.tx_date || existing.tx_date,
+      body.customer_name !== undefined ? String(body.customer_name).trim() : existing.customer_name,
+      txType,
+      body.variant ?? existing.variant,
+      sak25,
+      sak50,
+      price25,
+      price50,
+      totalAmount,
+      debit,
+      credit,
+      body.payment_status ?? existing.payment_status,
+      body.pic_name ?? existing.pic_name,
+      body.notes ?? existing.notes,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM sales_transactions WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'EDIT_SALE',
+      entity: 'sales_transactions',
+      entity_id: id,
+      details: `Edit transaksi #${id} (${updated.customer_name}, Rp ${updated.total_amount.toLocaleString('id-ID')}).`,
+    });
+    res.json({ transaction: updated });
+  });
+
+  router.delete('/sales/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const info = db.prepare('DELETE FROM sales_transactions WHERE id = ?').run(id);
+    if (!info.changes) return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    recordAudit(db, req, {
+      action: 'DELETE_SALE',
+      entity: 'sales_transactions',
+      entity_id: id,
+      details: `Menghapus transaksi penjualan/kas #${id}.`,
+    });
+    res.json({ deleted: true });
   });
 
   router.get('/customers', (_req, res) => {
@@ -732,6 +969,21 @@ function createApiRouter() {
       details: `Status ${updated.pr_number} → ${updated.status} oleh ${req.user.full_name}.`,
     });
     res.json({ request: updated });
+  });
+
+  router.delete('/purchase-requests/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Purchase Request tidak ditemukan.' });
+    db.prepare('DELETE FROM purchase_requests WHERE id = ?').run(id);
+    recordAudit(db, req, {
+      action: 'DELETE_PR',
+      entity: 'purchase_requests',
+      entity_id: existing.pr_number,
+      details: `Menghapus PR ${existing.pr_number} (${existing.item_name}).`,
+    });
+    res.json({ deleted: true });
   });
 
   // Machines, Preventive Maintenance, PLN Outages, & K3 Safety
@@ -919,6 +1171,51 @@ function createApiRouter() {
     res.status(201).json({ outage: created });
   });
 
+  router.patch('/pln-outages/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM pln_outages WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Log padam PLN tidak ditemukan.' });
+    const b = req.body || {};
+    const duration = b.duration_minutes !== undefined ? Math.max(1, Number(b.duration_minutes)) : existing.duration_minutes;
+    db.prepare(`
+      UPDATE pln_outages
+      SET outage_date = ?, start_time = ?, end_time = ?, duration_minutes = ?, affected_machines = ?, notes = ?, reported_by = ?
+      WHERE id = ?
+    `).run(
+      b.outage_date || existing.outage_date,
+      b.start_time ?? existing.start_time,
+      b.end_time ?? existing.end_time,
+      duration,
+      b.affected_machines ?? existing.affected_machines,
+      b.notes ?? existing.notes,
+      b.reported_by ?? existing.reported_by,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM pln_outages WHERE id = ?').get(id);
+    recordAudit(db, req, {
+      action: 'EDIT_PLN_OUTAGE',
+      entity: 'pln_outages',
+      entity_id: id,
+      details: `Edit log padam PLN #${id} (${updated.outage_date}, ${updated.duration_minutes} menit).`,
+    });
+    res.json({ outage: updated });
+  });
+
+  router.delete('/pln-outages/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const info = db.prepare('DELETE FROM pln_outages WHERE id = ?').run(id);
+    if (!info.changes) return res.status(404).json({ error: 'Log padam PLN tidak ditemukan.' });
+    recordAudit(db, req, {
+      action: 'DELETE_PLN_OUTAGE',
+      entity: 'pln_outages',
+      entity_id: id,
+      details: `Menghapus log padam PLN #${id}.`,
+    });
+    res.json({ deleted: true });
+  });
+
   router.post('/safety-incidents', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
@@ -957,10 +1254,13 @@ function createApiRouter() {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id);
     if (!existing) return res.status(404).json({ error: 'Insiden K3 tidak ditemukan.' });
-    const { status, action_taken } = req.body || {};
-    db.prepare('UPDATE safety_incidents SET status = ?, action_taken = ? WHERE id = ?').run(
+    const { status, action_taken, severity, area, description } = req.body || {};
+    db.prepare('UPDATE safety_incidents SET status = ?, action_taken = ?, severity = ?, area = ?, description = ? WHERE id = ?').run(
       status || existing.status,
       action_taken !== undefined ? action_taken : existing.action_taken,
+      severity || existing.severity,
+      area || existing.area,
+      description !== undefined ? description : existing.description,
       id
     );
     const updated = db.prepare('SELECT * FROM safety_incidents WHERE id = ?').get(id);
@@ -971,6 +1271,20 @@ function createApiRouter() {
       details: `Insiden K3 #${id} → ${updated.status}.`,
     });
     res.json({ incident: updated });
+  });
+
+  router.delete('/safety-incidents/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const info = db.prepare('DELETE FROM safety_incidents WHERE id = ?').run(id);
+    if (!info.changes) return res.status(404).json({ error: 'Insiden K3 tidak ditemukan.' });
+    recordAudit(db, req, {
+      action: 'DELETE_K3_INCIDENT',
+      entity: 'safety_incidents',
+      entity_id: id,
+      details: `Menghapus insiden K3 #${id}.`,
+    });
+    res.json({ deleted: true });
   });
 
   router.post('/emergency-stop', requireAuth, (req, res) => {
@@ -1057,12 +1371,21 @@ function createApiRouter() {
     const b = req.body || {};
     db.prepare(`
       UPDATE tasks_4w1h
-      SET status = ?, evidence = ?, who_executor = ?, updated_at = CURRENT_TIMESTAMP
+      SET phase = ?, what_task = ?, who_pj = ?, who_executor = ?, when_start = ?, when_end = ?,
+          where_loc = ?, why_reason = ?, how_method = ?, evidence = ?, status = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
-      b.status ?? existing.status,
-      b.evidence ?? existing.evidence,
+      b.phase ?? existing.phase,
+      b.what_task ?? existing.what_task,
+      b.who_pj ?? existing.who_pj,
       b.who_executor ?? existing.who_executor,
+      b.when_start ?? existing.when_start,
+      b.when_end ?? existing.when_end,
+      b.where_loc ?? existing.where_loc,
+      b.why_reason ?? existing.why_reason,
+      b.how_method ?? existing.how_method,
+      b.evidence ?? existing.evidence,
+      b.status ?? existing.status,
       id
     );
     const updated = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
@@ -1073,6 +1396,21 @@ function createApiRouter() {
       details: `Tugas #${updated.task_no} → ${updated.status}.`,
     });
     res.json({ task: updated });
+  });
+
+  router.delete('/tasks/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Tugas 4W1H tidak ditemukan.' });
+    db.prepare('DELETE FROM tasks_4w1h WHERE id = ?').run(id);
+    recordAudit(db, req, {
+      action: 'DELETE_TASK_4W1H',
+      entity: 'tasks_4w1h',
+      entity_id: existing.task_no,
+      details: `Menghapus tugas 4W1H #${existing.task_no}.`,
+    });
+    res.json({ deleted: true });
   });
 
   // Contacts

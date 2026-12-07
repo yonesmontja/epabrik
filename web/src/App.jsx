@@ -166,15 +166,6 @@ export default function App() {
               <div className="sidebar-brand-sub">Pabrik Pakan · Wonorejo, Nabire</div>
             </div>
           )}
-          <button
-            type="button"
-            className="sidebar-collapse-btn"
-            onClick={toggleSidebarCollapse}
-            title={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan ke Ikon Saja'}
-            aria-label={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </button>
         </div>
 
         <nav className="sidebar-nav" aria-label="Navigasi Utama">
@@ -277,6 +268,10 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
+            <span className="topbar-user-pill" title={auth.user?.title}>
+              <span className="topbar-user-dot" />
+              {auth.user?.full_name}
+            </span>
             <button className="btn btn-amber btn-sm" onClick={() => setShowWaModal(true)}>
               <MessageSquare size={15} /> Laporan Sore WA
             </button>
@@ -309,15 +304,15 @@ export default function App() {
               onNotify={notify}
             />
           )}
-          {activePage === 'stok' && <StokPage onNotify={notify} />}
+          {activePage === 'stok' && <StokPage currentUser={auth.user} onNotify={notify} />}
           {activePage === 'penjualan' && <PenjualanPage currentUser={auth.user} onNotify={notify} />}
           {activePage === 'mesin' && (
-            <MesinK3Page onEmergencyChange={setEmergencyStop} onNotify={notify} />
+            <MesinK3Page currentUser={auth.user} onEmergencyChange={setEmergencyStop} onNotify={notify} />
           )}
           {activePage === 'sdm' && (
             <PemberdayaanSdmPage currentUser={auth.user} onNotify={notify} />
           )}
-          {activePage === 'tugas' && <Tugas4W1HPage onNotify={notify} />}
+          {activePage === 'tugas' && <Tugas4W1HPage currentUser={auth.user} onNotify={notify} />}
           {activePage === 'gdrive' && (
             <IntegrasiGDrivePage
               onNotify={notify}

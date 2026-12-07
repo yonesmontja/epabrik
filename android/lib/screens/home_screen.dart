@@ -94,12 +94,24 @@ class HomeScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Hero Header Card
+        // Hero Header Card (AdminLTE v4 + Glass Gradient)
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: MartenTheme.forest,
-            borderRadius: BorderRadius.circular(16),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [MartenTheme.forestDeep, MartenTheme.forest, Color(0xFF215A45)],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            boxShadow: [
+              BoxShadow(
+                color: MartenTheme.forestDeep.withValues(alpha: 0.24),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -107,7 +119,7 @@ class HomeScreen extends StatelessWidget {
               Row(
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     child: Image.asset(
                       'assets/images/marten_logo.jpg',
                       width: 48,
@@ -158,26 +170,34 @@ class HomeScreen extends StatelessWidget {
                   value: targetPct,
                   minHeight: 8,
                   backgroundColor: Colors.white.withValues(alpha: 0.2),
-                  color: const Color(0xFFE09124),
+                  color: const Color(0xFFF59E0B),
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Icon(
-                    store.isSynced ? Icons.cloud_done_rounded : Icons.offline_bolt_rounded,
-                    size: 15,
-                    color: const Color(0xFFFFD799),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${store.syncStatus} · Operator: ${store.activeOperator}',
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11.5),
-                      overflow: TextOverflow.ellipsis,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      store.isSynced ? Icons.cloud_done_rounded : Icons.offline_bolt_rounded,
+                      size: 15,
+                      color: const Color(0xFFFFD799),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${store.syncStatus} · ${store.activeOperator}',
+                        style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 11.5),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -382,41 +402,56 @@ class _KpiTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return Container(
+      decoration: MartenTheme.glassCardDecoration(),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 3, color: accent),
+          Padding(
+            padding: const EdgeInsets.all(13),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: MartenTheme.inkMuted),
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: MartenTheme.inkMuted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(icon, size: 15, color: accent),
+                    ),
+                  ],
                 ),
-                Icon(icon, size: 17, color: accent),
+                const SizedBox(height: 6),
+                Text(
+                  value,
+                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: MartenTheme.ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  sub,
+                  style: const TextStyle(fontSize: 11, color: MartenTheme.inkMuted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: MartenTheme.ink),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              sub,
-              style: const TextStyle(fontSize: 11, color: MartenTheme.inkMuted),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

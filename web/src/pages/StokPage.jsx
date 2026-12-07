@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { PackagePlus, Calculator, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { PackagePlus, Calculator, AlertCircle, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
+import RowActionMenu from '../components/RowActionMenu';
 
-export default function StokPage({ onNotify }) {
+export default function StokPage({ currentUser, onNotify }) {
   const [refVariant, setRefVariant] = useState('Starter');
   const [inv, setInv] = useState(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [editingReceiptId, setEditingReceiptId] = useState(null);
+
+  const canEditReceipt = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor', 'keuangan'].includes(currentUser?.role);
+  const canDeleteReceipt = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   // Target Simulation
   const [simTargetSacks, setSimTargetSacks] = useState(400);
@@ -13,8 +18,7 @@ export default function StokPage({ onNotify }) {
   const [simVariant, setSimVariant] = useState('Grower');
   const [simResult, setSimResult] = useState(null);
 
-  // Receipt form
-  const [receiptForm, setReceiptForm] = useState({
+  const EMPTY_RECEIPT = {
     receipt_date: new Date().toISOString().slice(0, 10),
     material_code: 'JAGUNG',
     weight_kg: 1000,
@@ -23,7 +27,10 @@ export default function StokPage({ onNotify }) {
     supplier: 'Albert / Labene (Jagung)',
     doc_number: '',
     notes: '',
-  });
+  };
+
+  // Receipt form
+  const [receiptForm, setReceiptForm] = useState(EMPTY_RECEIPT);
 
   async function load(v = refVariant) {
     try {
@@ -58,12 +65,45 @@ export default function StokPage({ onNotify }) {
     runSimulation();
   }, [simTargetSacks, simSackWeight, simVariant]);
 
+  function openEditReceipt(r) {
+    setEditingReceiptId(r.id);
+    setReceiptForm({
+      receipt_date: r.receipt_date || EMPTY_RECEIPT.receipt_date,
+      material_code: r.material_code || 'JAGUNG',
+      weight_kg: r.weight_kg ?? 0,
+      sacks_50kg: r.sacks_50kg ?? 0,
+      price_per_kg: r.price_per_kg ?? 0,
+      supplier: r.supplier || '',
+      doc_number: r.doc_number || '',
+      notes: r.notes || '',
+    });
+    setShowReceiptModal(true);
+  }
+
   async function handleReceiptSubmit(e) {
     e.preventDefault();
     try {
-      await apiRequest('/inventory/receipts', { method: 'POST', body: receiptForm });
-      onNotify?.(`Penerimaan ${receiptForm.weight_kg} kg ${receiptForm.material_code} berhasil dicatat!`);
+      if (editingReceiptId) {
+        await apiRequest(`/inventory/receipts/${editingReceiptId}`, { method: 'PATCH', body: receiptForm });
+        onNotify?.(`Penerimaan ${receiptForm.material_code} (${receiptForm.weight_kg} kg) diperbarui!`);
+      } else {
+        await apiRequest('/inventory/receipts', { method: 'POST', body: receiptForm });
+        onNotify?.(`Penerimaan ${receiptForm.weight_kg} kg ${receiptForm.material_code} berhasil dicatat!`);
+      }
       setShowReceiptModal(false);
+      setEditingReceiptId(null);
+      load();
+      runSimulation();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleDeleteReceipt(r) {
+    if (!window.confirm(`Hapus catatan penerimaan ${r.material_code} (${r.weight_kg} kg, ${r.receipt_date})?`)) return;
+    try {
+      await apiRequest(`/inventory/receipts/${r.id}`, { method: 'DELETE' });
+      onNotify?.('Catatan penerimaan stok dihapus.');
       load();
       runSimulation();
     } catch (err) {
@@ -256,6 +296,7 @@ export default function StokPage({ onNotify }) {
                   <th>Bahan</th>
                   <th className="text-right">Berat (kg)</th>
                   <th>Pemasok & Dokumen</th>
+                  <th style={{ width: 48, textAlign: 'right' }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -268,6 +309,27 @@ export default function StokPage({ onNotify }) {
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{r.supplier || '—'}</div>
                       <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{r.doc_number}</div>
                     </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionMenu
+                        label={`Aksi penerimaan ${r.doc_number || r.id}`}
+                        items={[
+                          {
+                            label: 'Edit Penerimaan',
+                            icon: Edit3,
+                            hidden: !canEditReceipt,
+                            onClick: () => openEditReceipt(r),
+                          },
+                          {
+                            label: 'Hapus Penerimaan',
+                            icon: Trash2,
+                            danger: true,
+                            divider: true,
+                            hidden: !canDeleteReceipt,
+                            onClick: () => handleDeleteReceipt(r),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -276,13 +338,15 @@ export default function StokPage({ onNotify }) {
         </div>
       </div>
 
-      {/* Add Receipt Modal */}
+      {/* Add / Edit Receipt Modal */}
       {showReceiptModal && (
-        <div className="modal-backdrop" onClick={() => setShowReceiptModal(false)}>
+        <div className="modal-backdrop" onClick={() => { setShowReceiptModal(false); setEditingReceiptId(null); }}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleReceiptSubmit}>
             <div className="modal-header">
-              <h3 className="card-title">Catat Penerimaan Bahan Baku Masuk</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowReceiptModal(false)}>✕</button>
+              <h3 className="card-title">
+                {editingReceiptId ? 'Edit & Verifikasi Penerimaan Bahan Baku' : 'Catat Penerimaan Bahan Baku Masuk'}
+              </h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowReceiptModal(false); setEditingReceiptId(null); }}>✕</button>
             </div>
             <div className="modal-body">
               <div className="form-grid">

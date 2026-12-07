@@ -29,18 +29,21 @@ class _OperationsScreenState extends State<OperationsScreen> {
     super.dispose();
   }
 
-  void _openAddSaleSheet() {
-    final custCtrl = TextEditingController();
-    final sak25Ctrl = TextEditingController(text: '1');
-    final amtCtrl = TextEditingController(text: '270000');
-    final noteCtrl = TextEditingController();
-    String type = 'Order';
+  void _openSaleSheet({int? editIndex, SalesEntry? editSale}) {
+    final isEdit = editIndex != null && editSale != null;
+    const validTypes = ['Order', 'Order Distributor', 'Marketing', 'Ongkir', 'Operasional'];
+    String type = (editSale != null && validTypes.contains(editSale.type)) ? editSale.type : 'Order';
+    final custCtrl = TextEditingController(text: editSale?.customerName ?? '');
+    final sak25Ctrl = TextEditingController(text: '${editSale?.sak25 ?? 1}');
+    final amtVal = editSale != null ? (editSale.debit > 0 ? editSale.debit : editSale.credit) : 270000;
+    final amtCtrl = TextEditingController(text: '$amtVal');
+    final noteCtrl = TextEditingController(text: editSale?.notes ?? '');
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: MartenTheme.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
@@ -48,8 +51,20 @@ class _OperationsScreenState extends State<OperationsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Catat Penjualan / Sampel / Biaya Kas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(isEdit ? Icons.edit_note_rounded : Icons.point_of_sale_rounded, color: MartenTheme.forest),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isEdit ? 'Edit Transaksi Kas / Penjualan' : 'Catat Penjualan / Sampel / Biaya Kas',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                ],
+              ),
+              const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: type,
                 decoration: const InputDecoration(labelText: 'Jenis Transaksi'),
@@ -79,17 +94,29 @@ class _OperationsScreenState extends State<OperationsScreen> {
                 style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest, padding: const EdgeInsets.symmetric(vertical: 13)),
                 onPressed: () {
                   if (custCtrl.text.trim().isEmpty) return;
-                  widget.store.addSale(
-                    customerName: custCtrl.text.trim(),
-                    type: type,
-                    sak25: double.tryParse(sak25Ctrl.text) ?? 0,
-                    sak50: 0,
-                    amountRp: int.tryParse(amtCtrl.text) ?? 0,
-                    notes: noteCtrl.text.trim(),
-                  );
+                  if (isEdit) {
+                    widget.store.updateSale(
+                      editIndex,
+                      customerName: custCtrl.text.trim(),
+                      type: type,
+                      sak25: double.tryParse(sak25Ctrl.text) ?? 0,
+                      sak50: editSale.sak50,
+                      amountRp: int.tryParse(amtCtrl.text) ?? 0,
+                      notes: noteCtrl.text.trim(),
+                    );
+                  } else {
+                    widget.store.addSale(
+                      customerName: custCtrl.text.trim(),
+                      type: type,
+                      sak25: double.tryParse(sak25Ctrl.text) ?? 0,
+                      sak50: 0,
+                      amountRp: int.tryParse(amtCtrl.text) ?? 0,
+                      notes: noteCtrl.text.trim(),
+                    );
+                  }
                   Navigator.pop(ctx);
                 },
-                child: const Text('Simpan Transaksi Kas'),
+                child: Text(isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi Kas'),
               ),
             ],
           ),
@@ -106,7 +133,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: MartenTheme.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
         child: Column(
@@ -151,7 +178,10 @@ class _OperationsScreenState extends State<OperationsScreen> {
       child: Column(
         children: [
           Container(
-            color: MartenTheme.surface,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.85),
+              border: const Border(bottom: BorderSide(color: MartenTheme.border)),
+            ),
             child: const TabBar(
               isScrollable: true,
               tabAlignment: TabAlignment.start,
@@ -172,56 +202,99 @@ class _OperationsScreenState extends State<OperationsScreen> {
                 ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('Saldo Kas Penjualan', style: TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
-                                Text(
-                                  formatRupiah(store.totalCashBalance),
-                                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: MartenTheme.ok),
-                                ),
-                              ],
-                            ),
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
-                              onPressed: _openAddSaleSheet,
-                              icon: const Icon(Icons.add, size: 16),
-                              label: const Text('Catat'),
-                            ),
-                          ],
-                        ),
+                    Container(
+                      decoration: MartenTheme.glassCardDecoration(),
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Saldo Kas Penjualan', style: TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
+                              Text(
+                                formatRupiah(store.totalCashBalance),
+                                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: MartenTheme.ok),
+                              ),
+                            ],
+                          ),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+                            onPressed: () => _openSaleSheet(),
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Catat'),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),
-                    ...store.sales.map(
-                      (s) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
-                          child: ListTile(
-                            title: Text(s.customerName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                            subtitle: Text('${s.date} · ${s.type} · ${s.notes}', style: const TextStyle(fontSize: 11.5)),
-                            trailing: Text(
-                              s.debit > 0
-                                  ? '+${formatRupiah(s.debit)}'
-                                  : (s.credit > 0 ? '-${formatRupiah(s.credit)}' : 'Sampel'),
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12.5,
-                                color: s.debit > 0
-                                    ? MartenTheme.ok
-                                    : (s.credit > 0 ? MartenTheme.danger : MartenTheme.inkMuted),
+                    ...store.sales.asMap().entries.map(
+                      (entry) {
+                        final idx = entry.key;
+                        final s = entry.value;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            decoration: MartenTheme.glassCardDecoration(),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+                              title: Text(s.customerName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              subtitle: Text('${s.date} · ${s.type} · ${s.notes}', style: const TextStyle(fontSize: 11.5)),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    s.debit > 0
+                                        ? '+${formatRupiah(s.debit)}'
+                                        : (s.credit > 0 ? '-${formatRupiah(s.credit)}' : 'Sampel'),
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12,
+                                      color: s.debit > 0
+                                          ? MartenTheme.ok
+                                          : (s.credit > 0 ? MartenTheme.danger : MartenTheme.inkMuted),
+                                    ),
+                                  ),
+                                  PopupMenuButton<String>(
+                                    icon: const Icon(Icons.more_vert_rounded, size: 19, color: MartenTheme.inkMuted),
+                                    onSelected: (action) {
+                                      if (action == 'edit') {
+                                        _openSaleSheet(editIndex: idx, editSale: s);
+                                      } else if (action == 'delete') {
+                                        widget.store.deleteSale(idx);
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(
+                                        value: 'edit',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
+                                            SizedBox(width: 8),
+                                            Text('Edit Transaksi', style: TextStyle(fontSize: 13)),
+                                          ],
+                                        ),
+                                      ),
+                                      PopupMenuDivider(),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                            SizedBox(width: 8),
+                                            Text('Hapus', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -293,17 +366,41 @@ class _OperationsScreenState extends State<OperationsScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    ...store.outages.map(
-                      (o) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.flash_off_rounded, color: MartenTheme.amber),
-                            title: Text('${o.date} (${o.durationMinutes} menit)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                            subtitle: Text('${o.machines} — ${o.notes}', style: const TextStyle(fontSize: 12)),
+                    ...store.outages.asMap().entries.map(
+                      (entry) {
+                        final idx = entry.key;
+                        final o = entry.value;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            decoration: MartenTheme.glassCardDecoration(),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+                              leading: const Icon(Icons.flash_off_rounded, color: MartenTheme.amber),
+                              title: Text('${o.date} (${o.durationMinutes} menit)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              subtitle: Text('${o.machines} — ${o.notes}', style: const TextStyle(fontSize: 12)),
+                              trailing: PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_vert_rounded, size: 19, color: MartenTheme.inkMuted),
+                                onSelected: (action) {
+                                  if (action == 'delete') widget.store.deleteOutage(idx);
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                        SizedBox(width: 8),
+                                        Text('Hapus Log Padam', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -312,150 +409,198 @@ class _OperationsScreenState extends State<OperationsScreen> {
                 ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Konektor Google Drive & Antrean Offline-First', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                            const SizedBox(height: 4),
-                            Text(store.syncStatus, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
-                            const SizedBox(height: 6),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: store.pendingQueue.isEmpty ? MartenTheme.okBg : MartenTheme.warnBg,
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    store.pendingQueue.isEmpty ? Icons.cloud_done_rounded : Icons.outbox_rounded,
-                                    size: 16,
-                                    color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      store.pendingQueue.isEmpty
-                                          ? 'Antrean Offline bersih — semua transaksi lokal tersinkron.'
-                                          : 'Antrean Offline: ${store.pendingQueue.length} transaksi menunggu terkirim ke server.',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                    Container(
+                      decoration: MartenTheme.glassCardDecoration(),
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Konektor Server Cloud & Antrean Offline-First', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                          const SizedBox(height: 4),
+                          Text(store.syncStatus, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: store.pendingQueue.isEmpty ? MartenTheme.okBg : MartenTheme.warnBg,
+                              borderRadius: BorderRadius.circular(9),
                             ),
-                            if (store.pendingQueue.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              ...store.pendingQueue.take(3).map(
-                                    (op) => Padding(
-                                      padding: const EdgeInsets.only(bottom: 3),
-                                      child: Text(
-                                        '• [${op.method}] ${op.label}',
-                                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: MartenTheme.inkMuted),
-                                      ),
-                                    ),
-                                  ),
-                            ],
-                            const SizedBox(height: 6),
-                            Text(
-                              'Folder GDrive: 03_Pabrik_Pakan (${store.gdriveFolderId.substring(0, 12)}…)',
-                              style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: MartenTheme.forest),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _urlCtrl,
-                              decoration: const InputDecoration(labelText: 'Alamat Server API (LAN / Cloud)'),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _opCtrl,
-                              decoration: const InputDecoration(labelText: 'Nama Operator / Username (mis. Theo / Gabriel)'),
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
+                            child: Row(
                               children: [
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
-                                    onPressed: () async {
-                                      final messenger = ScaffoldMessenger.of(context);
-                                      await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
-                                      final ok = await store.syncWithServer();
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            ok
-                                                ? 'Sinkronisasi server & kirim antrean offline berhasil!'
-                                                : 'Mode Offline aktif — ${store.pendingQueue.length} data tetap aman di antrean.',
-                                          ),
-                                          backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
-                                        ),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.sync_rounded, size: 16),
-                                    label: Text(
-                                      store.pendingQueue.isEmpty ? 'Sync Server' : 'Kirim (${store.pendingQueue.length})',
-                                      style: const TextStyle(fontSize: 12.5),
-                                    ),
-                                  ),
+                                Icon(
+                                  store.pendingQueue.isEmpty ? Icons.cloud_done_rounded : Icons.outbox_rounded,
+                                  size: 16,
+                                  color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
-                                    onPressed: () async {
-                                      final messenger = ScaffoldMessenger.of(context);
-                                      await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
-                                      final msg = await store.triggerGoogleSheetsSyncViaServer();
-                                      messenger.showSnackBar(
-                                        SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.cloud_download_rounded, size: 16),
-                                    label: const Text('Sync 3 Sheets', style: TextStyle(fontSize: 12.5)),
+                                  child: Text(
+                                    store.pendingQueue.isEmpty
+                                        ? 'Antrean Offline bersih — semua transaksi lokal tersinkron.'
+                                        : 'Antrean Offline: ${store.pendingQueue.length} transaksi menunggu terkirim ke server.',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: store.pendingQueue.isEmpty ? MartenTheme.ok : MartenTheme.warn,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
+                          ),
+                          if (store.pendingQueue.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            ...store.pendingQueue.take(3).map(
+                                  (op) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 3),
+                                    child: Text(
+                                      '• [${op.method}] ${op.label}',
+                                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace', color: MartenTheme.inkMuted),
+                                    ),
+                                  ),
+                                ),
                           ],
-                        ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Folder GDrive: 03_Pabrik_Pakan (${store.gdriveFolderId.substring(0, 12)}…)',
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: MartenTheme.forest),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _urlCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Alamat Server API (Cloud / LAN)',
+                              hintText: 'https://kpg.saprapor.com',
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: ActionChip(
+                              avatar: const Icon(Icons.public_rounded, size: 15, color: MartenTheme.forest),
+                              label: const Text('Gunakan Server Publik kpg.saprapor.com', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                              onPressed: () => setState(() => _urlCtrl.text = 'https://kpg.saprapor.com'),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _opCtrl,
+                            decoration: const InputDecoration(labelText: 'Nama Operator / Username (mis. Dion / Theo / Gabriel)'),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                    final ok = await store.syncWithServer();
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          ok
+                                              ? 'Sinkronisasi server & kirim antrean offline berhasil!'
+                                              : 'Mode Offline aktif — ${store.pendingQueue.length} data tetap aman di antrean.',
+                                        ),
+                                        backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.sync_rounded, size: 16),
+                                  label: Text(
+                                    store.pendingQueue.isEmpty ? 'Sync Server' : 'Kirim (${store.pendingQueue.length})',
+                                    style: const TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                    final msg = await store.triggerGoogleSheetsSyncViaServer();
+                                    messenger.showSnackBar(
+                                      SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.cloud_download_rounded, size: 16),
+                                  label: const Text('Sync 3 Sheets', style: TextStyle(fontSize: 12.5)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),
-                    const Text('Checklist Tugas 4W1H (Ketuk status untuk ubah)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                    const Text('Checklist Tugas 4W1H (Ketuk status atau ⋮)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
                     const SizedBox(height: 8),
                     ...store.tasks.map((t) {
                       final done = t.status == 'Selesai';
                       final proc = t.status == 'Proses';
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: Card(
+                        child: Container(
+                          decoration: MartenTheme.glassCardDecoration(),
                           child: ListTile(
+                            contentPadding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
                             onTap: () => store.cycleTaskStatus(t.id),
                             title: Text('#${t.taskNo} ${t.whatTask}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                             subtitle: Text('${t.phase} · PJ: ${t.whoPj} / ${t.whoExecutor} · Target: ${t.whenEnd}', style: const TextStyle(fontSize: 11.5)),
-                            trailing: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: done ? MartenTheme.okBg : (proc ? MartenTheme.warnBg : const Color(0xFFEDE9E0)),
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              child: Text(
-                                t.status,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: done ? MartenTheme.ok : (proc ? MartenTheme.warn : MartenTheme.inkMuted),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: done ? MartenTheme.okBg : (proc ? MartenTheme.warnBg : const Color(0xFFEDE9E0)),
+                                    borderRadius: BorderRadius.circular(99),
+                                  ),
+                                  child: Text(
+                                    t.status,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: done ? MartenTheme.ok : (proc ? MartenTheme.warn : MartenTheme.inkMuted),
+                                    ),
+                                  ),
                                 ),
-                              ),
+                                PopupMenuButton<String>(
+                                  icon: const Icon(Icons.more_vert_rounded, size: 19, color: MartenTheme.inkMuted),
+                                  onSelected: (action) {
+                                    if (action == 'cycle') store.cycleTaskStatus(t.id);
+                                    if (action == 'delete') store.deleteTask(t.id);
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'cycle',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.check_circle_outline_rounded, size: 18, color: MartenTheme.forest),
+                                          SizedBox(width: 8),
+                                          Text('Ubah Status', style: TextStyle(fontSize: 13)),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuDivider(),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                          SizedBox(width: 8),
+                                          Text('Hapus Tugas', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -476,7 +621,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'LIVING DOCUMENT STES · v1.2.0',
+                              'LIVING DOCUMENT STES · v1.7.0',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,

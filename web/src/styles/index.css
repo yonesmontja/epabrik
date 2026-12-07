@@ -1434,6 +1434,343 @@ tbody tr:hover {
   padding: 8px;
 }
 
+/* ========================================================================= */
+/* MODERN GLASSMORPHISM + ADMINLTE v4 EXECUTIVE AESTHETIC LAYER (v1.7.0)     */
+/* ========================================================================= */
+
+/* Ambient layered backdrop so frosted glass panels show genuine depth */
+body {
+  background-image:
+    radial-gradient(at 12% 8%, rgba(var(--accent-rgb), 0.10) 0px, transparent 48%),
+    radial-gradient(at 88% 12%, rgba(var(--amber-rgb), 0.11) 0px, transparent 44%),
+    radial-gradient(at 72% 88%, rgba(var(--accent-rgb), 0.08) 0px, transparent 48%);
+  background-attachment: fixed;
+}
+
+[data-theme='dark'] body {
+  background-image:
+    radial-gradient(at 15% 10%, rgba(var(--accent-rgb), 0.24) 0px, transparent 48%),
+    radial-gradient(at 88% 14%, rgba(var(--amber-rgb), 0.14) 0px, transparent 45%),
+    radial-gradient(at 60% 90%, rgba(16, 185, 129, 0.09) 0px, transparent 50%);
+}
+
+/* AdminLTE v4 Frosted Glass Topbar */
+.topbar {
+  background: var(--bg-surface-glass);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.12);
+  box-shadow: 0 4px 20px rgba(15, 23, 20, 0.05);
+}
+
+[data-theme='dark'] .topbar {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.32);
+}
+
+.desktop-collapse-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.desktop-collapse-btn:hover {
+  background: var(--brand-forest);
+  border-color: var(--brand-forest);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.topbar-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+}
+
+.topbar-user-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+}
+
+/* AdminLTE v4 Glass Sidebar + Ultra-Slim Scrollbar */
+.sidebar.sidebar-glass {
+  background: linear-gradient(
+    168deg,
+    rgba(var(--accent-rgb), 0.90) 0%,
+    rgba(var(--accent-rgb), 0.78) 55%,
+    rgba(12, 26, 21, 0.88) 100%
+  );
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border-right: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 6px 0 30px rgba(10, 22, 17, 0.18);
+}
+
+[data-theme='dark'] .sidebar.sidebar-glass {
+  background: linear-gradient(
+    168deg,
+    rgba(18, 30, 26, 0.88) 0%,
+    rgba(12, 20, 17, 0.92) 100%
+  );
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.sidebar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.sidebar-nav::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.42);
+}
+
+.sidebar.collapsed .sidebar-brand {
+  justify-content: center;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.nav-item {
+  position: relative;
+  border-radius: 12px;
+  transition: background 0.18s ease, transform 0.16s ease, box-shadow 0.18s ease;
+}
+
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.11));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 16px rgba(0, 0, 0, 0.14);
+}
+
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 22%;
+  bottom: 22%;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: var(--brand-amber-bright);
+}
+
+.sidebar.collapsed .nav-item.active::before {
+  display: none;
+}
+
+/* AdminLTE v4 Frosted Glass Cards & Small-Box KPIs */
+.card {
+  background: var(--bg-surface-glass);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid rgba(var(--accent-rgb), 0.11);
+  border-radius: 16px;
+  box-shadow: 0 8px 26px rgba(15, 32, 25, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+[data-theme='dark'] .card {
+  background: rgba(21, 31, 28, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.kpi-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface-glass);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(var(--accent-rgb), 0.12);
+  border-radius: 16px;
+  box-shadow: 0 8px 22px rgba(15, 32, 25, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.kpi-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3.5px;
+  background: linear-gradient(90deg, var(--brand-forest), var(--brand-amber-bright));
+  opacity: 0.9;
+}
+
+.kpi-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px rgba(15, 32, 25, 0.10);
+  border-color: rgba(var(--accent-rgb), 0.28);
+}
+
+[data-theme='dark'] .kpi-card {
+  background: rgba(21, 31, 28, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Polished Tables inside Glass Cards */
+.table-wrap {
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  scrollbar-width: thin;
+}
+
+.table-wrap thead th {
+  background: var(--bg-surface-subtle);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+/* Kebab (⋮) Row Action Menu */
+.kebab-wrap {
+  display: inline-flex;
+  justify-content: flex-end;
+  position: relative;
+}
+
+.kebab-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.kebab-btn:hover,
+.kebab-btn.active {
+  background: var(--brand-forest-soft);
+  border-color: rgba(var(--accent-rgb), 0.22);
+  color: var(--brand-forest);
+}
+
+[data-theme='dark'] .kebab-btn:hover,
+[data-theme='dark'] .kebab-btn.active {
+  color: #86efac;
+  background: rgba(134, 239, 172, 0.12);
+}
+
+.kebab-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 13px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 18px 42px rgba(10, 22, 17, 0.22), 0 2px 6px rgba(10, 22, 17, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: kebabFadeIn 0.12s ease-out;
+}
+
+[data-theme='dark'] .kebab-menu {
+  background: rgba(21, 31, 28, 0.96);
+  backdrop-filter: blur(18px);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.55);
+}
+
+@keyframes kebabFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kebab-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 6px;
+}
+
+.kebab-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.kebab-item:hover:not(:disabled) {
+  background: var(--brand-forest-soft);
+  color: var(--brand-forest);
+}
+
+[data-theme='dark'] .kebab-item:hover:not(:disabled) {
+  color: #86efac;
+  background: rgba(134, 239, 172, 0.12);
+}
+
+.kebab-item.danger {
+  color: var(--status-danger);
+}
+
+.kebab-item.danger:hover:not(:disabled) {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+}
+
+.kebab-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Responsive */
 @media (max-width: 1120px) {
   .kpi-grid {

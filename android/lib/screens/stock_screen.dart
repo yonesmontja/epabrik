@@ -7,8 +7,8 @@ class StockScreen extends StatelessWidget {
 
   const StockScreen({super.key, required this.store});
 
-  void _openReceiptSheet(BuildContext context) {
-    String selectedCode = 'JAGUNG';
+  void _openReceiptSheet(BuildContext context, {String? initialCode}) {
+    String selectedCode = initialCode ?? 'JAGUNG';
     final kgCtrl = TextEditingController(text: '1000');
     final supCtrl = TextEditingController(text: 'Albert / Labene (Jagung)');
 
@@ -17,7 +17,7 @@ class StockScreen extends StatelessWidget {
       isScrollControlled: true,
       backgroundColor: MartenTheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
@@ -26,11 +26,20 @@ class StockScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Catat Penerimaan Bahan Baku Masuk',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              Row(
+                children: [
+                  const Icon(Icons.inventory_2_rounded, color: MartenTheme.forest),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Catat Penerimaan Bahan Baku Masuk',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: selectedCode,
                 decoration: const InputDecoration(labelText: 'Bahan Baku'),
@@ -98,11 +107,20 @@ class StockScreen extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 86),
         children: [
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
-              color: MartenTheme.amberSoft,
-              borderRadius: BorderRadius.circular(14),
+              gradient: const LinearGradient(
+                colors: [Color(0xFFFEF3C7), Color(0xFFFFFBEB)],
+              ),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: MartenTheme.amber.withValues(alpha: 0.35)),
+              boxShadow: [
+                BoxShadow(
+                  color: MartenTheme.amber.withValues(alpha: 0.08),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -128,58 +146,95 @@ class StockScreen extends StatelessWidget {
           ...store.stocks.map((item) {
             final isCrit = item.status == 'Kritis';
             final isWarn = item.status == 'Pesan Ulang';
+            final accent = isCrit ? MartenTheme.danger : (isWarn ? MartenTheme.amber : MartenTheme.ok);
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Container(
+                decoration: MartenTheme.glassCardDecoration(),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(height: 3, color: accent),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 6, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(item.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: isCrit ? MartenTheme.dangerBg : (isWarn ? MartenTheme.warnBg : MartenTheme.okBg),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                            child: Text(
-                              item.status,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isCrit ? MartenTheme.danger : (isWarn ? MartenTheme.warn : MartenTheme.ok),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(item.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800)),
                               ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: isCrit ? MartenTheme.dangerBg : (isWarn ? MartenTheme.warnBg : MartenTheme.okBg),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  item.status,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: accent,
+                                  ),
+                                ),
+                              ),
+                              PopupMenuButton<String>(
+                                tooltip: 'Aksi Stok Bahan',
+                                icon: const Icon(Icons.more_vert_rounded, size: 20, color: MartenTheme.inkMuted),
+                                onSelected: (action) {
+                                  if (action == 'receive') {
+                                    _openReceiptSheet(context, initialCode: item.code);
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'receive',
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.add_box_rounded, size: 18, color: MartenTheme.forest),
+                                        SizedBox(width: 10),
+                                        Text('Catat Penerimaan Masuk', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 4),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '${item.currentKg.round()} kg (${(item.currentKg / 50).toStringAsFixed(1)} sak)',
+                                      style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w800, fontSize: 14),
+                                    ),
+                                    Text(
+                                      'Cakupan: ${item.coverageDays} hari',
+                                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.w700, color: MartenTheme.forest),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Titik pesan ulang: ${item.reorderPointKg} kg · Maks pakan: ${item.maxFeedSak50} sak @50kg · ${formatRupiah(item.pricePerKg)}/kg',
+                                  style: const TextStyle(fontSize: 11.5, color: MartenTheme.inkMuted),
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${item.currentKg.round()} kg (${(item.currentKg / 50).toStringAsFixed(1)} sak)',
-                            style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w800, fontSize: 14),
-                          ),
-                          Text(
-                            'Cakupan: ${item.coverageDays} hari',
-                            style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.w700, color: MartenTheme.forest),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Titik pesan ulang: ${item.reorderPointKg} kg · Maks pakan: ${item.maxFeedSak50} sak @50kg · ${formatRupiah(item.pricePerKg)}/kg',
-                        style: const TextStyle(fontSize: 11.5, color: MartenTheme.inkMuted),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             );

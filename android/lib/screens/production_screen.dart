@@ -19,7 +19,7 @@ class _ProductionScreenState extends State<ProductionScreen> {
       if (widget.store.pendingMixForProduction != null) {
         final mix = widget.store.pendingMixForProduction!;
         widget.store.pendingMixForProduction = null;
-        _openAddBatchSheet(prefill: {
+        _openBatchSheet(prefill: {
           'variant': mix.formula.name,
           'jagung': mix.items.firstWhere((i) => i.code == 'JAGUNG').kg,
           'dedak': mix.items.firstWhere((i) => i.code == 'DEDAK_CUSTOM').kg,
@@ -34,27 +34,122 @@ class _ProductionScreenState extends State<ProductionScreen> {
     });
   }
 
-  void _openAddBatchSheet({Map<String, dynamic>? prefill}) {
-    String variant = (prefill?['variant'] ?? 'Grower').toString();
-    String session = 'Pagi';
-    final jgCtrl = TextEditingController(text: '${prefill?['jagung'] ?? 40.0}');
-    final dkCtrl = TextEditingController(text: '${prefill?['dedak'] ?? 10.38}');
-    final ikCtrl = TextEditingController(text: '${prefill?['ikan'] ?? 19.05}');
-    final mnCtrl = TextEditingController(text: '${prefill?['min10'] ?? 0.71}');
-    final pgCtrl = TextEditingController(text: '${prefill?['pigmix'] ?? 0.35}');
-    final lgCtrl = TextEditingController(text: '${prefill?['ligno'] ?? 0.14}');
-    final sakCtrl = TextEditingController(text: '${prefill?['sak25'] ?? 2.8}');
-    final wgtCtrl = TextEditingController(text: '${prefill?['weighed'] ?? 70.0}');
-    final mDoughCtrl = TextEditingController(text: '28.0');
-    final mDryCtrl = TextEditingController(text: '10.8');
-    final noteCtrl = TextEditingController(text: prefill != null ? 'Dari Kalkulator Mixing (SOP Air Panas)' : '');
+  void _showLabelDialog(ProductionBatch b) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            const Icon(Icons.qr_code_2_rounded, color: MartenTheme.forest),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Label Karung · ${b.batchCode}',
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+        content: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF6FAF8),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: MartenTheme.forest.withValues(alpha: 0.25), width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'PAKAN BABI MARTEN — PT KPG NABIRE',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, letterSpacing: 0.6, color: MartenTheme.forest),
+              ),
+              const Divider(height: 16),
+              _LabelRow('Kode Batch', b.batchCode),
+              _LabelRow('Varian Pakan', 'Pakan Babi ${b.variant}'),
+              _LabelRow('Tanggal Produksi', '${b.prodDate} (${b.session})'),
+              _LabelRow('Baik Digunakan Sblm', b.expiryDate),
+              _LabelRow('Hasil & Yield', '${b.effectiveKg} kg (${b.outputSak25} sak) · ${b.yieldPct}%'),
+              _LabelRow('Kadar Air QC', '${b.moistureDryPct}% — ${b.qcStatus}'),
+              _LabelRow('Operator', b.operatorName),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmDeleteBatch(int idx, ProductionBatch b) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Hapus Batch Produksi?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        content: Text(
+          'Hapus data batch ${b.batchCode} (${b.prodDate} · ${b.effectiveKg} kg)? Aksi ini akan disinkronkan ke server.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: MartenTheme.danger),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await widget.store.deleteProductionBatch(idx);
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Batch ${b.batchCode} dihapus.'),
+                  backgroundColor: MartenTheme.danger,
+                ),
+              );
+            },
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openBatchSheet({Map<String, dynamic>? prefill, int? editIndex, ProductionBatch? editBatch}) {
+    final isEdit = editIndex != null && editBatch != null;
+    const validVariants = ['Grower', 'Starter', 'Finisher', 'Lapangan'];
+    const validSessions = ['Pagi', 'Siang', 'Malam'];
+
+    String rawVariant = (editBatch?.variant ?? prefill?['variant'] ?? 'Grower').toString();
+    String variant = validVariants.contains(rawVariant) ? rawVariant : 'Grower';
+    String rawSession = (editBatch?.session ?? 'Pagi').toString();
+    String session = validSessions.contains(rawSession) ? rawSession : 'Pagi';
+
+    final jgCtrl = TextEditingController(text: '${editBatch?.jagungKg ?? prefill?['jagung'] ?? 40.0}');
+    final dkCtrl = TextEditingController(text: '${editBatch?.dedakKg ?? prefill?['dedak'] ?? 10.38}');
+    final ikCtrl = TextEditingController(text: '${editBatch?.tepungIkanKg ?? prefill?['ikan'] ?? 19.05}');
+    final mnCtrl = TextEditingController(text: '${editBatch?.mineral10Kg ?? prefill?['min10'] ?? 0.71}');
+    final pgCtrl = TextEditingController(text: '${editBatch?.pigmixKg ?? prefill?['pigmix'] ?? 0.35}');
+    final lgCtrl = TextEditingController(text: '${editBatch?.lignobondKg ?? prefill?['ligno'] ?? 0.14}');
+    final sakCtrl = TextEditingController(text: '${editBatch?.outputSak25 ?? prefill?['sak25'] ?? 2.8}');
+    final wgtCtrl = TextEditingController(text: '${editBatch?.effectiveKg ?? prefill?['weighed'] ?? 70.0}');
+    final mDoughCtrl = TextEditingController(text: '${editBatch?.moistureDoughPct ?? 28.0}');
+    final mDryCtrl = TextEditingController(text: '${editBatch?.moistureDryPct ?? 10.8}');
+    final noteCtrl = TextEditingController(
+      text: editBatch?.notes ?? (prefill != null ? 'Dari Kalkulator Mixing (SOP Air Panas)' : ''),
+    );
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: MartenTheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
@@ -64,11 +159,33 @@ class _ProductionScreenState extends State<ProductionScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Input Log Produksi & QC Kadar Air',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                Row(
+                  children: [
+                    Icon(isEdit ? Icons.verified_user_rounded : Icons.factory_rounded, color: MartenTheme.forest),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isEdit ? 'Verifikasi & Edit ${editBatch.batchCode}' : 'Input Log Produksi & QC Kadar Air',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  ],
                 ),
-                const SizedBox(height: 12),
+                if (isEdit)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: MartenTheme.infoBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      'Mode Verifikasi Data (Dion / PJ): Koreksi input bahan, hasil timbang, atau kadar air — Yield & status QC dihitung ulang otomatis.',
+                      style: TextStyle(fontSize: 11.5, color: MartenTheme.info, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(
@@ -136,7 +253,7 @@ class _ProductionScreenState extends State<ProductionScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Catatan Lapangan')),
+                TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Catatan Lapangan / Verifikasi')),
                 const SizedBox(height: 14),
                 FilledButton(
                   style: FilledButton.styleFrom(
@@ -145,30 +262,56 @@ class _ProductionScreenState extends State<ProductionScreen> {
                   ),
                   onPressed: () async {
                     final messenger = ScaffoldMessenger.of(context);
-                    final err = await widget.store.addProductionBatch(
-                      variant: variant,
-                      session: session,
-                      jagungKg: double.tryParse(jgCtrl.text) ?? 0,
-                      dedakKg: double.tryParse(dkCtrl.text) ?? 0,
-                      ikanKg: double.tryParse(ikCtrl.text) ?? 0,
-                      min10Kg: double.tryParse(mnCtrl.text) ?? 0,
-                      pigmixKg: double.tryParse(pgCtrl.text) ?? 0,
-                      lignoKg: double.tryParse(lgCtrl.text) ?? 0,
-                      outputSak25: double.tryParse(sakCtrl.text) ?? 0,
-                      weighedKg: double.tryParse(wgtCtrl.text) ?? 0,
-                      moistureDough: double.tryParse(mDoughCtrl.text) ?? 28,
-                      moistureDry: double.tryParse(mDryCtrl.text) ?? 10.8,
-                      notes: noteCtrl.text,
-                    );
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    messenger.showSnackBar(
-                      SnackBar(
-                        content: Text(err ?? 'Batch produksi & QC tersimpan! Stok bahan otomatis berkurang.'),
-                        backgroundColor: err != null ? MartenTheme.danger : MartenTheme.forest,
-                      ),
-                    );
+                    if (isEdit) {
+                      await widget.store.updateProductionBatch(
+                        editIndex,
+                        variant: variant,
+                        session: session,
+                        jagungKg: double.tryParse(jgCtrl.text) ?? 0,
+                        dedakKg: double.tryParse(dkCtrl.text) ?? 0,
+                        ikanKg: double.tryParse(ikCtrl.text) ?? 0,
+                        min10Kg: double.tryParse(mnCtrl.text) ?? 0,
+                        pigmixKg: double.tryParse(pgCtrl.text) ?? 0,
+                        lignoKg: double.tryParse(lgCtrl.text) ?? 0,
+                        outputSak25: double.tryParse(sakCtrl.text) ?? 0,
+                        weighedKg: double.tryParse(wgtCtrl.text) ?? 0,
+                        moistureDough: double.tryParse(mDoughCtrl.text) ?? 28,
+                        moistureDry: double.tryParse(mDryCtrl.text) ?? 10.8,
+                        notes: noteCtrl.text,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text('Verifikasi & perubahan ${editBatch.batchCode} disimpan!'),
+                          backgroundColor: MartenTheme.ok,
+                        ),
+                      );
+                    } else {
+                      final err = await widget.store.addProductionBatch(
+                        variant: variant,
+                        session: session,
+                        jagungKg: double.tryParse(jgCtrl.text) ?? 0,
+                        dedakKg: double.tryParse(dkCtrl.text) ?? 0,
+                        ikanKg: double.tryParse(ikCtrl.text) ?? 0,
+                        min10Kg: double.tryParse(mnCtrl.text) ?? 0,
+                        pigmixKg: double.tryParse(pgCtrl.text) ?? 0,
+                        lignoKg: double.tryParse(lgCtrl.text) ?? 0,
+                        outputSak25: double.tryParse(sakCtrl.text) ?? 0,
+                        weighedKg: double.tryParse(wgtCtrl.text) ?? 0,
+                        moistureDough: double.tryParse(mDoughCtrl.text) ?? 28,
+                        moistureDry: double.tryParse(mDryCtrl.text) ?? 10.8,
+                        notes: noteCtrl.text,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: Text(err ?? 'Batch produksi & QC tersimpan! Stok bahan otomatis berkurang.'),
+                          backgroundColor: err != null ? MartenTheme.danger : MartenTheme.forest,
+                        ),
+                      );
+                    }
                   },
-                  child: const Text('Simpan Batch Produksi'),
+                  child: Text(isEdit ? 'Simpan Verifikasi & Perubahan' : 'Simpan Batch Produksi'),
                 ),
               ],
             ),
@@ -185,7 +328,7 @@ class _ProductionScreenState extends State<ProductionScreen> {
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: MartenTheme.forest,
         foregroundColor: Colors.white,
-        onPressed: () => _openAddBatchSheet(),
+        onPressed: () => _openBatchSheet(),
         icon: const Icon(Icons.add),
         label: const Text('Catat Batch'),
       ),
@@ -197,69 +340,177 @@ class _ProductionScreenState extends State<ProductionScreen> {
           final b = widget.store.batches[idx];
           final qcDanger = b.qcStatus.contains('DITOLAK');
           final qcWarn = b.qcStatus.contains('JEMUR');
-          return Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          final accentColor = qcDanger ? MartenTheme.danger : (qcWarn ? MartenTheme.amber : MartenTheme.ok);
+          return Container(
+            decoration: MartenTheme.glassCardDecoration(),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(height: 3, color: accentColor),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 6, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        b.batchCode,
-                        style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w800, fontSize: 13.5),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: qcDanger ? MartenTheme.dangerBg : (qcWarn ? MartenTheme.warnBg : MartenTheme.okBg),
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          b.qcStatus,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: qcDanger ? MartenTheme.danger : (qcWarn ? MartenTheme.warn : MartenTheme.ok),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              b.batchCode,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                                color: MartenTheme.forest,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: qcDanger ? MartenTheme.dangerBg : (qcWarn ? MartenTheme.warnBg : MartenTheme.okBg),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              b.qcStatus,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: accentColor,
+                              ),
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: 'Aksi Baris (Edit / Label / Hapus)',
+                            icon: const Icon(Icons.more_vert_rounded, size: 20, color: MartenTheme.inkMuted),
+                            onSelected: (action) {
+                              if (action == 'edit') {
+                                _openBatchSheet(editIndex: idx, editBatch: b);
+                              } else if (action == 'label') {
+                                _showLabelDialog(b);
+                              } else if (action == 'delete') {
+                                _confirmDeleteBatch(idx, b);
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(
+                                value: 'edit',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
+                                    SizedBox(width: 10),
+                                    Text('Edit & Verifikasi Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'label',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.qr_code_2_rounded, size: 18, color: MartenTheme.info),
+                                    SizedBox(width: 10),
+                                    Text('Lihat Label Karung', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                  ],
+                                ),
+                              ),
+                              PopupMenuDivider(),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                    SizedBox(width: 10),
+                                    Text('Hapus Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: MartenTheme.danger)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${b.prodDate} · ${b.session} · ${b.variant} · Exp ${b.expiryDate}',
+                              style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text('Input: ${b.totalInputKg} kg', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+                                Text(
+                                  'Hasil: ${b.effectiveKg} kg (${b.outputSak25} sak)',
+                                  style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700, fontSize: 12.5),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Yield: ${b.yieldPct}%',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                    color: b.yieldPct >= 98 ? MartenTheme.ok : MartenTheme.warn,
+                                  ),
+                                ),
+                                Text(
+                                  'Kadar Air: ${b.moistureDryPct}% (Adonan ${b.moistureDoughPct}%)',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                            if (b.notes.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(b.notes, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
+                            ],
+                          ],
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${b.prodDate} · ${b.session} · ${b.variant} · Exp ${b.expiryDate}',
-                    style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Input: ${b.totalInputKg} kg', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
-                      Text(
-                        'Hasil: ${b.effectiveKg} kg (${b.outputSak25} sak)',
-                        style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700, fontSize: 12.5),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Yield: ${b.yieldPct}%', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: b.yieldPct >= 98 ? MartenTheme.ok : MartenTheme.warn)),
-                      Text('Kadar Air: ${b.moistureDryPct}% (Adonan ${b.moistureDoughPct}%)', style: const TextStyle(fontSize: 12)),
-                    ],
-                  ),
-                  if (b.notes.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(b.notes, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _LabelRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _LabelRow(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 118,
+            child: Text(label, style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MartenTheme.ink),
+            ),
+          ),
+        ],
       ),
     );
   }

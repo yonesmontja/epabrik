@@ -11,8 +11,12 @@ import {
   Plus,
   ShoppingCart,
   Image as ImageIcon,
+  Edit3,
+  Trash2,
+  Clock,
 } from 'lucide-react';
 import { apiRequest, formatRp } from '../api/client';
+import RowActionMenu from '../components/RowActionMenu';
 
 const SOP_STEPS = [
   {
@@ -41,7 +45,7 @@ const SOP_STEPS = [
   },
 ];
 
-export default function MesinK3Page({ onEmergencyChange, onNotify }) {
+export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }) {
   const [data, setData] = useState(null);
   const [catalog, setCatalog] = useState(null);
   const [pmData, setPmData] = useState({ summary: { total: 0, overdue: 0, due_soon: 0 }, items: [] });
@@ -56,7 +60,12 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
 
   // Modals
   const [showOutageModal, setShowOutageModal] = useState(false);
+  const [editingOutageId, setEditingOutageId] = useState(null);
   const [showIncidentModal, setShowIncidentModal] = useState(false);
+  const [editingMachine, setEditingMachine] = useState(null);
+
+  const canManage = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
+  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   const [outageForm, setOutageForm] = useState({
     outage_date: new Date().toISOString().slice(0, 10),
@@ -185,9 +194,63 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
   async function submitOutage(e) {
     e.preventDefault();
     try {
-      await apiRequest('/pln-outages', { method: 'POST', body: outageForm });
-      onNotify?.('Log pemadaman PLN tercatat dan analisis genset diperbarui.');
+      if (editingOutageId) {
+        await apiRequest(`/pln-outages/${editingOutageId}`, { method: 'PATCH', body: outageForm });
+        onNotify?.('Log pemadaman PLN diperbarui & analisis genset disesuaikan.');
+      } else {
+        await apiRequest('/pln-outages', { method: 'POST', body: outageForm });
+        onNotify?.('Log pemadaman PLN tercatat dan analisis genset diperbarui.');
+      }
       setShowOutageModal(false);
+      setEditingOutageId(null);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  function openEditOutage(o) {
+    setEditingOutageId(o.id);
+    setOutageForm({
+      outage_date: o.outage_date || new Date().toISOString().slice(0, 10),
+      start_time: o.start_time || '11:00',
+      end_time: o.end_time || '12:30',
+      duration_minutes: o.duration_minutes || 60,
+      affected_machines: o.affected_machines || '',
+      notes: o.notes || '',
+    });
+    setShowOutageModal(true);
+  }
+
+  async function deleteOutage(o) {
+    if (!window.confirm(`Hapus log padam PLN tanggal ${o.outage_date} (${o.duration_minutes} menit)?`)) return;
+    try {
+      await apiRequest(`/pln-outages/${o.id}`, { method: 'DELETE' });
+      onNotify?.('Log padam PLN dihapus.');
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function submitEditMachine(e) {
+    e.preventDefault();
+    if (!editingMachine) return;
+    try {
+      await apiRequest(`/machines/${editingMachine.id}`, {
+        method: 'PATCH',
+        body: {
+          status: editingMachine.status,
+          phase_assignment: editingMachine.phase_assignment,
+          schedule_slot: editingMachine.schedule_slot,
+          measured_amp_start: editingMachine.measured_amp_start === '' ? null : Number(editingMachine.measured_amp_start),
+          measured_amp_idle: editingMachine.measured_amp_idle === '' ? null : Number(editingMachine.measured_amp_idle),
+          measured_amp_load: editingMachine.measured_amp_load === '' ? null : Number(editingMachine.measured_amp_load),
+          notes: editingMachine.notes,
+        },
+      });
+      onNotify?.(`Status & parameter mesin ${editingMachine.code} diperbarui!`);
+      setEditingMachine(null);
       load();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -214,6 +277,17 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
     try {
       await apiRequest(`/safety-incidents/${id}`, { method: 'PATCH', body: { status: 'Selesai' } });
       onNotify?.('Insiden K3 ditandai Selesai.');
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function deleteIncident(inc) {
+    if (!window.confirm(`Hapus catatan insiden K3 tanggal ${inc.incident_date} (${inc.area})?`)) return;
+    try {
+      await apiRequest(`/safety-incidents/${inc.id}`, { method: 'DELETE' });
+      onNotify?.('Catatan insiden K3 dihapus.');
       load();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -356,15 +430,21 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                           Due: {item.next_due_date || '—'}
                         </div>
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => handleLogPmHours(item, 4)}>
-                            +4 Jam
-                          </button>
-                          <button type="button" className="btn btn-primary btn-sm" onClick={() => handleCompletePm(item)}>
-                            <CheckCircle2 size={13} /> Selesai Servis
-                          </button>
-                        </div>
+                      <td className="text-right">
+                        <RowActionMenu
+                          items={[
+                            {
+                              label: '+4 Jam Operasi',
+                              icon: <Clock size={14} />,
+                              onClick: () => handleLogPmHours(item, 4),
+                            },
+                            {
+                              label: 'Tandai Selesai Servis',
+                              icon: <CheckCircle2 size={14} />,
+                              onClick: () => handleCompletePm(item),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
@@ -383,7 +463,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                 <Wrench size={17} color="#173b2d" /> Daftar Mesin Pabrik MARTEN & Jadwal Giliran PLN
               </h2>
               <p className="card-desc">
-                Pada daya 7.700 VA hanya 1 motor besar boleh menyala sekaligus (LET180B prioritas). Klik foto mesin untuk memperbesar brosur teknis.
+                Pada daya 7.700 VA hanya 1 motor besar boleh menyala sekaligus (LET180B prioritas). Klik <strong>⋮</strong> di ujung kanan untuk mengubah status/arus mesin atau perbesar brosur teknis.
               </p>
             </div>
           </div>
@@ -397,6 +477,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                   <th>Operator Diizinkan</th>
                   <th>Jadwal Giliran</th>
                   <th>Status</th>
+                  <th className="text-right" style={{ width: 52 }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -429,6 +510,38 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                       <span className={`badge ${m.status === 'Aktif' ? 'badge-ok' : m.status.includes('Perhatian') ? 'badge-danger' : 'badge-warn'}`}>
                         {m.status}
                       </span>
+                    </td>
+                    <td className="text-right">
+                      <RowActionMenu
+                        items={[
+                          {
+                            label: 'Edit Status & Parameter',
+                            icon: <Edit3 size={14} />,
+                            onClick: () =>
+                              setEditingMachine({
+                                id: m.id,
+                                code: m.code,
+                                name: m.name,
+                                status: m.status || 'Aktif',
+                                phase_assignment: m.phase_assignment || '',
+                                schedule_slot: m.schedule_slot || '',
+                                measured_amp_start: m.measured_amp_start ?? '',
+                                measured_amp_idle: m.measured_amp_idle ?? '',
+                                measured_amp_load: m.measured_amp_load ?? '',
+                                notes: m.notes || '',
+                              }),
+                          },
+                          ...(m.image_path
+                            ? [
+                                {
+                                  label: 'Perbesar Foto / Brosur',
+                                  icon: <ImageIcon size={14} />,
+                                  onClick: () => setLightboxImg({ src: m.image_path, title: m.name }),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -644,6 +757,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                   <th className="text-right">Durasi</th>
                   <th>Mesin Terhenti</th>
                   <th>Catatan & Pelapor</th>
+                  <th className="text-right" style={{ width: 52 }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -654,6 +768,32 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                     <td className="text-right mono"><strong>{o.duration_minutes} menit</strong></td>
                     <td>{o.affected_machines}</td>
                     <td>{o.notes} <span style={{ color: 'var(--ink-muted)' }}>({o.reported_by})</span></td>
+                    <td className="text-right">
+                      <RowActionMenu
+                        items={[
+                          ...(canManage
+                            ? [
+                                {
+                                  label: 'Edit Log Padam',
+                                  icon: <Edit3 size={14} />,
+                                  onClick: () => openEditOutage(o),
+                                },
+                              ]
+                            : []),
+                          ...(canDelete
+                            ? [
+                                { divider: true },
+                                {
+                                  label: 'Hapus Log Padam',
+                                  icon: <Trash2 size={14} />,
+                                  danger: true,
+                                  onClick: () => deleteOutage(o),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -676,7 +816,7 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                   <th>Deskripsi & Tindakan</th>
                   <th>Eskalasi</th>
                   <th>Status</th>
-                  <th></th>
+                  <th className="text-right" style={{ width: 52 }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -699,12 +839,31 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
                     <td>
                       <span className={`badge ${inc.status === 'Selesai' ? 'badge-ok' : 'badge-danger'}`}>{inc.status}</span>
                     </td>
-                    <td>
-                      {inc.status !== 'Selesai' && (
-                        <button className="btn btn-outline btn-sm" onClick={() => resolveIncident(inc.id)}>
-                          <CheckCircle2 size={13} /> Selesai
-                        </button>
-                      )}
+                    <td className="text-right">
+                      <RowActionMenu
+                        items={[
+                          ...(inc.status !== 'Selesai' && canManage
+                            ? [
+                                {
+                                  label: 'Tandai Selesai',
+                                  icon: <CheckCircle2 size={14} />,
+                                  onClick: () => resolveIncident(inc.id),
+                                },
+                              ]
+                            : []),
+                          ...(canDelete
+                            ? [
+                                ...(inc.status !== 'Selesai' && canManage ? [{ divider: true }] : []),
+                                {
+                                  label: 'Hapus Insiden',
+                                  icon: <Trash2 size={14} />,
+                                  danger: true,
+                                  onClick: () => deleteIncident(inc),
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -714,13 +873,69 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
         </div>
       )}
 
+      {/* Edit Machine Modal */}
+      {editingMachine && (
+        <div className="modal-backdrop" onClick={() => setEditingMachine(null)}>
+          <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={submitEditMachine}>
+            <div className="modal-header">
+              <h3 className="card-title">Edit Status & Parameter — {editingMachine.code}</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditingMachine(null)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginBottom: 4 }}>
+                Mesin: <strong>{editingMachine.name}</strong>
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Status Mesin</label>
+                  <select value={editingMachine.status} onChange={(e) => setEditingMachine({ ...editingMachine, status: e.target.value })}>
+                    <option value="Aktif">Aktif</option>
+                    <option value="Perhatian (Servis)">Perhatian (Servis)</option>
+                    <option value="Standby">Standby</option>
+                    <option value="Nonaktif / Rusak">Nonaktif / Rusak</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Alokasi Fasa</label>
+                  <input value={editingMachine.phase_assignment} onChange={(e) => setEditingMachine({ ...editingMachine, phase_assignment: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Arus Start (A)</label>
+                  <input type="number" step="0.1" value={editingMachine.measured_amp_start} onChange={(e) => setEditingMachine({ ...editingMachine, measured_amp_start: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Arus Kosong (A)</label>
+                  <input type="number" step="0.1" value={editingMachine.measured_amp_idle} onChange={(e) => setEditingMachine({ ...editingMachine, measured_amp_idle: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Arus Beban (A)</label>
+                  <input type="number" step="0.1" value={editingMachine.measured_amp_load} onChange={(e) => setEditingMachine({ ...editingMachine, measured_amp_load: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Jadwal Giliran PLN</label>
+                  <input value={editingMachine.schedule_slot} onChange={(e) => setEditingMachine({ ...editingMachine, schedule_slot: e.target.value })} />
+                </div>
+              </div>
+              <div className="field">
+                <label>Catatan Teknis & Verifikasi</label>
+                <textarea rows="3" value={editingMachine.notes} onChange={(e) => setEditingMachine({ ...editingMachine, notes: e.target.value })} />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setEditingMachine(null)}>Batal</button>
+              <button type="submit" className="btn btn-primary">Simpan Perubahan Mesin</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* PLN Outage Modal */}
       {showOutageModal && (
-        <div className="modal-backdrop" onClick={() => setShowOutageModal(false)}>
+        <div className="modal-backdrop" onClick={() => { setShowOutageModal(false); setEditingOutageId(null); }}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={submitOutage}>
             <div className="modal-header">
-              <h3 className="card-title">Catat Pemadaman PLN / MCB Trip</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowOutageModal(false)}>✕</button>
+              <h3 className="card-title">{editingOutageId ? 'Edit Log Pemadaman PLN' : 'Catat Pemadaman PLN / MCB Trip'}</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowOutageModal(false); setEditingOutageId(null); }}>✕</button>
             </div>
             <div className="modal-body">
               <div className="form-grid">
@@ -733,8 +948,8 @@ export default function MesinK3Page({ onEmergencyChange, onNotify }) {
               <div className="field"><label>Catatan</label><input value={outageForm.notes} onChange={(e) => setOutageForm({ ...outageForm, notes: e.target.value })} /></div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-outline" onClick={() => setShowOutageModal(false)}>Batal</button>
-              <button type="submit" className="btn btn-primary">Simpan Log PLN</button>
+              <button type="button" className="btn btn-outline" onClick={() => { setShowOutageModal(false); setEditingOutageId(null); }}>Batal</button>
+              <button type="submit" className="btn btn-primary">{editingOutageId ? 'Simpan Perubahan' : 'Simpan Log PLN'}</button>
             </div>
           </form>
         </div>

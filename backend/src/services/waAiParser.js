@@ -294,10 +294,15 @@ function runDomainHeuristicParser(db, messages, mediaFiles = []) {
     let matchedAny = false;
 
     // 1. PRODUCTION REPORT DETECTION
-    // Matches: "Produksi hari ini karung 25 ada 6 sak 15 kilo dan giling jagung dapat 7 karung ... Total Karung 25 ada 72 sak Karung 50 ada 51 sak"
+    // Matches: "Produksi hari ini karung 25 ada 6 sak 15 kilo..." — avoid pure corn-grinding reports with 0 pelleted feed output!
+    const hasPelletOutputHint =
+      /(karung\s*25|sak\s*25|karung\s*50|sak\s*50|cetak\s*pelet|hasil\s*pelet|batch\s*(grower|starter|finisher)|\d+\s*(sak|karung)\s*(pakan|grower|starter|finisher|@?\s*(25|50)\s*kg))/i.test(low);
+    const isPureCornGrinding =
+      /(penggilingan\s*jagung|giling\s*jagung)/i.test(low) && !hasPelletOutputHint;
     const isProduction =
-      /(produksi\s*(hari\s*ini|pagi|siang|malam|pakan)?|cetak\s*pelet|hasil\s*produksi|batch\s*(grower|starter|finisher))/i.test(low) ||
-      (/(karung\s*25|sak\s*25)/i.test(low) && /(giling|cetak|pelet|produksi|kilo|kg)/i.test(low));
+      !isPureCornGrinding &&
+      (/(produksi\s*(hari\s*ini|pagi|siang|malam|pakan)?|cetak\s*pelet|hasil\s*produksi|batch\s*(grower|starter|finisher))/i.test(low) ||
+        (/(karung\s*25|sak\s*25)/i.test(low) && /(giling|cetak|pelet|produksi|kilo|kg)/i.test(low)));
 
     if (isProduction) {
       matchedAny = true;

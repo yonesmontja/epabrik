@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Download, CheckCircle2, AlertTriangle, Trash2, Printer } from 'lucide-react';
+import { Plus, Download, CheckCircle2, AlertTriangle, Trash2, Printer, Edit3 } from 'lucide-react';
 import { apiRequest, formatNum } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
+import RowActionMenu from '../components/RowActionMenu';
 
 const EMPTY_FORM = {
   prod_date: new Date().toISOString().slice(0, 10),
@@ -32,9 +33,13 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   const [data, setData] = useState({ stats: null, logs: [] });
   const [filterVariant, setFilterVariant] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
+  const [editingRow, setEditingRow] = useState(null);
   const [printBatch, setPrintBatch] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
   const [saving, setSaving] = useState(false);
+
+  const canVerifyEdit = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
+  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   async function load(variant = filterVariant) {
     try {
@@ -51,6 +56,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
 
   useEffect(() => {
     if (prefillBatch) {
+      setEditingRow(null);
       setForm({
         ...EMPTY_FORM,
         ...prefillBatch,
@@ -61,6 +67,41 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
       onClearPrefill?.();
     }
   }, [prefillBatch]);
+
+  function openNewModal() {
+    setEditingRow(null);
+    setForm({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
+    setShowModal(true);
+  }
+
+  function openEditModal(row) {
+    setEditingRow(row);
+    setForm({
+      prod_date: row.prod_date || EMPTY_FORM.prod_date,
+      session: row.session || 'Pagi',
+      variant: row.variant || 'Grower',
+      jagung_kg: row.jagung_kg ?? 0,
+      dedak_kg: row.dedak_kg ?? 0,
+      tepung_ikan_kg: row.tepung_ikan_kg ?? 0,
+      mineral10_kg: row.mineral10_kg ?? 0,
+      pigmix_kg: row.pigmix_kg ?? 0,
+      lignobond_kg: row.lignobond_kg ?? 0,
+      output_sak25: row.output_sak25 ?? 0,
+      output_sak50: row.output_sak50 ?? 0,
+      weighed_kg: row.weighed_kg ?? '',
+      inhouse_sak25: row.inhouse_sak25 ?? 0,
+      sold_sak25: row.sold_sak25 ?? 0,
+      sample_sak25: row.sample_sak25 ?? 0,
+      moisture_dough_pct: row.moisture_dough_pct ?? 28.0,
+      moisture_dry_pct: row.moisture_dry_pct ?? 10.8,
+      water_temp_c: row.water_temp_c ?? 90,
+      water_liters: row.water_liters ?? 11.2,
+      conditioning_min: row.conditioning_min ?? 18,
+      operator_name: row.operator_name || currentUser?.full_name || 'Gabriel',
+      notes: row.notes || '',
+    });
+    setShowModal(true);
+  }
 
   const liveInputKg =
     Number(form.jagung_kg || 0) +
@@ -81,9 +122,17 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await apiRequest('/production', { method: 'POST', body: form });
-      onNotify?.(`Batch ${res.log.batch_code} tersimpan! Yield ${res.log.yield_pct}% · QC: ${res.log.qc_status}`);
+      if (editingRow) {
+        const res = await apiRequest(`/production/${editingRow.id}`, { method: 'PATCH', body: form });
+        onNotify?.(
+          `Batch ${res.log.batch_code} diverifikasi & diperbarui! Yield ${res.log.yield_pct}% · QC: ${res.log.qc_status}`
+        );
+      } else {
+        const res = await apiRequest('/production', { method: 'POST', body: form });
+        onNotify?.(`Batch ${res.log.batch_code} tersimpan! Yield ${res.log.yield_pct}% · QC: ${res.log.qc_status}`);
+      }
       setShowModal(false);
+      setEditingRow(null);
       load();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -137,14 +186,14 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
           <div>
             <h2 className="card-title">Log Produksi Harian, Batch Karung & QC Kadar Air</h2>
             <p className="card-desc">
-              Setiap batch otomatis menghitung yield, kepatuhan terhadap formula aktif (±1,5 poin), tanggal kadaluarsa (+90 hari), dan status QC kadar air (target 10–11%, tolak &gt;14%).
+              Setiap batch otomatis menghitung yield, kepatuhan formula (±1,5 poin), kadaluarsa (+90 hari), & QC kadar air. Klik <strong>⋮</strong> di pojok kanan baris untuk <strong>Edit & Verifikasi</strong> (Dion / PJ / Supervisor), <strong>Cetak Label</strong>, atau <strong>Hapus</strong>.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <select
               value={filterVariant}
               onChange={(e) => setFilterVariant(e.target.value)}
-              style={{ padding: '7px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: 13 }}
+              style={{ padding: '7px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', fontSize: 13, background: 'var(--bg-input)', color: 'var(--ink-primary)' }}
             >
               <option value="ALL">Semua Varian</option>
               <option value="Starter">Starter</option>
@@ -156,7 +205,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
             <a className="btn btn-outline btn-sm" href="/api/production/export.csv" download>
               <Download size={14} /> Ekspor CSV
             </a>
-            <button id="btn-add-batch" className="btn btn-primary btn-sm" onClick={() => setShowModal(true)}>
+            <button id="btn-add-batch" className="btn btn-primary btn-sm" onClick={openNewModal}>
               <Plus size={15} /> Catat Batch Baru
             </button>
           </div>
@@ -174,7 +223,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                 <th className="text-right">Kadar Air</th>
                 <th>QC & Formula</th>
                 <th>Operator & Catatan</th>
-                <th></th>
+                <th style={{ width: 48, textAlign: 'right' }}>Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -237,20 +286,31 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                     <div style={{ fontWeight: 600, fontSize: 12.5 }}>{row.operator_name}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => setPrintBatch(row)}
-                        title="Cetak Label Karung (Batch + Exp +90 hari)"
-                      >
-                        <Printer size={13} /> Label
-                      </button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(row.id, row.batch_code)} title="Hapus log">
-                        <Trash2 size={14} color="#b43627" />
-                      </button>
-                    </div>
+                  <td style={{ textAlign: 'right' }}>
+                    <RowActionMenu
+                      label={`Aksi batch ${row.batch_code}`}
+                      items={[
+                        {
+                          label: 'Edit & Verifikasi',
+                          icon: Edit3,
+                          hidden: !canVerifyEdit,
+                          onClick: () => openEditModal(row),
+                        },
+                        {
+                          label: 'Cetak Label Karung',
+                          icon: Printer,
+                          onClick: () => setPrintBatch(row),
+                        },
+                        {
+                          label: 'Hapus Batch',
+                          icon: Trash2,
+                          danger: true,
+                          divider: true,
+                          hidden: !canDelete,
+                          onClick: () => handleDelete(row.id, row.batch_code),
+                        },
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}
@@ -263,13 +323,15 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
         <PrintDocumentsModal mode="label" record={printBatch} onClose={() => setPrintBatch(null)} />
       )}
 
-      {/* Add Batch Modal */}
+      {/* Add / Edit & Verify Batch Modal */}
       {showModal && (
         <div className="modal-backdrop" onClick={() => setShowModal(false)}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
             <div className="modal-header">
               <div>
-                <h3 className="card-title">Catat Batch Produksi & QC Kadar Air</h3>
+                <h3 className="card-title">
+                  {editingRow ? `Edit & Verifikasi Batch ${editingRow.batch_code}` : 'Catat Batch Produksi & QC Kadar Air'}
+                </h3>
                 <p className="card-desc">Total input: <strong className="mono">{liveInputKg.toFixed(2)} kg</strong> · Estimasi Yield: <strong className="mono">{liveYieldPct}%</strong></p>
               </div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowModal(false)}>✕</button>

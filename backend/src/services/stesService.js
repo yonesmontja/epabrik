@@ -56,6 +56,13 @@ function ensureDefaultStesRevisions(db) {
       'Transformasi modul Pemberdayaan SDM menjadi sistem dinamis penuh (30 tabel SQLite): staf dapat ditambah, diubah, dihapus, dan dipetakan fungsi/perannya (RACI) tanpa penetapan statis; dilengkapi Kalender Kerja bulanan interaktif, Gantt Chart program SDM/TDU, Log Book harian dengan verifikasi supervisor, serta sistem Test dan Ukur (TDU) berbobot otomatis (30% Teori + 50% Praktik + 20% Sikap) yang tersinkronisasi ke matriks kompetensi.',
       'Tim Rekayasa & Riset STES PT KPG',
     ],
+    [
+      'v1.7.0',
+      'ALL',
+      'UI Modern Glass + AdminLTE v4 (Web & Android), Menu Aksi ⋮ Verifikasi/Edit/Hapus di Semua Modul, & Akses Publik Cloudflare Tunnel',
+      'Penerbitan akses publik aman via Cloudflare Tunnel (https://kpg.saprapor.com/), penambahan hak verifikasi & edit baris data (Log Produksi & QC, Gudang/Bahan Baku, Penjualan/PR, Mesin/PLN/K3, 4W1H, & SDM) oleh Dion/PJ melalui menu titik tiga (⋮) terpadu di Web & Android, filter cerdas AI WhatsApp agar laporan penggilingan jagung tidak menghasilkan baris batch 0 kg, perbaikan tombol collapsible tunggal di top bar, serta peremajaan antarmuka modern bergaya Glassmorphism + AdminLTE v4.',
+      'Tim Rekayasa & Riset STES PT KPG',
+    ],
   ];
 
   const existingVersions = new Set(

@@ -126,5 +126,32 @@ void main() {
     expect(store.pendingQueue[2].path, '/api/pln-outages');
     expect(store.pendingQueue[3].method, 'PATCH');
   });
+
+  test('MartenStore supports Dion verification edit and delete of production batches', () async {
+    final store = MartenStore();
+    final initialLen = store.batches.length;
+    await store.updateProductionBatch(
+      0,
+      variant: 'Grower',
+      session: 'Pagi',
+      jagungKg: 40,
+      dedakKg: 10,
+      ikanKg: 19,
+      min10Kg: 0.7,
+      pigmixKg: 0.35,
+      lignoKg: 0.14,
+      outputSak25: 2.8,
+      weighedKg: 70,
+      moistureDough: 28,
+      moistureDry: 10.6,
+      notes: 'Diverifikasi Dion',
+    );
+    expect(store.batches.first.effectiveKg, 70.0);
+    expect(store.batches.first.notes, 'Diverifikasi Dion');
+    expect(store.batches.first.qcStatus, 'LOLOS (≤12%)');
+
+    await store.deleteProductionBatch(0);
+    expect(store.batches.length, initialLen - 1);
+  });
 }
 

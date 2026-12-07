@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import RowActionMenu from '../components/RowActionMenu';
 
 const SKILL_DOMAINS = [
   { key: 'skill_formulasi', avgKey: 'formulasi', label: 'Formulasi & Nutrisi' },
@@ -780,7 +781,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <th>Level Peran (RACI)</th>
                     <th>Uraian Tanggung Jawab</th>
                     <th>KPI Utama</th>
-                    <th style={{ width: 110 }}>Aksi</th>
+                    <th className="text-right" style={{ width: 52 }}>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -795,15 +796,23 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                       </td>
                       <td style={{ fontSize: '0.83rem' }}>{m.responsibility}</td>
                       <td style={{ fontSize: '0.82rem' }}>{m.primary_kpi || '-'}</td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => setRoleModal({ ...m })}>
-                            <Edit3 size={13} />
-                          </button>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => handleDeleteRoleMapping(m.id)}>
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
+                      <td className="text-right">
+                        <RowActionMenu
+                          items={[
+                            {
+                              label: 'Edit Pemetaan Peran',
+                              icon: <Edit3 size={14} />,
+                              onClick: () => setRoleModal({ ...m }),
+                            },
+                            { divider: true },
+                            {
+                              label: 'Hapus Pemetaan',
+                              icon: <Trash2 size={14} />,
+                              danger: true,
+                              onClick: () => handleDeleteRoleMapping(m.id),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -867,7 +876,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   <th>Skor Akhir &amp; Grade</th>
                   <th>Target vs Aktual</th>
                   <th>Tindak Lanjut</th>
-                  <th style={{ width: 95 }}>Aksi</th>
+                  <th className="text-right" style={{ width: 52 }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -902,15 +911,23 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                       <div>{x.feedback_notes}</div>
                       {x.follow_up_plan && <div className="muted" style={{ marginTop: 2 }}>→ {x.follow_up_plan}</div>}
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setTduModal({ ...x, sync_to_profile: false })}>
-                          <Edit3 size={13} />
-                        </button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => handleDeleteTdu(x.id)}>
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
+                    <td className="text-right">
+                      <RowActionMenu
+                        items={[
+                          {
+                            label: 'Edit Evaluasi TDU',
+                            icon: <Edit3 size={14} />,
+                            onClick: () => setTduModal({ ...x, sync_to_profile: false }),
+                          },
+                          { divider: true },
+                          {
+                            label: 'Hapus Evaluasi',
+                            icon: <Trash2 size={14} />,
+                            danger: true,
+                            onClick: () => handleDeleteTdu(x.id),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -1074,7 +1091,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                     <th>Staf Ditugaskan</th>
                     <th>Shift</th>
                     <th>Status</th>
-                    <th style={{ width: 110 }}>Aksi</th>
+                    <th className="text-right" style={{ width: 52 }}>Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1105,15 +1122,28 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                           {ev.status}
                         </button>
                       </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => setCalModal({ ...ev })}>
-                            <Edit3 size={13} />
-                          </button>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => handleDeleteCalendar(ev.id)}>
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
+                      <td className="text-right">
+                        <RowActionMenu
+                          items={[
+                            {
+                              label: 'Edit Agenda',
+                              icon: <Edit3 size={14} />,
+                              onClick: () => setCalModal({ ...ev }),
+                            },
+                            {
+                              label: 'Ubah Status Agenda',
+                              icon: <CheckCircle2 size={14} />,
+                              onClick: () => handleCycleCalendarStatus(ev),
+                            },
+                            { divider: true },
+                            {
+                              label: 'Hapus Agenda',
+                              icon: <Trash2 size={14} />,
+                              danger: true,
+                              onClick: () => handleDeleteCalendar(ev.id),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -1287,13 +1317,23 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => setGanttModal({ ...g })}>
-                        <Edit3 size={13} />
-                      </button>
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => handleDeleteGantt(g.id)}>
-                        <Trash2 size={13} />
-                      </button>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <RowActionMenu
+                        items={[
+                          {
+                            label: 'Edit Program Gantt',
+                            icon: <Edit3 size={14} />,
+                            onClick: () => setGanttModal({ ...g }),
+                          },
+                          { divider: true },
+                          {
+                            label: 'Hapus Program',
+                            icon: <Trash2 size={14} />,
+                            danger: true,
+                            onClick: () => handleDeleteGantt(g.id),
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
                 );
@@ -1358,7 +1398,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   <th>Kendala / Catatan</th>
                   <th>Rating</th>
                   <th>Paraf Supervisor</th>
-                  <th style={{ width: 105 }}>Aksi</th>
+                  <th className="text-right" style={{ width: 52 }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -1388,20 +1428,35 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                       {l.supervisor_signoff ? (
                         <span className="badge badge-ok">{l.supervisor_signoff}</span>
                       ) : (
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => handleApproveLogbook(l)}>
-                          <CheckCircle2 size={13} /> Paraf
-                        </button>
+                        <span className="badge badge-warn">Menunggu Paraf</span>
                       )}
                     </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setLbModal({ ...l })}>
-                          <Edit3 size={13} />
-                        </button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => handleDeleteLogbook(l.id)}>
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
+                    <td className="text-right">
+                      <RowActionMenu
+                        items={[
+                          ...(!l.supervisor_signoff
+                            ? [
+                                {
+                                  label: 'Paraf & Verifikasi Supervisor',
+                                  icon: <CheckCircle2 size={14} />,
+                                  onClick: () => handleApproveLogbook(l),
+                                },
+                              ]
+                            : []),
+                          {
+                            label: 'Edit Log Book',
+                            icon: <Edit3 size={14} />,
+                            onClick: () => setLbModal({ ...l }),
+                          },
+                          { divider: true },
+                          {
+                            label: 'Hapus Log Book',
+                            icon: <Trash2 size={14} />,
+                            danger: true,
+                            onClick: () => handleDeleteLogbook(l.id),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}

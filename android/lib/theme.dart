@@ -1,22 +1,48 @@
 import 'package:material_ui/material_ui.dart';
 
 class MartenTheme {
-  static const Color forest = Color(0xFF173B2D);
-  static const Color forestMid = Color(0xFF235742);
-  static const Color forestSoft = Color(0xFFE7F0EB);
-  static const Color amber = Color(0xFFC67A19);
-  static const Color amberSoft = Color(0xFFFDF3E2);
-  static const Color canvas = Color(0xFFF5F2EB);
+  // Modern Glass + AdminLTE v4 Executive Palette
+  static const Color forestDeep = Color(0xFF0E261E);
+  static const Color forest = Color(0xFF143A2C);
+  static const Color forestMid = Color(0xFF1F5440);
+  static const Color forestSoft = Color(0xFFE2F2EC);
+  static const Color amber = Color(0xFFD97706);
+  static const Color amberSoft = Color(0xFFFEF3C7);
+  static const Color canvas = Color(0xFFEEF3F1);
+  static const Color canvasBottom = Color(0xFFF6F4EE);
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color border = Color(0xFFE5DFD3);
-  static const Color ink = Color(0xFF1A241F);
-  static const Color inkMuted = Color(0xFF64736C);
-  static const Color ok = Color(0xFF1F6F4A);
-  static const Color okBg = Color(0xFFE6F4EC);
-  static const Color warn = Color(0xFFB4690E);
-  static const Color warnBg = Color(0xFFFEF4E1);
-  static const Color danger = Color(0xFFB43627);
-  static const Color dangerBg = Color(0xFFFDECE9);
+  static const Color glassSurface = Color(0xDDFFFFFF);
+  static const Color border = Color(0xFFD9E3DF);
+  static const Color ink = Color(0xFF13221D);
+  static const Color inkMuted = Color(0xFF5A6D65);
+  static const Color ok = Color(0xFF15803D);
+  static const Color okBg = Color(0xFFDCFCE7);
+  static const Color warn = Color(0xFFB45309);
+  static const Color warnBg = Color(0xFFFEF3C7);
+  static const Color danger = Color(0xFFDC2626);
+  static const Color dangerBg = Color(0xFFFEE2E2);
+  static const Color info = Color(0xFF0369A1);
+  static const Color infoBg = Color(0xFFE0F2FE);
+
+  static BoxDecoration glassCardDecoration({Color? accentTop, double radius = 16}) {
+    return BoxDecoration(
+      color: glassSurface,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 1.2),
+      boxShadow: [
+        BoxShadow(
+          color: const Color(0xFF0F2C22).withValues(alpha: 0.06),
+          blurRadius: 18,
+          offset: const Offset(0, 6),
+        ),
+        BoxShadow(
+          color: const Color(0xFF0F2C22).withValues(alpha: 0.03),
+          blurRadius: 4,
+          offset: const Offset(0, 1),
+        ),
+      ],
+    );
+  }
 
   static ThemeData build() {
     final scheme = ColorScheme.fromSeed(
@@ -33,21 +59,31 @@ class MartenTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: canvas,
       appBarTheme: const AppBarTheme(
-        backgroundColor: forest,
+        backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
         elevation: 0,
+        scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
-          fontSize: 17,
+          fontSize: 16.5,
           fontWeight: FontWeight.w800,
           color: Colors.white,
-          letterSpacing: -0.2,
+          letterSpacing: -0.3,
         ),
       ),
       cardTheme: CardThemeData(
-        color: surface,
+        color: glassSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: border, width: 1),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: surface,
+        elevation: 8,
+        shadowColor: const Color(0xFF0E261E).withValues(alpha: 0.16),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
           side: const BorderSide(color: border),
@@ -55,29 +91,32 @@ class MartenTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        fillColor: const Color(0xFFF8FAF9),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFFCFC6B5)),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: Color(0xFFCFC6B5)),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: forest, width: 1.8),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: surface,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        height: 66,
         indicatorColor: forestSoft,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 11,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
             color: selected ? forest : inkMuted,
           );
         }),

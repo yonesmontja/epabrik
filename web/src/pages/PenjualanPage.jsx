@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, UserPlus, FileText, CheckCircle2, Printer } from 'lucide-react';
+import { Plus, UserPlus, FileText, CheckCircle2, Printer, Edit3, Trash2 } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
+import RowActionMenu from '../components/RowActionMenu';
 
 export default function PenjualanPage({ currentUser, onNotify }) {
   const [tab, setTab] = useState('ledger');
@@ -9,11 +10,15 @@ export default function PenjualanPage({ currentUser, onNotify }) {
   const [prData, setPrData] = useState({ theo_budget_limit_rp: 2500000, requests: [] });
 
   const [showSaleModal, setShowSaleModal] = useState(false);
+  const [editingSaleId, setEditingSaleId] = useState(null);
   const [showCustModal, setShowCustModal] = useState(false);
   const [showPrModal, setShowPrModal] = useState(false);
   const [printRow, setPrintRow] = useState(null);
 
-  const [saleForm, setSaleForm] = useState({
+  const canEditSale = ['manajer_proyek', 'pj_pabrik', 'direktur', 'keuangan'].includes(currentUser?.role);
+  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+
+  const EMPTY_SALE = {
     tx_date: new Date().toISOString().slice(0, 10),
     customer_name: '',
     tx_type: 'Order',
@@ -26,7 +31,9 @@ export default function PenjualanPage({ currentUser, onNotify }) {
     payment_status: 'Lunas',
     pic_name: currentUser?.full_name || 'Jidon',
     notes: '',
-  });
+  };
+
+  const [saleForm, setSaleForm] = useState(EMPTY_SALE);
 
   const [custForm, setCustForm] = useState({
     name: '',
@@ -62,12 +69,48 @@ export default function PenjualanPage({ currentUser, onNotify }) {
     loadAll();
   }, []);
 
+  function openEditSale(row) {
+    setEditingSaleId(row.id);
+    setSaleForm({
+      tx_date: row.tx_date || EMPTY_SALE.tx_date,
+      customer_name: row.customer_name || '',
+      tx_type: row.tx_type || 'Order',
+      variant: row.variant || 'Grower',
+      sak_25kg: row.sak_25kg ?? 0,
+      sak_50kg: row.sak_50kg ?? 0,
+      price_25kg: row.price_25kg ?? 270000,
+      price_50kg: row.price_50kg ?? 530000,
+      total_amount: row.total_amount ?? '',
+      payment_status: row.payment_status || 'Lunas',
+      pic_name: row.pic_name || currentUser?.full_name || 'Jidon',
+      notes: row.notes || '',
+    });
+    setShowSaleModal(true);
+  }
+
   async function submitSale(e) {
     e.preventDefault();
     try {
-      await apiRequest('/sales', { method: 'POST', body: saleForm });
-      onNotify?.('Transaksi penjualan / kas berhasil dicatat!');
+      if (editingSaleId) {
+        await apiRequest(`/sales/${editingSaleId}`, { method: 'PATCH', body: saleForm });
+        onNotify?.('Transaksi penjualan / kas diperbarui!');
+      } else {
+        await apiRequest('/sales', { method: 'POST', body: saleForm });
+        onNotify?.('Transaksi penjualan / kas berhasil dicatat!');
+      }
       setShowSaleModal(false);
+      setEditingSaleId(null);
+      loadAll();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function deleteSale(row) {
+    if (!window.confirm(`Hapus transaksi "${row.customer_name}" (${row.tx_date})?`)) return;
+    try {
+      await apiRequest(`/sales/${row.id}`, { method: 'DELETE' });
+      onNotify?.('Transaksi dihapus.');
       loadAll();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -107,6 +150,17 @@ export default function PenjualanPage({ currentUser, onNotify }) {
         body: { status, approved_by: currentUser?.full_name || 'Theo' },
       });
       onNotify?.(`Status PR diperbarui menjadi: ${status}`);
+      loadAll();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function deletePr(pr) {
+    if (!window.confirm(`Hapus Purchase Request ${pr.pr_number} (${pr.item_name})?`)) return;
+    try {
+      await apiRequest(`/purchase-requests/${pr.id}`, { method: 'DELETE' });
+      onNotify?.(`PR ${pr.pr_number} dihapus.`);
       loadAll();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -194,7 +248,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                   <th className="text-right">Kredit (Keluar)</th>
                   <th className="text-right">Saldo</th>
                   <th>Status &amp; Catatan</th>
-                  <th>Nota / SJ</th>
+                  <th style={{ width: 48, textAlign: 'right' }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -220,15 +274,31 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                       <div style={{ fontSize: 12, fontWeight: 600 }}>{row.payment_status}</div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
                     </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => setPrintRow(row)}
-                        title="Cetak Nota Penjualan & Surat Jalan"
-                      >
-                        <Printer size={13} /> Nota
-                      </button>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionMenu
+                        label={`Aksi transaksi ${row.customer_name}`}
+                        items={[
+                          {
+                            label: 'Edit Transaksi',
+                            icon: Edit3,
+                            hidden: !canEditSale,
+                            onClick: () => openEditSale(row),
+                          },
+                          {
+                            label: 'Cetak Nota & SJ',
+                            icon: Printer,
+                            onClick: () => setPrintRow(row),
+                          },
+                          {
+                            label: 'Hapus Transaksi',
+                            icon: Trash2,
+                            danger: true,
+                            divider: true,
+                            hidden: !canDelete,
+                            onClick: () => deleteSale(row),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -305,7 +375,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                   <th className="text-right">Estimasi Biaya</th>
                   <th>Wewenang</th>
                   <th>Status</th>
-                  <th>Aksi</th>
+                  <th style={{ width: 48, textAlign: 'right' }}>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -331,12 +401,32 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                         {pr.status}
                       </span>
                     </td>
-                    <td>
-                      {pr.status !== 'Disetujui' && (
-                        <button className="btn btn-outline btn-sm" onClick={() => updatePrStatus(pr.id, 'Disetujui')}>
-                          <CheckCircle2 size={13} /> Setujui
-                        </button>
-                      )}
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionMenu
+                        label={`Aksi PR ${pr.pr_number}`}
+                        items={[
+                          {
+                            label: 'Setujui PR',
+                            icon: CheckCircle2,
+                            hidden: pr.status === 'Disetujui',
+                            onClick: () => updatePrStatus(pr.id, 'Disetujui'),
+                          },
+                          {
+                            label: 'Tandai Dibeli',
+                            icon: CheckCircle2,
+                            hidden: pr.status === 'Dibeli',
+                            onClick: () => updatePrStatus(pr.id, 'Dibeli'),
+                          },
+                          {
+                            label: 'Hapus PR',
+                            icon: Trash2,
+                            danger: true,
+                            divider: true,
+                            hidden: !canDelete,
+                            onClick: () => deletePr(pr),
+                          },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -348,11 +438,13 @@ export default function PenjualanPage({ currentUser, onNotify }) {
 
       {/* Sale Modal */}
       {showSaleModal && (
-        <div className="modal-backdrop" onClick={() => setShowSaleModal(false)}>
+        <div className="modal-backdrop" onClick={() => { setShowSaleModal(false); setEditingSaleId(null); }}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={submitSale}>
             <div className="modal-header">
-              <h3 className="card-title">Catat Penjualan / Sampel / Biaya Kas</h3>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowSaleModal(false)}>✕</button>
+              <h3 className="card-title">
+                {editingSaleId ? 'Edit & Verifikasi Transaksi Penjualan / Kas' : 'Catat Penjualan / Sampel / Biaya Kas'}
+              </h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowSaleModal(false); setEditingSaleId(null); }}>✕</button>
             </div>
             <div className="modal-body">
               <div className="form-grid">
