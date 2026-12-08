@@ -858,7 +858,7 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
             </div>
 
             {/* Dynamic Records Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 12 }}>
               {dynRecords.map((r) => {
                 const sc = schemas.find((s) => s.schema_key === r.schema_key);
                 return (

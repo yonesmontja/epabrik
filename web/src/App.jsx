@@ -20,6 +20,7 @@ import {
   Users,
   Smartphone,
   Palette,
+  X,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -194,6 +195,14 @@ export default function App() {
               <div className="sidebar-brand-sub">Pabrik Pakan · Wonorejo, Nabire</div>
             </div>
           )}
+          <button
+            type="button"
+            className="mobile-drawer-close"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Tutup menu navigasi"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         <nav className="sidebar-nav" aria-label="Navigasi Utama">
@@ -266,7 +275,7 @@ export default function App() {
         {emergencyStop && (
           <div className="emergency-banner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <ShieldAlert size={19} />
+              <ShieldAlert size={19} style={{ flexShrink: 0 }} />
               <span>STOP PRODUKSI K3 SEDANG AKTIF — Input produksi dikunci sampai area dinyatakan aman oleh PJ (Theo).</span>
             </div>
             <button className="btn btn-outline btn-sm" onClick={() => handleNavigate('mesin')}>
@@ -289,7 +298,7 @@ export default function App() {
             >
               {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
             </button>
-            <div>
+            <div className="topbar-title-wrap">
               <h1 className="page-title">{currentNav.label}</h1>
               <div className="page-subtitle">{currentNav.subtitle} · PT Kampung Papua Global (KPG)</div>
             </div>
@@ -309,8 +318,10 @@ export default function App() {
                 setThemeOpenSignal((n) => n + 1);
               }}
               title="Buka / Munculkan Widget Pengaturan Tema (Terang, Gelap, Otomatis)"
+              aria-label="Pengaturan Tema"
             >
-              <Palette size={15} /> Tema
+              <Palette size={15} />
+              <span className="topbar-btn-label">Tema</span>
             </button>
             <button
               type="button"
@@ -318,11 +329,20 @@ export default function App() {
               className="btn btn-outline btn-sm"
               onClick={() => setShowApkModal(true)}
               title="Unduh Aplikasi Android (.apk) & Panduan Pemasangan HP"
+              aria-label="Unduh Aplikasi Android"
             >
-              <Smartphone size={15} /> Unduh APK
+              <Smartphone size={15} />
+              <span className="topbar-btn-label">Unduh APK</span>
             </button>
-            <button className="btn btn-amber btn-sm" onClick={() => setShowWaModal(true)}>
-              <MessageSquare size={15} /> Laporan Sore WA
+            <button
+              type="button"
+              className="btn btn-amber btn-sm"
+              onClick={() => setShowWaModal(true)}
+              title="Laporan Sore WA (17:00 WIT)"
+              aria-label="Laporan Sore WA"
+            >
+              <MessageSquare size={15} />
+              <span className="topbar-btn-label">Laporan Sore WA</span>
             </button>
           </div>
         </header>
@@ -374,6 +394,37 @@ export default function App() {
           {activePage === 'stes' && <DokumenStesPage currentUser={auth.user} onNotify={notify} />}
         </main>
       </div>
+
+      {/* Mobile Bottom Quick-Navigation Bar (visible on phones <= 680px) */}
+      <nav className="mobile-bottom-nav" aria-label="Navigasi Cepat HP">
+        {[
+          { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
+          { id: 'produksi', label: 'Produksi', icon: Factory },
+          { id: 'stok', label: 'Stok', icon: Boxes },
+          { id: 'ai_wa', label: 'AI Hub', icon: Sparkles },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`mobile-nav-item ${activePage === item.id ? 'active' : ''}`}
+              onClick={() => handleNavigate(item.id)}
+            >
+              <Icon size={19} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`mobile-nav-item ${sidebarOpen ? 'active' : ''}`}
+          onClick={() => setSidebarOpen(true)}
+        >
+          <Menu size={19} />
+          <span>Menu</span>
+        </button>
+      </nav>
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
       {showApkModal && <AndroidDownloadModal onClose={() => setShowApkModal(false)} onNotify={notify} />}

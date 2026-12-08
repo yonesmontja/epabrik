@@ -164,17 +164,22 @@ export function applyThemeToDocument(prefs) {
 
 function getDefaultPos(fabW = 148, fabH = 44) {
   if (typeof window === 'undefined') return { x: 20, y: 20 };
+  const isMobile = window.innerWidth <= 680;
+  const bottomMargin = isMobile ? 74 : 20;
+  const rightMargin = isMobile ? 12 : 22;
   return {
-    x: Math.max(12, window.innerWidth - fabW - 22),
-    y: Math.max(12, window.innerHeight - fabH - 20),
+    x: Math.max(10, window.innerWidth - fabW - rightMargin),
+    y: Math.max(12, window.innerHeight - fabH - bottomMargin),
   };
 }
 
 function clampPos(pos, fabW = 148, fabH = 44) {
   if (typeof window === 'undefined') return pos;
+  const isMobile = window.innerWidth <= 680;
+  const bottomPad = isMobile ? 68 : 12;
   return {
-    x: Math.max(12, Math.min(window.innerWidth - fabW - 12, pos.x)),
-    y: Math.max(12, Math.min(window.innerHeight - fabH - 12, pos.y)),
+    x: Math.max(10, Math.min(window.innerWidth - fabW - 10, pos.x)),
+    y: Math.max(10, Math.min(window.innerHeight - fabH - bottomPad, pos.y)),
   };
 }
 

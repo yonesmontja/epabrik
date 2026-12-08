@@ -634,7 +634,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 <Plus size={14} /> Tambah Staf Baru
               </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: 10 }}>
               {SKILL_DOMAINS.map((d) => {
                 const score = Number(domainAvg[d.avgKey] || 0);
                 const barColor = score >= 75 ? 'var(--brand-forest)' : score >= 60 ? 'var(--brand-amber)' : '#dc2626';
@@ -654,7 +654,7 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
           </div>
 
           {/* Editable Staff Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: 14 }}>
             {profiles.map((p) => (
               <div key={p.username} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -1000,80 +1000,85 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
               </div>
             </div>
 
-            {/* Day Headers */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, marginBottom: 6 }}>
-              {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
-                <div key={d} style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.78rem', padding: '4px 0' }} className="muted">
-                  {d}
-                </div>
-              ))}
-            </div>
-
-            {/* Calendar Day Cells */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6 }}>
-              {calendarDays.map((cell, idx) =>
-                !cell ? (
-                  <div key={`blank-${idx}`} style={{ minHeight: 86, borderRadius: 8, background: 'var(--bg-muted)', opacity: 0.35 }} />
-                ) : (
-                  <div
-                    key={cell.iso}
-                    onClick={() =>
-                      setCalModal({
-                        event_date: cell.iso,
-                        end_date: cell.iso,
-                        title: '',
-                        event_type: 'Shift Produksi',
-                        assigned_staff: '',
-                        shift: 'Pagi',
-                        status: 'Terjadwal',
-                        notes: '',
-                      })
-                    }
-                    style={{
-                      minHeight: 86,
-                      padding: 6,
-                      borderRadius: 8,
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-surface)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                    title={`Klik untuk tambah agenda pada ${cell.iso}`}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 700 }}>
-                      <span>{cell.day}</span>
-                      {cell.events.length > 0 && (
-                        <span className="muted" style={{ fontSize: '0.68rem' }}>{cell.events.length}</span>
-                      )}
+            {/* Scrollable 7-day Calendar Grid for Mobile Readability */}
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch', margin: '0 -4px', padding: '0 4px' }}>
+              <div style={{ minWidth: 540 }}>
+                {/* Day Headers */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, marginBottom: 6 }}>
+                  {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
+                    <div key={d} style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.78rem', padding: '4px 0' }} className="muted">
+                      {d}
                     </div>
-                    {cell.events.slice(0, 3).map((ev) => (
+                  ))}
+                </div>
+
+                {/* Calendar Day Cells */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6 }}>
+                  {calendarDays.map((cell, idx) =>
+                    !cell ? (
+                      <div key={`blank-${idx}`} style={{ minHeight: 86, borderRadius: 8, background: 'var(--bg-muted)', opacity: 0.35 }} />
+                    ) : (
                       <div
-                        key={ev.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCalModal({ ...ev });
-                        }}
+                        key={cell.iso}
+                        onClick={() =>
+                          setCalModal({
+                            event_date: cell.iso,
+                            end_date: cell.iso,
+                            title: '',
+                            event_type: 'Shift Produksi',
+                            assigned_staff: '',
+                            shift: 'Pagi',
+                            status: 'Terjadwal',
+                            notes: '',
+                          })
+                        }
                         style={{
-                          fontSize: '0.7rem',
-                          padding: '2px 5px',
-                          borderRadius: 5,
-                          background: EVENT_COLORS[ev.event_type] || '#1b4d3e',
-                          color: '#ffffff',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          opacity: ev.status === 'Selesai' ? 0.65 : 1,
+                          minHeight: 86,
+                          padding: 6,
+                          borderRadius: 8,
+                          border: '1px solid var(--border-subtle)',
+                          background: 'var(--bg-surface)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
                         }}
-                        title={`${ev.title} (${ev.assigned_staff || '-'})`}
+                        title={`Klik untuk tambah agenda pada ${cell.iso}`}
                       >
-                        {ev.status === 'Selesai' ? '✓ ' : ''}{ev.title}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 700 }}>
+                          <span>{cell.day}</span>
+                          {cell.events.length > 0 && (
+                            <span className="muted" style={{ fontSize: '0.68rem' }}>{cell.events.length}</span>
+                          )}
+                        </div>
+                        {cell.events.slice(0, 3).map((ev) => (
+                          <div
+                            key={ev.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCalModal({ ...ev });
+                            }}
+                            style={{
+                              fontSize: '0.7rem',
+                              padding: '2px 5px',
+                              borderRadius: 5,
+                              background: EVENT_COLORS[ev.event_type] || '#1b4d3e',
+                              color: '#ffffff',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              opacity: ev.status === 'Selesai' ? 0.65 : 1,
+                            }}
+                            title={`${ev.title} (${ev.assigned_staff || '-'})`}
+                          >
+                            {ev.status === 'Selesai' ? '✓ ' : ''}{ev.title}
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                )
-              )}
+                    )
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 

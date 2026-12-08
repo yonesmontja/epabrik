@@ -331,7 +331,7 @@ export default function FormulasiPage({ onTransferToProduction, onNotify }) {
 
               <div style={{ padding: 12, borderRadius: 10, background: '#fff', border: '1px solid var(--border-subtle)', fontSize: 12.5 }}>
                 <div style={{ fontWeight: 700, marginBottom: 6 }}>Estimasi Gizi & Margin Varian {mixResult.variant}</div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: 8 }}>
                   <div><span style={{ color: 'var(--ink-muted)' }}>CP:</span> <strong className="mono">{mixResult.nutrition.cp_pct}%</strong></div>
                   <div><span style={{ color: 'var(--ink-muted)' }}>ME:</span> <strong className="mono">{mixResult.nutrition.me_kcal}</strong></div>
                   <div><span style={{ color: 'var(--ink-muted)' }}>Serat:</span> <strong className="mono">{mixResult.nutrition.cf_pct}%</strong></div>
