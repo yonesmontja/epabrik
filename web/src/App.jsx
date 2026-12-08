@@ -395,7 +395,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Quick-Navigation Bar (visible on phones <= 680px) */}
+      {/* Mobile Bottom Quick-Navigation Bar (visible on phones <= 680px, 4 clean tabs without duplicate hamburger) */}
       <nav className="mobile-bottom-nav" aria-label="Navigasi Cepat HP">
         {[
           { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
@@ -416,14 +416,6 @@ export default function App() {
             </button>
           );
         })}
-        <button
-          type="button"
-          className={`mobile-nav-item ${sidebarOpen ? 'active' : ''}`}
-          onClick={() => setSidebarOpen(true)}
-        >
-          <Menu size={19} />
-          <span>Menu</span>
-        </button>
       </nav>
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}

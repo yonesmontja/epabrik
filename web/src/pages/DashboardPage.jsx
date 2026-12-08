@@ -43,20 +43,20 @@ export default function DashboardPage({ onNavigate, onOpenWaReport, onNotify }) 
   return (
     <>
       {/* Quick Action Strip */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <span className="badge badge-ok">Formula Aktif: Skenario {data.company.active_scenario} (Tanpa Minyak)</span>{' '}
-          <span className="badge badge-info">PLN {power_summary.pln_power_va.toLocaleString('id-ID')} VA</span>{' '}
+      <div className="dash-hero-bar">
+        <div className="dash-badges">
+          <span className="badge badge-ok">Formula Aktif: Skenario {data.company.active_scenario} (Tanpa Minyak)</span>
+          <span className="badge badge-info">PLN {power_summary.pln_power_va.toLocaleString('id-ID')} VA</span>
           <span className="badge badge-neutral">Wonorejo, Nabire</span>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="dash-actions">
           <button className="btn btn-outline btn-sm" onClick={() => onNavigate('formulasi')}>
             <Calculator size={15} /> Kalkulator Mixing
           </button>
           <button className="btn btn-primary btn-sm" onClick={() => onNavigate('produksi')}>
             <ClipboardPlus size={15} /> Input Log Produksi
           </button>
-          <button className="btn btn-amber btn-sm" onClick={onOpenWaReport}>
+          <button className="btn btn-amber btn-sm dash-wa-btn" onClick={onOpenWaReport}>
             <MessageSquare size={15} /> Laporan Sore WA 17:00
           </button>
         </div>
@@ -69,7 +69,7 @@ export default function DashboardPage({ onNavigate, onOpenWaReport, onNotify }) 
             <span className="kpi-label">Total Hasil Produksi</span>
             <Factory size={17} color="#173b2d" />
           </div>
-          <div className="kpi-value mono">{formatNum(kpi.total_output_sak50, 1)} sak <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-muted)' }}>@50kg</span></div>
+          <div className="kpi-value mono">{formatNum(kpi.total_output_sak50, 1)} sak <span className="kpi-unit">@50kg</span></div>
           <div className="kpi-meta mono">
             {formatNum(kpi.total_effective_kg, 0)} kg · {kpi.total_batches} batch ({kpi.active_days} hari aktif)
           </div>
@@ -91,7 +91,7 @@ export default function DashboardPage({ onNavigate, onOpenWaReport, onNotify }) 
             <span className="kpi-label">Stok Pakan Jadi (Gudang)</span>
             <Package size={17} color="#c67a19" />
           </div>
-          <div className="kpi-value mono">{formatNum(kpi.finished_stock_sak25, 1)} sak <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-muted)' }}>@25kg</span></div>
+          <div className="kpi-value mono">{formatNum(kpi.finished_stock_sak25, 1)} sak <span className="kpi-unit">@25kg</span></div>
           <div className="kpi-meta mono">
             Setara {formatNum(kpi.finished_stock_sak50, 1)} sak @50kg · Inhouse {formatNum(kpi.inhouse_sak25, 1)} · Terjual {formatNum(kpi.sold_sak25, 1)}
           </div>
@@ -102,7 +102,7 @@ export default function DashboardPage({ onNavigate, onOpenWaReport, onNotify }) 
             <span className="kpi-label">Saldo Kas Penjualan Pakan</span>
             <TrendingUp size={17} color="#1f6f4a" />
           </div>
-          <div className="kpi-value mono" style={{ fontSize: 21 }}>{formatRp(sales_summary.cash_balance_rp)}</div>
+          <div className="kpi-value kpi-value-money mono">{formatRp(sales_summary.cash_balance_rp)}</div>
           <div className="kpi-meta mono">
             Masuk {formatRp(sales_summary.total_revenue_rp)} · Biaya {formatRp(sales_summary.total_expense_rp)}
           </div>

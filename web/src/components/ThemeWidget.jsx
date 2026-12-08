@@ -162,13 +162,14 @@ export function applyThemeToDocument(prefs) {
   }
 }
 
-function getDefaultPos(fabW = 148, fabH = 44) {
+function getDefaultPos(fabW, fabH = 42) {
   if (typeof window === 'undefined') return { x: 20, y: 20 };
   const isMobile = window.innerWidth <= 680;
+  const effectiveW = fabW ?? (isMobile ? 82 : 148);
   const bottomMargin = isMobile ? 74 : 20;
   const rightMargin = isMobile ? 12 : 22;
   return {
-    x: Math.max(10, window.innerWidth - fabW - rightMargin),
+    x: Math.max(10, window.innerWidth - effectiveW - rightMargin),
     y: Math.max(12, window.innerHeight - fabH - bottomMargin),
   };
 }
