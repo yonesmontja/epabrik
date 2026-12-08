@@ -434,10 +434,26 @@ class MartenStore extends ChangeNotifier {
       SalesEntry(date: '2026-11-24', customerName: 'Jun (Retail Pakan)', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Prospek agen konsinyasi'),
       SalesEntry(date: '2026-11-23', customerName: 'Amoye (Bapak Suku Mee)', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Repeat order 1 sak 25kg'),
       SalesEntry(date: '2026-11-19', customerName: 'Amoye (Bapak Suku Mee)', type: 'Order', sak25: 0, sak50: 1, debit: 540000, credit: 0, status: 'Lunas', notes: 'Ambil sore di gudang'),
+      SalesEntry(date: '2026-11-18', customerName: 'Sample Jeremy', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Sampel peternak'),
       SalesEntry(date: '2026-11-17', customerName: 'Ongkir Pak Sitohang', type: 'Ongkir', sak25: 0, sak50: 0, debit: 0, credit: 350000, status: 'Lunas', notes: 'Sewa mobil antar pakan'),
       SalesEntry(date: '2026-11-17', customerName: 'Pak Sitohang', type: 'Order', sak25: 0, sak50: 10, debit: 5300000, credit: 0, status: 'Lunas', notes: '10 sak @50kg Starter/Grower'),
+      SalesEntry(date: '2026-11-12', customerName: 'Ibu Yolena', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Order 1 sak @25kg'),
       SalesEntry(date: '2026-10-31', customerName: 'Marius Tebai (Distributor KPG)', type: 'Order Distributor', sak25: 26, sak50: 0, debit: 6630000, credit: 0, status: 'Lunas', notes: 'Harga distributor Rp 255.000'),
       SalesEntry(date: '2026-10-22', customerName: 'Agus', type: 'Order', sak25: 23, sak50: 0, debit: 6210000, credit: 0, status: 'Lunas', notes: 'Order 23 sak @25kg'),
+      SalesEntry(date: '2026-10-20', customerName: 'Isi bensin', type: 'Operasional', sak25: 0, sak50: 0, debit: 0, credit: 63000, status: 'Lunas', notes: 'BBM operasional'),
+      SalesEntry(date: '2026-10-19', customerName: 'Ganti ban *Pecah', type: 'Ongkir', sak25: 0, sak50: 0, debit: 0, credit: 380000, status: 'Lunas', notes: 'Perbaikan ban kendaraan antar'),
+      SalesEntry(date: '2026-10-18', customerName: 'Mama Pendeta', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Order 1 sak @25kg'),
+      SalesEntry(date: '2026-10-18', customerName: 'Sample Demas Sinaga', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Sampel marketing'),
+      SalesEntry(date: '2026-10-17', customerName: 'Pak Sinaga', type: 'Order', sak25: 3, sak50: 0, debit: 810000, credit: 0, status: 'Lunas', notes: 'Order 3 sak @25kg'),
+      SalesEntry(date: '2026-10-17', customerName: 'Isi bensin', type: 'Operasional', sak25: 0, sak50: 0, debit: 0, credit: 50000, status: 'Lunas', notes: 'BBM operasional'),
+      SalesEntry(date: '2026-10-16', customerName: 'Mas Nugroho', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Order 1 sak @25kg'),
+      SalesEntry(date: '2026-10-16', customerName: 'Sample Martinus Tebai', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Sampel marketing'),
+      SalesEntry(date: '2026-10-16', customerName: 'Geraldus Gombo', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Order 1 sak @25kg'),
+      SalesEntry(date: '2026-10-15', customerName: 'Isi bensin', type: 'Operasional', sak25: 0, sak50: 0, debit: 0, credit: 60000, status: 'Lunas', notes: 'BBM operasional'),
+      SalesEntry(date: '2026-10-15', customerName: 'Mama Pendeta', type: 'Order', sak25: 1, sak50: 0, debit: 270000, credit: 0, status: 'Lunas', notes: 'Order 1 sak @25kg'),
+      SalesEntry(date: '2026-10-15', customerName: 'Sample Geraldus Gombo', type: 'Marketing', sak25: 1, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Sampel marketing'),
+      SalesEntry(date: '2026-10-15', customerName: 'Sample Marius Tebai', type: 'Order', sak25: 0, sak50: 0, debit: 0, credit: 0, status: 'Sampel', notes: 'Sampel distributor'),
+      SalesEntry(date: '2026-10-15', customerName: 'Mama Berta', type: 'Order', sak25: 2, sak50: 0, debit: 540000, credit: 0, status: 'Lunas', notes: 'Order 2 sak @25kg'),
     ];
 
     tasks = const [
@@ -724,7 +740,7 @@ class MartenStore extends ChangeNotifier {
       final salesRes = await http.get(Uri.parse('$serverUrl/api/sales')).timeout(const Duration(seconds: 5));
       if (salesRes.statusCode == 200) {
         final sJson = jsonDecode(salesRes.body) as Map<String, dynamic>;
-        final list = (sJson['sales'] as List? ?? const []).cast<Map<String, dynamic>>();
+        final list = ((sJson['ledger'] ?? sJson['sales']) as List? ?? const []).cast<Map<String, dynamic>>();
         if (list.isNotEmpty) {
           sales = list
               .map((s) => SalesEntry(
