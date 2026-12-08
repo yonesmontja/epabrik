@@ -1,7 +1,7 @@
 name: marten_kpg_android
 description: "Aplikasi Android Sistem Manajemen Pabrik Pakan MARTEN — PT Kampung Papua Global (KPG), Wonorejo, Nabire."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.7.0+7
 
 environment:
   sdk: ^3.14.0
