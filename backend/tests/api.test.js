@@ -626,7 +626,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const headRes = await fetch(`${baseUrl}/api/downloads/android-apk?variant=arm64`, { method: 'HEAD' });
     assert.equal(headRes.status, 200);
     assert.equal(headRes.headers.get('content-type'), 'application/vnd.android.package-archive');
-    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.0-arm64\.apk/);
+    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.1-arm64\.apk/);
   });
 });
 
