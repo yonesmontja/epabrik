@@ -21,6 +21,13 @@ import {
   User,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import {
+  inspectWhatsAppZipClientSide,
+  extractZipEntryBytes,
+  classifyZipEntry,
+  guessMimeType,
+  uint8ArrayToBase64,
+} from '../utils/smartZipReader';
 
 const MODULE_META = {
   production_logs: { badge: 'badge-ok', navId: 'produksi', navLabel: 'Buka Log Produksi' },
@@ -135,6 +142,9 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
   const [result, setResult] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [commitReport, setCommitReport] = useState(null);
+  const [zipProgress, setZipProgress] = useState('');
+  const [zipArchiveInfo, setZipArchiveInfo] = useState(null);
+  const [uploadingZipMedia, setUploadingZipMedia] = useState(false);
 
   // TAB 2: Dynamic Schemas & Media Gallery state
   const [schemas, setSchemas] = useState([]);
@@ -213,20 +223,73 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
     }
   }
 
-  function handleFileUpload(e) {
+  async function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadedName(file.name);
+    setUploadedName(`${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`);
+    setZipArchiveInfo(null);
+    setZipProgress('');
 
-    const reader = new FileReader();
     if (/\.zip$/i.test(file.name)) {
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        runParse({ zip_base64: base64, filename: file.name });
-      };
-      reader.readAsDataURL(file);
+      setParsing(true);
+      try {
+        // Smart streaming client-side ZIP extraction: supports 468 MB – 4 GB+ archives
+        // without loading the whole file into RAM or hitting 25 MB / 100 MB HTTP limits.
+        const inspected = await inspectWhatsAppZipClientSide(file, (msg) => setZipProgress(msg));
+        const MAX_SINGLE_MEDIA_BYTES = 12 * 1024 * 1024;
+        const uploadableMedia = inspected.mediaEntries.filter(
+          (m) => m.uncompressedSize > 0 && m.uncompressedSize <= MAX_SINGLE_MEDIA_BYTES
+        );
+        const skippedLargeMedia = inspected.mediaEntries.filter(
+          (m) => m.uncompressedSize > MAX_SINGLE_MEDIA_BYTES
+        );
+
+        setZipArchiveInfo({
+          file,
+          filename: file.name,
+          sizeMb: (file.size / (1024 * 1024)).toFixed(1),
+          totalEntries: inspected.totalEntries,
+          chatFilename: inspected.chatFilename,
+          photoCount: inspected.photoCount,
+          videoCount: inspected.videoCount,
+          docCount: inspected.docCount,
+          uploadableMedia,
+          skippedLargeCount: skippedLargeMedia.length,
+          uploadedCount: 0,
+        });
+
+        if (!inspected.chatText.trim()) {
+          setParsing(false);
+          setZipProgress('');
+          onNotify?.(
+            `Arsip ZIP terbaca (${inspected.totalEntries} file, ${inspected.photoCount} foto, ${inspected.videoCount} video), namun tidak ditemukan file teks chat (.txt/.md) di dalamnya.`,
+            true
+          );
+          return;
+        }
+
+        // Keep chat text safely under server/proxy JSON limit (~8 MB max of latest lines)
+        let textToParse = inspected.chatText;
+        let truncatedNote = '';
+        if (textToParse.length > 8_000_000) {
+          textToParse = textToParse.slice(-8_000_000);
+          truncatedNote = ' (8 MB pesan terbaru)';
+        }
+
+        setRawText(textToParse.length > 250_000 ? textToParse.slice(-250_000) : textToParse);
+        setZipProgress(`Mengirim teks chat "${inspected.chatFilename}" ke Engine AI...`);
+        await runParse({
+          raw_text: textToParse,
+          filename: `${file.name} → ${inspected.chatFilename}${truncatedNote}`,
+        });
+        setZipProgress('');
+      } catch (err) {
+        setParsing(false);
+        setZipProgress('');
+        onNotify?.(`Gagal membaca file ZIP: ${err.message}`, true);
+      }
     } else {
+      const reader = new FileReader();
       reader.onload = () => {
         const txt = String(reader.result || '');
         setRawText(txt);
@@ -235,6 +298,41 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
       reader.readAsText(file, 'utf-8');
     }
     e.target.value = '';
+  }
+
+  async function handleUploadMediaFromZip(maxItems = 25) {
+    if (!zipArchiveInfo?.file || !zipArchiveInfo.uploadableMedia?.length) return;
+    setUploadingZipMedia(true);
+    const list = zipArchiveInfo.uploadableMedia.slice(0, maxItems);
+    let okCount = 0;
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        setZipProgress(`Mengunggah media ${i + 1}/${list.length}: ${entry.baseName}...`);
+        const bytes = await extractZipEntryBytes(zipArchiveInfo.file, entry);
+        const b64 = uint8ArrayToBase64(bytes);
+        const mime = guessMimeType(entry.baseName);
+        await apiRequest('/media/upload', {
+          method: 'POST',
+          body: {
+            filename: entry.baseName,
+            mime_type: mime,
+            file_base64: `data:${mime};base64,${b64}`,
+            caption: `Ekstrak dari ${zipArchiveInfo.filename} (${classifyZipEntry(entry)})`,
+            tags: 'whatsapp,zip-import',
+          },
+        });
+        okCount += 1;
+      }
+      setZipArchiveInfo((prev) => (prev ? { ...prev, uploadedCount: okCount } : prev));
+      onNotify?.(`${okCount} media dari arsip ZIP berhasil diunggah ke Galeri Media!`);
+      loadDynamicAndMedia(activeSchemaKey);
+    } catch (err) {
+      onNotify?.(`Berhasil ${okCount}/${list.length} media. Terhenti: ${err.message}`, true);
+    } finally {
+      setUploadingZipMedia(false);
+      setZipProgress('');
+    }
   }
 
   function handleLoadSample() {
@@ -524,17 +622,81 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   <FileArchive size={14} /> Muat Contoh Chat Theo + SDM + Dinamis
                 </button>
                 <label className="btn btn-amber btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
-                  <Upload size={14} /> Unggah .ZIP (Dengan Media) / .TXT
+                  <Upload size={14} /> Unggah .ZIP (Hingga 2 GB+) / .TXT
                   <input
                     type="file"
                     accept=".zip,.txt,.md"
                     style={{ display: 'none' }}
                     onChange={handleFileUpload}
-                    disabled={parsing}
+                    disabled={parsing || uploadingZipMedia}
                   />
                 </label>
               </div>
             </div>
+
+            {zipProgress && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  background: 'var(--status-info-bg)',
+                  border: '1px solid rgba(3, 105, 161, 0.2)',
+                  color: 'var(--status-info)',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                }}
+              >
+                ⏳ {zipProgress}
+              </div>
+            )}
+
+            {zipArchiveInfo && (
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: '12px 14px',
+                  borderRadius: 11,
+                  background: 'var(--bg-surface-subtle)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontSize: '0.83rem', minWidth: 220, flex: 1 }}>
+                  <div style={{ fontWeight: 700, marginBottom: 3 }}>
+                    <FileArchive size={14} style={{ display: 'inline', marginRight: 6, verticalAlign: -2 }} />
+                    Arsip Besar Terbaca Lokal di Browser ({zipArchiveInfo.sizeMb} MB · {zipArchiveInfo.totalEntries} file)
+                  </div>
+                  <div className="muted">
+                    Teks chat: <strong>{zipArchiveInfo.chatFilename || '—'}</strong> · Media terdeteksi:{' '}
+                    <strong>{zipArchiveInfo.photoCount} foto</strong>, <strong>{zipArchiveInfo.videoCount} video</strong>,{' '}
+                    <strong>{zipArchiveInfo.docCount} PDF</strong>
+                    {zipArchiveInfo.skippedLargeCount > 0
+                      ? ` (${zipArchiveInfo.skippedLargeCount} video/file >12 MB dilewati otomatis agar aman dari batas upload server/Cloudflare).`
+                      : '.'}
+                  </div>
+                </div>
+                {zipArchiveInfo.uploadableMedia.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={uploadingZipMedia || parsing}
+                    onClick={() => handleUploadMediaFromZip(25)}
+                  >
+                    <Upload size={13} />{' '}
+                    {uploadingZipMedia
+                      ? 'Mengunggah Media...'
+                      : zipArchiveInfo.uploadedCount > 0
+                        ? `Terunggah (${zipArchiveInfo.uploadedCount} Media)`
+                        : `Unggah Foto/PDF Aman (${Math.min(25, zipArchiveInfo.uploadableMedia.length)} dari ${zipArchiveInfo.uploadableMedia.length})`}
+                  </button>
+                )}
+              </div>
+            )}
 
             <textarea
               rows={7}

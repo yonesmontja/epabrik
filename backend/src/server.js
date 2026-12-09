@@ -64,6 +64,12 @@ function createApp() {
 
   // Error handler
   app.use((err, _req, res, _next) => {
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({
+        error:
+          'Ukuran file/kiriman melebihi batas 25 MB per permintaan. Untuk ekspor WhatsApp .zip besar (hingga 2 GB+), aplikasi mengekstrak teks chat di browser secara otomatis sehingga hanya teks ringan yang dikirim ke server.',
+      });
+    }
     console.error('[MARTEN API Error]', err);
     res.status(500).json({ error: 'Terjadi kesalahan internal server.', detail: err.message });
   });

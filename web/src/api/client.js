@@ -32,6 +32,12 @@ export async function apiRequest(path, { method = 'GET', body = null } = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 413) {
+      throw new Error(
+        data.error ||
+          'Ukuran kiriman melebihi batas maksimum server/jaringan (HTTP 413). Untuk arsip .zip besar (mis. 468 MB), gunakan tombol "Unggah .ZIP" agar diekstrak otomatis di browser tanpa mengirim seluruh file sekaligus.'
+      );
+    }
     throw new Error(data.error || `Gagal memuat data (HTTP ${res.status})`);
   }
   return data;
