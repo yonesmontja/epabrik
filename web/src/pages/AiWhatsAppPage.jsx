@@ -17,6 +17,8 @@ import {
   AlertTriangle,
   Film,
   X,
+  Calendar,
+  User,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -858,40 +860,50 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
             </div>
 
             {/* Dynamic Records Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 12 }}>
+            <div className="dyn-records-grid">
               {dynRecords.map((r) => {
                 const sc = schemas.find((s) => s.schema_key === r.schema_key);
+                const entries = Object.entries(r.data || {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '');
                 return (
-                  <div
-                    key={r.id}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-surface)',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                      <span className="badge badge-info">{sc?.title || r.schema_key}</span>
-                      <span className="muted" style={{ fontSize: '0.78rem' }}>{r.record_date}</span>
+                  <article key={r.id} className="dyn-record-card">
+                    <div className="dyn-record-head">
+                      <span className="badge badge-info dyn-record-badge" title={sc?.title || r.schema_key}>
+                        {sc?.title || r.schema_key}
+                      </span>
+                      <span className="dyn-record-date mono">
+                        <Calendar size={12} />
+                        {r.record_date || '—'}
+                      </span>
                     </div>
-                    <strong style={{ display: 'block', marginBottom: 4 }}>{r.title}</strong>
-                    {r.summary && <div className="muted" style={{ fontSize: '0.82rem', marginBottom: 8 }}>{r.summary}</div>}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', padding: 8, borderRadius: 8, background: 'var(--bg-muted)' }}>
-                      {Object.entries(r.data || {}).map(([k, v]) => (
-                        <div key={k}>
-                          <strong style={{ textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}:</strong> {String(v)}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="muted" style={{ fontSize: '0.74rem', marginTop: 6 }}>
-                      Sumber: {r.source_ref || r.source_type} · Oleh: {r.created_by}
-                    </div>
-                  </div>
+
+                    <h4 className="dyn-record-title">{r.title}</h4>
+
+                    {r.summary && <p className="dyn-record-summary">{r.summary}</p>}
+
+                    {entries.length > 0 && (
+                      <dl className="dyn-record-kv">
+                        {entries.map(([k, v]) => (
+                          <div key={k} className="dyn-record-kv-row">
+                            <dt>{k.replace(/_/g, ' ')}</dt>
+                            <dd>{String(v)}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+
+                    <footer className="dyn-record-foot">
+                      <span className="dyn-record-source" title={r.source_ref || r.source_type}>
+                        Sumber: {r.source_ref || r.source_type}
+                      </span>
+                      <span className="dyn-record-author">
+                        <User size={11} /> {r.created_by}
+                      </span>
+                    </footer>
+                  </article>
                 );
               })}
               {!dynRecords.length && (
-                <div className="muted" style={{ padding: 16 }}>
+                <div className="dyn-records-empty muted">
                   Belum ada catatan pada skema ini. Coba terjemahkan chat WA di Tab 1 atau klik "+ Tambah Catatan".
                 </div>
               )}
@@ -915,7 +927,7 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                   placeholder="Keterangan foto/video..."
                   value={mediaCaption}
                   onChange={(e) => setMediaCaption(e.target.value)}
-                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--border-subtle)', fontSize: '0.84rem' }}
+                  style={{ padding: '7px 11px', borderRadius: 9, border: '1px solid var(--border-strong)', fontSize: '0.84rem' }}
                 />
                 <label className="btn btn-amber btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
                   <Upload size={14} /> {uploadingMedia ? 'Mengunggah...' : 'Unggah Foto / Video'}
@@ -931,22 +943,14 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
             </div>
 
             {mediaItems.length === 0 ? (
-              <div className="muted" style={{ padding: 18, textAlign: 'center', border: '1px dashed var(--border-subtle)', borderRadius: 10 }}>
+              <div className="muted" style={{ padding: 20, textAlign: 'center', border: '1px dashed var(--border-strong)', borderRadius: 12 }}>
                 Belum ada foto/video tersimpan. Unggah foto/video langsung di atas atau impor file <code>.zip</code> ekspor WhatsApp (dengan opsi "Lampirkan Media").
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 }}>
+              <div className="media-gallery-grid">
                 {mediaItems.map((m) => (
-                  <div
-                    key={m.id}
-                    style={{
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      background: 'var(--bg-surface)',
-                    }}
-                  >
-                    <div style={{ height: 150, background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                  <div key={m.id} className="media-gallery-card">
+                    <div className="media-gallery-thumb">
                       {m.media_type === 'photo' ? (
                         <img src={m.public_url} alt={m.filename} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                       ) : m.media_type === 'video' ? (
@@ -955,13 +959,13 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                         <Film size={32} className="muted" />
                       )}
                     </div>
-                    <div style={{ padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <div className="media-gallery-body">
+                      <div className="dyn-record-head" style={{ marginBottom: 6 }}>
                         <span className="badge badge-info">{m.media_type}</span>
-                        <span className="muted" style={{ fontSize: '0.72rem' }}>{m.linked_date}</span>
+                        <span className="dyn-record-date mono">{m.linked_date || '—'}</span>
                       </div>
-                      <div style={{ fontWeight: 600, fontSize: '0.82rem', wordBreak: 'break-word' }}>{m.filename}</div>
-                      {m.caption && <div className="muted" style={{ fontSize: '0.76rem', marginTop: 3 }}>{m.caption}</div>}
+                      <div style={{ fontWeight: 600, fontSize: '0.84rem', overflowWrap: 'anywhere' }}>{m.filename}</div>
+                      {m.caption && <div className="muted" style={{ fontSize: '0.77rem', marginTop: 4, overflowWrap: 'anywhere' }}>{m.caption}</div>}
                     </div>
                   </div>
                 ))}
