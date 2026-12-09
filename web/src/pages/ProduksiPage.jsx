@@ -1,5 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Download, CheckCircle2, AlertTriangle, Trash2, Printer, Edit3 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Plus,
+  Download,
+  CheckCircle2,
+  AlertTriangle,
+  Trash2,
+  Printer,
+  Edit3,
+  Save,
+  X,
+  CheckSquare,
+} from 'lucide-react';
 import { apiRequest, formatNum } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
@@ -30,6 +41,21 @@ const EMPTY_FORM = {
   notes: '',
 };
 
+const EMPTY_BULK_FORM = {
+  qc_status: '',
+  session: '',
+  variant: '',
+  operator_name: '',
+  append_note: '',
+  mark_verified: true,
+};
+
+function escapeCsvCell(val) {
+  const s = val === null || val === undefined ? '' : String(val);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
 export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser, onNotify }) {
   const confirm = useConfirm();
   const [data, setData] = useState({ stats: null, logs: [] });
@@ -39,6 +65,13 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   const [printBatch, setPrintBatch] = useState(null);
   const [form, setForm] = useState({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
   const [saving, setSaving] = useState(false);
+
+  // Row selection & bulk action state
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [showBulkSaveModal, setShowBulkSaveModal] = useState(false);
+  const [bulkForm, setBulkForm] = useState(EMPTY_BULK_FORM);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selectAllRef = useRef(null);
 
   const canVerifyEdit = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
   const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
@@ -55,6 +88,145 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   useEffect(() => {
     load();
   }, [filterVariant]);
+
+  // Keep selectedIds synced with currently visible rows
+  useEffect(() => {
+    const visibleSet = new Set(data.logs.map((r) => r.id));
+    setSelectedIds((prev) => prev.filter((id) => visibleSet.has(id)));
+  }, [data.logs]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const totalVisible = data.logs.length;
+  const selectedCount = selectedIds.length;
+  const allSelected = totalVisible > 0 && selectedCount === totalVisible;
+  const someSelected = selectedCount > 0 && selectedCount < totalVisible;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected;
+    }
+  }, [someSelected]);
+
+  const selectedRows = useMemo(
+    () => data.logs.filter((r) => selectedSet.has(r.id)),
+    [data.logs, selectedSet]
+  );
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(data.logs.map((r) => r.id));
+    }
+  }
+
+  function toggleSelectRow(id) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function handleExportSelectedCsv() {
+    if (!selectedRows.length) return;
+    const headers = [
+      'Batch Code', 'Tanggal', 'Kadaluarsa', 'Sesi', 'Varian',
+      'Jagung (kg)', 'Dedak (kg)', 'Tepung Ikan (kg)', 'Min-10 (kg)', 'Pigmix (kg)', 'Lignobond (kg)',
+      'Total Input (kg)', 'Hasil Sak 25kg', 'Hasil Efektif (kg)', 'Yield (%)',
+      'Kadar Air Adonan (%)', 'Kadar Air Kering (%)', 'QC Status', 'Kepatuhan Formula', 'Operator', 'Catatan',
+    ];
+    const lines = [headers.join(',')];
+    for (const r of selectedRows) {
+      lines.push(
+        [
+          r.batch_code, r.prod_date, r.expiry_date, r.session, r.variant,
+          r.jagung_kg, r.dedak_kg, r.tepung_ikan_kg, r.mineral10_kg, r.pigmix_kg, r.lignobond_kg,
+          r.total_input_kg, r.output_sak25, r.effective_kg, r.yield_pct,
+          r.moisture_dough_pct, r.moisture_dry_pct, r.qc_status, r.formula_compliant ? 'OK' : 'Menyimpang',
+          r.operator_name, r.notes,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `log_produksi_terpilih_${selectedRows.length}batch_${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    onNotify?.(`${selectedRows.length} batch terpilih berhasil disimpan sebagai file CSV.`);
+  }
+
+  function openBulkSaveModal() {
+    setBulkForm(EMPTY_BULK_FORM);
+    setShowBulkSaveModal(true);
+  }
+
+  async function handleBulkSaveSubmit(e) {
+    e.preventDefault();
+    if (!selectedIds.length) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiRequest('/production/bulk-update', {
+        method: 'POST',
+        body: {
+          ids: selectedIds,
+          qc_status: bulkForm.qc_status,
+          session: bulkForm.session,
+          variant: bulkForm.variant,
+          operator_name: bulkForm.operator_name,
+          append_note: bulkForm.append_note,
+          mark_verified: bulkForm.mark_verified,
+        },
+      });
+      onNotify?.(`${res.updated_count} batch produksi berhasil disimpan & diperbarui!`);
+      setShowBulkSaveModal(false);
+      setSelectedIds([]);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (!selectedIds.length) return;
+    const previewCodes = selectedRows.slice(0, 3).map((r) => r.batch_code);
+    const extraCount = selectedRows.length - previewCodes.length;
+    const highlightText =
+      extraCount > 0
+        ? `${previewCodes.join(', ')} (+${extraCount} batch lainnya)`
+        : previewCodes.join(', ');
+
+    const ok = await confirm({
+      title: `Hapus ${selectedIds.length} Batch Produksi?`,
+      highlight: highlightText,
+      message: `Sebanyak ${selectedIds.length} baris log produksi yang dipilih akan dihapus permanen dari database pabrik dan kalkulasi stok akan disesuaikan kembali.`,
+      variant: 'danger',
+      confirmLabel: `Ya, Hapus ${selectedIds.length} Batch`,
+    });
+    if (!ok) return;
+
+    setBulkBusy(true);
+    try {
+      const res = await apiRequest('/production/bulk-delete', {
+        method: 'POST',
+        body: { ids: selectedIds },
+      });
+      onNotify?.(`${res.deleted_count} batch produksi berhasil dihapus.`);
+      setSelectedIds([]);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (prefillBatch) {
@@ -195,7 +367,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
           <div>
             <h2 className="card-title">Log Produksi Harian, Batch Karung & QC Kadar Air</h2>
             <p className="card-desc">
-              Setiap batch otomatis menghitung yield, kepatuhan formula (±1,5 poin), kadaluarsa (+90 hari), & QC kadar air. Klik <strong>⋮</strong> di pojok kanan baris untuk <strong>Edit & Verifikasi</strong> (Dion / PJ / Supervisor), <strong>Cetak Label</strong>, atau <strong>Hapus</strong>.
+              Setiap batch otomatis menghitung yield, kepatuhan formula (±1,5 poin), kadaluarsa (+90 hari), & QC kadar air. Centang baris atau <strong>Pilih Semua</strong> untuk <strong>Simpan</strong> maupun <strong>Hapus Batch</strong> secara massal, atau klik <strong>⋮</strong> untuk aksi per baris.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -220,10 +392,86 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
           </div>
         </div>
 
+        {/* Bulk Selection Toolbar */}
+        {selectedCount > 0 && (
+          <div className="bulk-action-bar" role="region" aria-label="Aksi massal batch produksi">
+            <div className="bulk-action-left">
+              <span className="bulk-count-pill">
+                <CheckSquare size={14} />
+                {allSelected
+                  ? `Semua ${selectedCount} batch dipilih`
+                  : `${selectedCount} dari ${totalVisible} batch dipilih`}
+              </span>
+              {!allSelected && totalVisible > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setSelectedIds(data.logs.map((r) => r.id))}
+                >
+                  Pilih Semua ({totalVisible})
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSelectedIds([])}
+              >
+                <X size={14} /> Batal Pilih
+              </button>
+            </div>
+
+            <div className="bulk-action-right">
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={handleExportSelectedCsv}
+                disabled={bulkBusy}
+              >
+                <Download size={14} /> Simpan CSV ({selectedCount})
+              </button>
+              {canVerifyEdit && (
+                <button
+                  id="btn-bulk-save"
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={openBulkSaveModal}
+                  disabled={bulkBusy}
+                >
+                  <Save size={14} /> Simpan Batch ({selectedCount})
+                </button>
+              )}
+              {canDelete && (
+                <button
+                  id="btn-bulk-delete"
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={handleBulkDelete}
+                  disabled={bulkBusy}
+                >
+                  <Trash2 size={14} /> Hapus Batch ({selectedCount})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
+                <th className="table-check-col">
+                  <input
+                    id="select-all-production"
+                    ref={selectAllRef}
+                    type="checkbox"
+                    className="table-checkbox"
+                    checked={allSelected}
+                    disabled={totalVisible === 0}
+                    onChange={toggleSelectAll}
+                    aria-label="Pilih semua batch produksi"
+                    title={allSelected ? 'Batalkan pilih semua' : 'Pilih semua baris'}
+                  />
+                </th>
                 <th>Batch & Tanggal</th>
                 <th>Sesi / Varian</th>
                 <th className="text-right">Input (kg)</th>
@@ -236,93 +484,105 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
               </tr>
             </thead>
             <tbody>
-              {data.logs.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <div className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>{row.batch_code}</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                      {row.prod_date} · Exp: {row.expiry_date}
-                    </div>
-                  </td>
-                  <td>
-                    <span className="badge badge-neutral">{row.session}</span>{' '}
-                    <strong>{row.variant}</strong>
-                  </td>
-                  <td className="text-right mono">
-                    {formatNum(row.total_input_kg, 1)}
-                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
-                      J:{row.jagung_kg} D:{row.dedak_kg} I:{row.tepung_ikan_kg}
-                    </div>
-                  </td>
-                  <td className="text-right mono">
-                    <strong>{formatNum(row.effective_kg, 1)} kg</strong>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.output_sak25} sak 25kg</div>
-                  </td>
-                  <td className="text-right mono">
-                    <span className={`badge ${row.yield_pct >= 98 && row.yield_pct <= 100.5 ? 'badge-ok' : 'badge-warn'}`}>
-                      {row.yield_pct !== null ? `${row.yield_pct}%` : '-'}
-                    </span>
-                  </td>
-                  <td className="text-right mono">
-                    <div>Kering: <strong>{row.moisture_dry_pct ?? '-'}%</strong></div>
-                    <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Adonan: {row.moisture_dough_pct ?? '-'}%</div>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                      <span
-                        className={`badge ${
-                          String(row.qc_status).includes('DITOLAK')
-                            ? 'badge-danger'
-                            : String(row.qc_status).includes('JEMUR')
-                            ? 'badge-warn'
-                            : 'badge-ok'
-                        }`}
-                      >
-                        {row.qc_status}
+              {data.logs.map((row) => {
+                const isSelected = selectedSet.has(row.id);
+                return (
+                  <tr key={row.id} className={isSelected ? 'row-selected' : undefined}>
+                    <td className="table-check-col">
+                      <input
+                        type="checkbox"
+                        className="table-checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectRow(row.id)}
+                        aria-label={`Pilih batch ${row.batch_code}`}
+                      />
+                    </td>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>{row.batch_code}</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {row.prod_date} · Exp: {row.expiry_date}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="badge badge-neutral">{row.session}</span>{' '}
+                      <strong>{row.variant}</strong>
+                    </td>
+                    <td className="text-right mono">
+                      {formatNum(row.total_input_kg, 1)}
+                      <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                        J:{row.jagung_kg} D:{row.dedak_kg} I:{row.tepung_ikan_kg}
+                      </div>
+                    </td>
+                    <td className="text-right mono">
+                      <strong>{formatNum(row.effective_kg, 1)} kg</strong>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.output_sak25} sak 25kg</div>
+                    </td>
+                    <td className="text-right mono">
+                      <span className={`badge ${row.yield_pct >= 98 && row.yield_pct <= 100.5 ? 'badge-ok' : 'badge-warn'}`}>
+                        {row.yield_pct !== null ? `${row.yield_pct}%` : '-'}
                       </span>
-                      {row.formula_compliant ? (
-                        <span style={{ fontSize: 11, color: 'var(--status-ok)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                          <CheckCircle2 size={12} /> Patuh (±{row.formula_max_diff})
+                    </td>
+                    <td className="text-right mono">
+                      <div>Kering: <strong>{row.moisture_dry_pct ?? '-'}%</strong></div>
+                      <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Adonan: {row.moisture_dough_pct ?? '-'}%</div>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                        <span
+                          className={`badge ${
+                            String(row.qc_status).includes('DITOLAK')
+                              ? 'badge-danger'
+                              : String(row.qc_status).includes('JEMUR')
+                              ? 'badge-warn'
+                              : 'badge-ok'
+                          }`}
+                        >
+                          {row.qc_status}
                         </span>
-                      ) : (
-                        <span style={{ fontSize: 11, color: 'var(--status-warn)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                          <AlertTriangle size={12} /> Deviasi {row.formula_max_diff} poin
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td style={{ maxWidth: 230 }}>
-                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{row.operator_name}</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
-                    <RowActionMenu
-                      label={`Aksi batch ${row.batch_code}`}
-                      items={[
-                        {
-                          label: 'Edit & Verifikasi',
-                          icon: Edit3,
-                          hidden: !canVerifyEdit,
-                          onClick: () => openEditModal(row),
-                        },
-                        {
-                          label: 'Cetak Label Karung',
-                          icon: Printer,
-                          onClick: () => setPrintBatch(row),
-                        },
-                        {
-                          label: 'Hapus Batch',
-                          icon: Trash2,
-                          danger: true,
-                          divider: true,
-                          hidden: !canDelete,
-                          onClick: () => handleDelete(row.id, row.batch_code),
-                        },
-                      ]}
-                    />
-                  </td>
-                </tr>
-              ))}
+                        {row.formula_compliant ? (
+                          <span style={{ fontSize: 11, color: 'var(--status-ok)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <CheckCircle2 size={12} /> Patuh (±{row.formula_max_diff})
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 11, color: 'var(--status-warn)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <AlertTriangle size={12} /> Deviasi {row.formula_max_diff} poin
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td style={{ maxWidth: 230 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{row.operator_name}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{row.notes || '—'}</div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionMenu
+                        label={`Aksi batch ${row.batch_code}`}
+                        items={[
+                          {
+                            label: 'Edit & Verifikasi',
+                            icon: Edit3,
+                            hidden: !canVerifyEdit,
+                            onClick: () => openEditModal(row),
+                          },
+                          {
+                            label: 'Cetak Label Karung',
+                            icon: Printer,
+                            onClick: () => setPrintBatch(row),
+                          },
+                          {
+                            label: 'Hapus Batch',
+                            icon: Trash2,
+                            danger: true,
+                            divider: true,
+                            hidden: !canDelete,
+                            onClick: () => handleDelete(row.id, row.batch_code),
+                          },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -330,6 +590,124 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
 
       {printBatch && (
         <PrintDocumentsModal mode="label" record={printBatch} onClose={() => setPrintBatch(null)} />
+      )}
+
+      {/* Bulk Save / Verify Selected Batches Modal */}
+      {showBulkSaveModal && (
+        <div className="modal-backdrop" onClick={() => setShowBulkSaveModal(false)}>
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleBulkSaveSubmit}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Simpan & Verifikasi {selectedCount} Batch Terpilih</h3>
+                <p className="card-desc">
+                  Kosongkan kolom yang tidak ingin diubah. Perubahan akan disimpan sekaligus ke seluruh baris terpilih.
+                </p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowBulkSaveModal(false)}>✕</button>
+            </div>
+
+            <div className="modal-body">
+              <div className="bulk-preview-chips">
+                {selectedRows.slice(0, 6).map((r) => (
+                  <span key={r.id} className="badge badge-neutral mono">{r.batch_code}</span>
+                ))}
+                {selectedRows.length > 6 && (
+                  <span className="badge badge-info">+{selectedRows.length - 6} batch lainnya</span>
+                )}
+              </div>
+
+              <div className="form-grid">
+                <div className="field">
+                  <label>Status QC (Opsional)</label>
+                  <select
+                    value={bulkForm.qc_status}
+                    onChange={(e) => setBulkForm({ ...bulkForm, qc_status: e.target.value })}
+                  >
+                    <option value="">— Biarkan sesuai masing-masing baris —</option>
+                    <option value="LOLOS QC">LOLOS QC</option>
+                    <option value="JEMUR ULANG">JEMUR ULANG</option>
+                    <option value="DITOLAK">DITOLAK</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Sesi Produksi (Opsional)</label>
+                  <select
+                    value={bulkForm.session}
+                    onChange={(e) => setBulkForm({ ...bulkForm, session: e.target.value })}
+                  >
+                    <option value="">— Biarkan sesuai masing-masing baris —</option>
+                    <option value="Pagi">Pagi</option>
+                    <option value="Siang">Siang</option>
+                    <option value="Malam">Malam</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Varian Pakan (Opsional)</label>
+                  <select
+                    value={bulkForm.variant}
+                    onChange={(e) => setBulkForm({ ...bulkForm, variant: e.target.value })}
+                  >
+                    <option value="">— Biarkan sesuai masing-masing baris —</option>
+                    <option value="Starter">Starter</option>
+                    <option value="Grower">Grower</option>
+                    <option value="Finisher">Finisher</option>
+                    <option value="Lapangan">Lapangan</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Operator (Opsional)</label>
+                  <input
+                    value={bulkForm.operator_name}
+                    onChange={(e) => setBulkForm({ ...bulkForm, operator_name: e.target.value })}
+                    placeholder="Kosongkan jika tetap"
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Tambahkan Catatan Verifikasi (Opsional)</label>
+                <input
+                  value={bulkForm.append_note}
+                  onChange={(e) => setBulkForm({ ...bulkForm, append_note: e.target.value })}
+                  placeholder="Mis. Sudah diaudit & cocok dengan stok gudang"
+                />
+              </div>
+
+              <label className="bulk-check-option">
+                <input
+                  type="checkbox"
+                  className="table-checkbox"
+                  checked={bulkForm.mark_verified}
+                  onChange={(e) => setBulkForm({ ...bulkForm, mark_verified: e.target.checked })}
+                />
+                <span>
+                  Catat stempel verifikasi otomatis (<strong>{currentUser?.full_name || 'Admin'}</strong>) jika catatan kosong
+                </span>
+              </label>
+            </div>
+
+            <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={handleExportSelectedCsv}
+              >
+                <Download size={14} /> Unduh CSV Terpilih
+              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn btn-outline" onClick={() => setShowBulkSaveModal(false)}>
+                  Batal
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={bulkBusy}>
+                  <Save size={14} /> {bulkBusy ? 'Menyimpan...' : `Simpan ${selectedCount} Batch`}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Add / Edit & Verify Batch Modal */}

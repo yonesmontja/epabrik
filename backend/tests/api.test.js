@@ -764,6 +764,92 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(rootScan.status, 200);
     assert.ok(rootScan.data.total_scanned >= 1300);
   });
+
+  it('Supports bulk-update (simpan massal) and bulk-delete on production logs with RBAC enforcement', async () => {
+    // Create 2 temporary production batches to test bulk operations cleanly
+    const b1 = await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-12-08',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagung_kg: 40,
+        dedak_kg: 10.38,
+        tepung_ikan_kg: 19.05,
+        mineral10_kg: 0.71,
+        pigmix_kg: 0.35,
+        lignobond_kg: 0.14,
+        output_sak25: 2.8,
+        weighed_kg: 70,
+        moisture_dry_pct: 10.8,
+        operator_name: 'Pit',
+        notes: 'Batch uji bulk 1',
+      },
+      theoToken
+    );
+    const b2 = await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-12-08',
+        session: 'Siang',
+        variant: 'Grower',
+        jagung_kg: 40,
+        dedak_kg: 10.38,
+        tepung_ikan_kg: 19.05,
+        mineral10_kg: 0.71,
+        pigmix_kg: 0.35,
+        lignobond_kg: 0.14,
+        output_sak25: 2.8,
+        weighed_kg: 70,
+        moisture_dry_pct: 11.0,
+        operator_name: 'Gabriel',
+        notes: 'Batch uji bulk 2',
+      },
+      theoToken
+    );
+    assert.equal(b1.status, 201);
+    assert.equal(b2.status, 201);
+    const ids = [b1.data.log.id, b2.data.log.id];
+
+    // Operator (pit) cannot bulk-update or bulk-delete
+    const forbiddenUpdate = await request(
+      'POST',
+      '/api/production/bulk-update',
+      { ids, mark_verified: true },
+      pitToken
+    );
+    assert.equal(forbiddenUpdate.status, 403);
+
+    const forbiddenDelete = await request(
+      'POST',
+      '/api/production/bulk-delete',
+      { ids },
+      pitToken
+    );
+    assert.equal(forbiddenDelete.status, 403);
+
+    // PJ Pabrik (theo) can bulk-update (simpan massal)
+    const upd = await request(
+      'POST',
+      '/api/production/bulk-update',
+      {
+        ids,
+        qc_status: 'LOLOS QC',
+        append_note: 'Verifikasi massal selesai',
+      },
+      theoToken
+    );
+    assert.equal(upd.status, 200);
+    assert.equal(upd.data.updated_count, 2);
+
+    // PJ Pabrik (theo) can bulk-delete
+    const del = await request('POST', '/api/production/bulk-delete', { ids }, theoToken);
+    assert.equal(del.status, 200);
+    assert.equal(del.data.deleted_count, 2);
+    assert.equal(del.data.deleted_codes.length, 2);
+  });
 });
 
 

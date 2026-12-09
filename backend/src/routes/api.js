@@ -530,6 +530,146 @@ function createApiRouter() {
     res.json({ deleted: true });
   });
 
+  router.post(
+    '/production/bulk-update',
+    requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'),
+    (req, res) => {
+      const db = getDb();
+      const body = req.body || {};
+      const ids = Array.from(
+        new Set(
+          (Array.isArray(body.ids) ? body.ids : [])
+            .map((v) => Number(v))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      );
+      if (!ids.length) {
+        return res.status(400).json({ error: 'Pilih minimal 1 baris batch produksi terlebih dahulu.' });
+      }
+
+      const qcStatus = typeof body.qc_status === 'string' ? body.qc_status.trim() : '';
+      const session = typeof body.session === 'string' ? body.session.trim() : '';
+      const variant = typeof body.variant === 'string' ? body.variant.trim() : '';
+      const operatorName = typeof body.operator_name === 'string' ? body.operator_name.trim() : '';
+      const appendNote = typeof body.append_note === 'string' ? body.append_note.trim() : '';
+      const markVerified = Boolean(body.mark_verified);
+
+      const effectiveNote =
+        appendNote ||
+        (markVerified
+          ? `Diverifikasi massal oleh ${req.user?.full_name || 'Admin'} (${new Date().toISOString().slice(0, 10)})`
+          : '');
+
+      if (!qcStatus && !session && !variant && !operatorName && !effectiveNote) {
+        return res.status(400).json({ error: 'Pilih minimal satu perubahan yang ingin disimpan pada batch terpilih.' });
+      }
+
+      const updatedCodes = [];
+      db.exec('BEGIN');
+      try {
+        const selectStmt = db.prepare('SELECT id, batch_code, notes FROM production_logs WHERE id = ?');
+        const setClauses = [];
+        if (qcStatus) setClauses.push('qc_status = ?');
+        if (session) setClauses.push('session = ?');
+        if (variant) setClauses.push('variant = ?');
+        if (operatorName) setClauses.push('operator_name = ?');
+        if (effectiveNote) setClauses.push('notes = ?');
+        const updateStmt = db.prepare(`UPDATE production_logs SET ${setClauses.join(', ')} WHERE id = ?`);
+
+        for (const id of ids) {
+          const row = selectStmt.get(id);
+          if (!row) continue;
+          const params = [];
+          if (qcStatus) params.push(qcStatus);
+          if (session) params.push(session);
+          if (variant) params.push(variant);
+          if (operatorName) params.push(operatorName);
+          if (effectiveNote) {
+            const existingNotes = (row.notes || '').trim();
+            params.push(existingNotes ? `${existingNotes} · ${effectiveNote}` : effectiveNote);
+          }
+          params.push(id);
+          updateStmt.run(...params);
+          updatedCodes.push(row.batch_code);
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+
+      if (!updatedCodes.length) {
+        return res.status(404).json({ error: 'Tidak ada baris log produksi yang cocok ditemukan.' });
+      }
+
+      const summaryParts = [];
+      if (qcStatus) summaryParts.push(`QC=${qcStatus}`);
+      if (session) summaryParts.push(`Sesi=${session}`);
+      if (variant) summaryParts.push(`Varian=${variant}`);
+      if (operatorName) summaryParts.push(`Operator=${operatorName}`);
+      if (effectiveNote) summaryParts.push(`Catatan="${effectiveNote}"`);
+
+      recordAudit(db, req, {
+        action: 'BULK_UPDATE_PRODUCTION',
+        entity: 'production_logs',
+        entity_id: `${updatedCodes.length}_batches`,
+        details: `Simpan massal ${updatedCodes.length} batch (${summaryParts.join(', ')}): ${updatedCodes.slice(0, 8).join(', ')}${updatedCodes.length > 8 ? ` (+${updatedCodes.length - 8} lainnya)` : ''}.`,
+      });
+
+      res.json({ updated_count: updatedCodes.length, updated_codes: updatedCodes });
+    }
+  );
+
+  router.post(
+    '/production/bulk-delete',
+    requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'),
+    (req, res) => {
+      const db = getDb();
+      const ids = Array.from(
+        new Set(
+          (Array.isArray(req.body?.ids) ? req.body.ids : [])
+            .map((v) => Number(v))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      );
+      if (!ids.length) {
+        return res.status(400).json({ error: 'Pilih minimal 1 baris batch produksi untuk dihapus.' });
+      }
+
+      const deletedCodes = [];
+      db.exec('BEGIN');
+      try {
+        const CHUNK = 200;
+        for (let i = 0; i < ids.length; i += CHUNK) {
+          const slice = ids.slice(i, i + CHUNK);
+          const placeholders = slice.map(() => '?').join(',');
+          const rows = db
+            .prepare(`SELECT id, batch_code FROM production_logs WHERE id IN (${placeholders})`)
+            .all(...slice);
+          for (const r of rows) deletedCodes.push(r.batch_code);
+          db.prepare(`DELETE FROM production_logs WHERE id IN (${placeholders})`).run(...slice);
+        }
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+
+      if (!deletedCodes.length) {
+        return res.status(404).json({ error: 'Baris log produksi yang dipilih tidak ditemukan.' });
+      }
+
+      recordAudit(db, req, {
+        action: 'BULK_DELETE_PRODUCTION',
+        entity: 'production_logs',
+        entity_id: `${deletedCodes.length}_batches`,
+        details: `Menghapus massal ${deletedCodes.length} batch produksi: ${deletedCodes.slice(0, 10).join(', ')}${deletedCodes.length > 10 ? ` (+${deletedCodes.length - 10} lainnya)` : ''}.`,
+      });
+
+      res.json({ deleted_count: deletedCodes.length, deleted_codes: deletedCodes });
+    }
+  );
+
   router.get('/production/export.csv', (_req, res) => {
     const db = getDb();
     const logs = db.prepare('SELECT * FROM production_logs ORDER BY prod_date ASC, id ASC').all();
