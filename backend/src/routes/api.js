@@ -29,6 +29,7 @@ const {
 } = require('../services/analyticsService');
 const {
   refreshDriveFolder,
+  refreshRootDriveFolder,
   syncFromGoogleSheets,
   syncSalesFromGoogleSheets,
   sync4W1HFromGoogleSheets,
@@ -50,6 +51,17 @@ const {
   SAMPLE_THEO_WA_CHAT,
 } = require('../services/waAiParser');
 const { analyzeGoogleDriveFolder } = require('../services/gdriveAiAnalyzer');
+const {
+  getBusinessFrameworkSummary,
+  calculateLandedCost,
+  calculatePigWeightAndFeeding,
+} = require('../services/businessFrameworkService');
+const {
+  getAutomationsDashboard,
+  runAutomationJob,
+  runAllAutomations,
+  ensureAutomationJobsSeeded,
+} = require('../services/automationEngine');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -2759,6 +2771,431 @@ function createApiRouter() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(chosen.filePath);
+  });
+
+  // ---------------------------------------------------------------------------
+  // GDRIVE ROOT 23-SUBFOLDER FULL SCAN (Proyek Marten - Pakan Babi KPG)
+  // ---------------------------------------------------------------------------
+  router.post('/integrations/gdrive/refresh-root', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const allowLive = req.body?.allow_live !== false;
+      const result = await refreshRootDriveFolder(db, { allowLive });
+      recordAudit(db, req, {
+        action: 'REFRESH_GDRIVE_ROOT',
+        entity: 'gdrive_files',
+        entity_id: result.root_folder_id,
+        details: `Scan 23 subfolder (${result.total_scanned} item via ${result.transport})`,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: err.message });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // KERANGKA SISTEM BISNIS MARTEN (23 SUBFOLDER GDRIVE)
+  // ---------------------------------------------------------------------------
+  router.get('/framework', (_req, res) => {
+    const db = getDb();
+    res.json(getBusinessFrameworkSummary(db));
+  });
+
+  router.post('/framework/landed-cost', (req, res) => {
+    res.json(calculateLandedCost(req.body || {}));
+  });
+
+  router.post('/framework/pig-weight', (req, res) => {
+    res.json(calculatePigWeightAndFeeding(req.body || {}));
+  });
+
+  // QMS NCR & CAPA CRUD (SOP-MTU-05/06/07)
+  router.post('/framework/ncr', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    const description = String(b.description || '').trim();
+    if (!description) {
+      return res.status(400).json({ error: 'Deskripsi ketidaksesuaian (NCR) wajib diisi.' });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const ncrNumber =
+      String(b.ncr_number || '').trim() ||
+      `NCR-${today.replace(/-/g, '')}-${String(Math.floor(Math.random() * 900) + 100)}`;
+    const info = db
+      .prepare(`
+        INSERT INTO qms_ncr_capa (
+          ncr_number, report_date, source_type, batch_code, machine_code, severity,
+          description, root_cause, disposition, capa_action, pic_name, due_date, status, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        ncrNumber,
+        b.report_date || today,
+        b.source_type || 'Produksi',
+        b.batch_code || '',
+        b.machine_code || '',
+        b.severity || 'Sedang',
+        description,
+        b.root_cause || '',
+        b.disposition || 'Rework',
+        b.capa_action || '',
+        b.pic_name || req.user.full_name,
+        b.due_date || addDays(today, 7),
+        b.status || 'Terbuka',
+        req.user.full_name
+      );
+    const created = db.prepare('SELECT * FROM qms_ncr_capa WHERE id = ?').get(info.lastInsertRowid);
+    recordAudit(db, req, {
+      action: 'CREATE_NCR',
+      entity: 'qms_ncr_capa',
+      entity_id: ncrNumber,
+      details: description.slice(0, 140),
+    });
+    res.status(201).json({ ncr: created });
+  });
+
+  router.patch('/framework/ncr/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM qms_ncr_capa WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Tiket NCR tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE qms_ncr_capa
+      SET severity = ?, description = ?, root_cause = ?, disposition = ?, capa_action = ?,
+          pic_name = ?, due_date = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      b.severity ?? existing.severity,
+      b.description ?? existing.description,
+      b.root_cause ?? existing.root_cause,
+      b.disposition ?? existing.disposition,
+      b.capa_action ?? existing.capa_action,
+      b.pic_name ?? existing.pic_name,
+      b.due_date ?? existing.due_date,
+      b.status ?? existing.status,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM qms_ncr_capa WHERE id = ?').get(id);
+    res.json({ ncr: updated });
+  });
+
+  router.delete('/framework/ncr/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    db.prepare('DELETE FROM qms_ncr_capa WHERE id = ?').run(id);
+    res.json({ deleted: true, id });
+  });
+
+  // Farm PoC Trials CRUD (02_TDU_Ternak / PoC_Marten_v7)
+  router.post('/framework/poc-trials', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    const kandang = String(b.kandang_name || '').trim();
+    const feedType = String(b.feed_type || '').trim();
+    if (!kandang || !feedType) {
+      return res.status(400).json({ error: 'Nama kandang dan jenis pakan uji wajib diisi.' });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const trialCode =
+      String(b.trial_code || '').trim() ||
+      `POC-${today.replace(/-/g, '').slice(2)}-${String(Math.floor(Math.random() * 90) + 10)}`;
+    const days = Math.max(1, Number(b.observation_days || 10));
+    const w0 = Number(b.initial_weight_kg || 0);
+    const w1 = Number(b.current_weight_kg || w0);
+    const intake = Number(b.intake_g_per_day || 2000);
+    const adg =
+      b.adg_g_per_day !== undefined && b.adg_g_per_day !== ''
+        ? Number(b.adg_g_per_day)
+        : Math.round((((w1 - w0) * 1000) / days) * 10) / 10;
+    const fcr =
+      b.fcr !== undefined && b.fcr !== ''
+        ? Number(b.fcr)
+        : adg > 0
+          ? Math.round((intake / adg) * 100) / 100
+          : 0;
+
+    const info = db
+      .prepare(`
+        INSERT INTO farm_poc_trials (
+          trial_code, kandang_name, feed_type, phase, pig_count, start_date, observation_days,
+          initial_weight_kg, current_weight_kg, intake_g_per_day, adg_g_per_day, fcr,
+          target_adg_g, target_fcr, status, notes, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        trialCode,
+        kandang,
+        feedType,
+        b.phase || 'Grower',
+        Number(b.pig_count || 1),
+        b.start_date || today,
+        days,
+        w0,
+        w1,
+        intake,
+        adg,
+        fcr,
+        Number(b.target_adg_g || 450),
+        Number(b.target_fcr || 2.5),
+        b.status || 'Berjalan',
+        b.notes || '',
+        req.user.full_name
+      );
+    const created = db.prepare('SELECT * FROM farm_poc_trials WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ trial: created });
+  });
+
+  router.patch('/framework/poc-trials/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM farm_poc_trials WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Data PoC kandang tidak ditemukan.' });
+    const b = req.body || {};
+    const days = Math.max(1, Number(b.observation_days ?? existing.observation_days));
+    const w0 = Number(b.initial_weight_kg ?? existing.initial_weight_kg);
+    const w1 = Number(b.current_weight_kg ?? existing.current_weight_kg);
+    const intake = Number(b.intake_g_per_day ?? existing.intake_g_per_day);
+    const adg =
+      b.adg_g_per_day !== undefined
+        ? Number(b.adg_g_per_day)
+        : Math.round((((w1 - w0) * 1000) / days) * 10) / 10;
+    const fcr =
+      b.fcr !== undefined
+        ? Number(b.fcr)
+        : adg > 0
+          ? Math.round((intake / adg) * 100) / 100
+          : existing.fcr;
+    db.prepare(`
+      UPDATE farm_poc_trials
+      SET observation_days = ?, initial_weight_kg = ?, current_weight_kg = ?, intake_g_per_day = ?,
+          adg_g_per_day = ?, fcr = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(days, w0, w1, intake, adg, fcr, b.status ?? existing.status, b.notes ?? existing.notes, id);
+    const updated = db.prepare('SELECT * FROM farm_poc_trials WHERE id = ?').get(id);
+    res.json({ trial: updated });
+  });
+
+  router.delete('/framework/poc-trials/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur'), (req, res) => {
+    const db = getDb();
+    db.prepare('DELETE FROM farm_poc_trials WHERE id = ?').run(Number(req.params.id));
+    res.json({ deleted: true });
+  });
+
+  // Business Risks CRUD (Lampiran_Pakan_Babi_2027_v1)
+  router.post('/framework/risks', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!String(b.title || '').trim() || !String(b.mitigation || '').trim()) {
+      return res.status(400).json({ error: 'Judul risiko dan rencana mitigasi wajib diisi.' });
+    }
+    const maxNo = db.prepare('SELECT COALESCE(MAX(risk_no), 0) AS m FROM business_risks').get().m;
+    const likelihood = Math.min(5, Math.max(1, Number(b.likelihood || 3)));
+    const impact = Math.min(5, Math.max(1, Number(b.impact || 4)));
+    const score = likelihood * impact;
+    const info = db
+      .prepare(`
+        INSERT INTO business_risks (risk_no, title, category, likelihood, impact, score, mitigation, pic_name, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        maxNo + 1,
+        String(b.title).trim(),
+        b.category || 'Operasional',
+        likelihood,
+        impact,
+        score,
+        String(b.mitigation).trim(),
+        b.pic_name || req.user.full_name,
+        b.status || 'Aktif'
+      );
+    const created = db.prepare('SELECT * FROM business_risks WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ risk: created });
+  });
+
+  router.patch('/framework/risks/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM business_risks WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Risiko tidak ditemukan.' });
+    const b = req.body || {};
+    const likelihood = Math.min(5, Math.max(1, Number(b.likelihood ?? existing.likelihood)));
+    const impact = Math.min(5, Math.max(1, Number(b.impact ?? existing.impact)));
+    const score = likelihood * impact;
+    db.prepare(`
+      UPDATE business_risks
+      SET likelihood = ?, impact = ?, score = ?, mitigation = ?, pic_name = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      likelihood,
+      impact,
+      score,
+      b.mitigation ?? existing.mitigation,
+      b.pic_name ?? existing.pic_name,
+      b.status ?? existing.status,
+      id
+    );
+    res.json({ risk: db.prepare('SELECT * FROM business_risks WHERE id = ?').get(id) });
+  });
+
+  // Strategic Vendors CRUD
+  router.post('/framework/vendors', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    if (!String(b.vendor_name || '').trim()) {
+      return res.status(400).json({ error: 'Nama vendor wajib diisi.' });
+    }
+    const info = db
+      .prepare(`
+        INSERT INTO strategic_vendors (vendor_name, category, offer_notes, status, next_step, contact_info, source_folder)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        String(b.vendor_name).trim(),
+        b.category || 'Bahan Baku',
+        b.offer_notes || '',
+        b.status || 'Aktif',
+        b.next_step || '',
+        b.contact_info || '',
+        b.source_folder || '04_Supply_Chain'
+      );
+    res.status(201).json({ vendor: db.prepare('SELECT * FROM strategic_vendors WHERE id = ?').get(info.lastInsertRowid) });
+  });
+
+  router.patch('/framework/vendors/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM strategic_vendors WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Vendor tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE strategic_vendors
+      SET offer_notes = ?, status = ?, next_step = ?, contact_info = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      b.offer_notes ?? existing.offer_notes,
+      b.status ?? existing.status,
+      b.next_step ?? existing.next_step,
+      b.contact_info ?? existing.contact_info,
+      id
+    );
+    res.json({ vendor: db.prepare('SELECT * FROM strategic_vendors WHERE id = ?').get(id) });
+  });
+
+  // Pelepasan Bertahap SDM OAP Mandiri (5 Jan - Mei 2027) Update
+  router.patch('/framework/oap-autonomy/:username', requireAuth, (req, res) => {
+    const db = getDb();
+    const uname = String(req.params.username || '').trim();
+    const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
+    if (!existing) return res.status(404).json({ error: 'Profil SDM tidak ditemukan.' });
+    const b = req.body || {};
+    db.prepare(`
+      UPDATE hr_profiles
+      SET autonomy_stage = ?,
+          bmk_bahasa = ?,
+          bmk_matematika = ?,
+          bmk_komputer = ?,
+          obs_log_same_day = ?,
+          obs_decision_authority = ?,
+          obs_proactive_report = ?,
+          obs_peer_coaching = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE username = ?
+    `).run(
+      b.autonomy_stage ?? existing.autonomy_stage,
+      Number(b.bmk_bahasa ?? existing.bmk_bahasa),
+      Number(b.bmk_matematika ?? existing.bmk_matematika),
+      Number(b.bmk_komputer ?? existing.bmk_komputer),
+      b.obs_log_same_day !== undefined ? (b.obs_log_same_day ? 1 : 0) : existing.obs_log_same_day,
+      b.obs_decision_authority !== undefined ? (b.obs_decision_authority ? 1 : 0) : existing.obs_decision_authority,
+      b.obs_proactive_report !== undefined ? (b.obs_proactive_report ? 1 : 0) : existing.obs_proactive_report,
+      b.obs_peer_coaching !== undefined ? (b.obs_peer_coaching ? 1 : 0) : existing.obs_peer_coaching,
+      uname
+    );
+    res.json({ profile: db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // BACKGROUND AUTOMATIONS ENGINE (5 Automations dari Subfolder Internal GDrive)
+  // ---------------------------------------------------------------------------
+  router.get('/automations', (_req, res) => {
+    const db = getDb();
+    res.json(getAutomationsDashboard(db));
+  });
+
+  router.patch('/automations/:jobKey', requireAuth, (req, res) => {
+    const db = getDb();
+    ensureAutomationJobsSeeded(db);
+    const jobKey = String(req.params.jobKey || '').trim();
+    const existing = db.prepare('SELECT * FROM automation_jobs WHERE job_key = ?').get(jobKey);
+    if (!existing) return res.status(404).json({ error: `Automation '${jobKey}' tidak ditemukan.` });
+    const b = req.body || {};
+    const enabled = b.enabled !== undefined ? (b.enabled ? 1 : 0) : existing.enabled;
+    const interval = Math.max(5, Math.min(1440, Number(b.interval_minutes ?? existing.interval_minutes)));
+    const nextRun = new Date(Date.now() + interval * 60 * 1000).toISOString();
+    db.prepare(`
+      UPDATE automation_jobs
+      SET enabled = ?, interval_minutes = ?, status = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE job_key = ?
+    `).run(enabled, interval, enabled ? 'Aktif' : 'Dijeda', nextRun, jobKey);
+    const updated = db.prepare('SELECT * FROM automation_jobs WHERE job_key = ?').get(jobKey);
+    recordAudit(db, req, {
+      action: 'UPDATE_AUTOMATION',
+      entity: 'automation_jobs',
+      entity_id: jobKey,
+      details: `enabled=${enabled}, interval=${interval}m`,
+    });
+    res.json({ job: updated });
+  });
+
+  router.post('/automations/run-all', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const allowLive = Boolean(req.body?.allow_live);
+      const summary = await runAllAutomations(db, { triggerType: 'manual', allowLive });
+      recordAudit(db, req, {
+        action: 'RUN_ALL_AUTOMATIONS',
+        entity: 'automation_jobs',
+        entity_id: 'ALL',
+        details: `${summary.succeeded}/${summary.total_executed} automations selesai`,
+      });
+      res.json(summary);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/automations/:jobKey/run', requireAuth, async (req, res) => {
+    try {
+      const db = getDb();
+      const jobKey = String(req.params.jobKey || '').trim();
+      const allowLive = Boolean(req.body?.allow_live);
+      const result = await runAutomationJob(db, jobKey, { triggerType: 'manual', allowLive });
+      recordAudit(db, req, {
+        action: 'RUN_AUTOMATION',
+        entity: 'automation_jobs',
+        entity_id: jobKey,
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  router.patch('/automations/alerts/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM automation_alerts WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Alert automasi tidak ditemukan.' });
+    const status = String(req.body?.status || 'Selesai').trim();
+    const resolvedAt = status === 'Selesai' || status === 'Diabaikan' ? new Date().toISOString() : '';
+    db.prepare(`
+      UPDATE automation_alerts
+      SET status = ?, resolved_by = ?, resolved_at = ?
+      WHERE id = ?
+    `).run(status, req.user.full_name, resolvedAt, id);
+    res.json({ alert: db.prepare('SELECT * FROM automation_alerts WHERE id = ?').get(id) });
   });
 
   return router;

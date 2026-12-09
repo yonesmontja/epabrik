@@ -628,6 +628,142 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(headRes.headers.get('content-type'), 'application/vnd.android.package-archive');
     assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.1-arm64\.apk/);
   });
+
+  it('GET /api/framework serves complete 23-subfolder MARTEN business framework (2027, QMS v1.4, PoC, Risks, Vendors, OAP)', async () => {
+    const res = await request('GET', '/api/framework');
+    assert.equal(res.status, 200);
+    assert.equal(res.data.folder_ecosystem.length, 23);
+    assert.ok(res.data.root_gdrive.total_indexed_files >= 1300);
+    assert.equal(res.data.projection_2027.summary.base_total_sak, 26500);
+    assert.equal(res.data.projection_2027.summary.stretch_total_sak, 38000);
+    assert.equal(res.data.projection_2027.margin_allocation.length, 5);
+    assert.ok(res.data.qms.sops.length >= 32);
+    assert.equal(res.data.qms.training_modules.length, 15);
+    assert.ok(res.data.farm_poc.trials.length >= 5);
+    assert.ok(res.data.risks.length >= 11);
+    assert.ok(res.data.supply_chain.vendors.length >= 13);
+    assert.ok(res.data.marketing_and_competitors.competitors.length >= 8);
+    assert.equal(res.data.oap_autonomy.observable_criteria.length, 4);
+  });
+
+  it('POST /api/framework/landed-cost & /api/framework/pig-weight compute Supply Chain & Gompertz calculators accurately', async () => {
+    const lcJagung = await request('POST', '/api/framework/landed-cost', {
+      mode: 'jagung_kontainer',
+      local_nabire_rp: 6000,
+      pipil_price_rp: 4700,
+      sea_freight_rp: 11000000,
+    });
+    assert.equal(lcJagung.status, 200);
+    assert.equal(lcJagung.data.scenario_a_tongkol.verdict, 'TIDAK LAYAK');
+    assert.equal(lcJagung.data.scenario_b_pipil.verdict, 'TIPIS');
+    assert.ok(lcJagung.data.scenario_b_pipil.landed_cost_per_kg < 6000);
+
+    const lcIkan = await request('POST', '/api/framework/landed-cost', {
+      mode: 'ikan_supiori',
+      volume_kg: 2000,
+      dry_price_rp: 5000,
+      benchmark_makassar_rp: 11000,
+    });
+    assert.equal(lcIkan.status, 200);
+    assert.ok(lcIkan.data.landed_cost_per_kg < 11000);
+
+    const pig = await request('POST', '/api/framework/pig-weight', {
+      chest_girth_cm: 110,
+      body_length_cm: 120,
+      age_days: 150,
+    });
+    assert.equal(pig.status, 200);
+    assert.ok(pig.data.estimated_weight_kg > 100);
+    assert.equal(pig.data.recommended_feed_kg_day, 3.5);
+  });
+
+  it('Supports CRUD for QMS NCR/CAPA, Farm PoC Trials, Business Risks, and SDM OAP Autonomy stages', async () => {
+    const login = await request('POST', '/api/auth/login', { username: 'dion', pin: '1234' });
+    const token = login.data.token;
+
+    const ncr = await request('POST', '/api/framework/ncr', {
+      batch_code: 'MRT-TEST-01',
+      severity: 'Tinggi',
+      description: 'Uji NCR otomatis pelet lembap',
+      capa_action: 'Jemur ulang hingga kadar air <=11%',
+    }, token);
+    assert.equal(ncr.status, 201);
+    const ncrUpd = await request('PATCH', `/api/framework/ncr/${ncr.data.ncr.id}`, { status: 'Selesai' }, token);
+    assert.equal(ncrUpd.status, 200);
+    assert.equal(ncrUpd.data.ncr.status, 'Selesai');
+
+    const poc = await request('POST', '/api/framework/poc-trials', {
+      kandang_name: 'Kandang Baterai Uji',
+      feed_type: 'MARTEN Grower v9.1',
+      phase: 'Grower',
+      pig_count: 8,
+      observation_days: 14,
+      initial_weight_kg: 30,
+      current_weight_kg: 40,
+      intake_g_per_day: 2000,
+    }, token);
+    assert.equal(poc.status, 201);
+    assert.ok(poc.data.trial.adg_g_per_day > 700);
+
+    const risk = await request('POST', '/api/framework/risks', {
+      title: 'Uji risiko logistik musim ombak',
+      category: 'Supply Chain',
+      likelihood: 4,
+      impact: 4,
+      mitigation: 'Buffer stok 35 hari',
+    }, token);
+    assert.equal(risk.status, 201);
+    assert.equal(risk.data.risk.score, 16);
+
+    const oap = await request('PATCH', '/api/framework/oap-autonomy/pit', {
+      autonomy_stage: 'Lepas Sebagian',
+      obs_proactive_report: true,
+    }, token);
+    assert.equal(oap.status, 200);
+    assert.equal(oap.data.profile.autonomy_stage, 'Lepas Sebagian');
+  });
+
+  it('Runs all 5 Background Automations, records runs & deduplicated alerts, and supports toggling/resolving', async () => {
+    const login = await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' });
+    const token = login.data.token;
+
+    const initial = await request('GET', '/api/automations');
+    assert.equal(initial.status, 200);
+    assert.equal(initial.data.jobs.length, 5);
+
+    const runAll = await request('POST', '/api/automations/run-all', { allow_live: false }, token);
+    assert.equal(runAll.status, 200);
+    assert.equal(runAll.data.total_executed, 5);
+    assert.equal(runAll.data.succeeded, 5);
+    assert.equal(runAll.data.failed, 0);
+
+    const after = await request('GET', '/api/automations');
+    assert.equal(after.status, 200);
+    assert.ok(after.data.recent_runs.length >= 5);
+    assert.ok(after.data.alerts.length >= 4);
+
+    // Toggle interval & pause/resume a job
+    const patchJob = await request('PATCH', '/api/automations/smart_reorder_guard', {
+      enabled: false,
+      interval_minutes: 90,
+    }, token);
+    assert.equal(patchJob.status, 200);
+    assert.equal(patchJob.data.job.enabled, 0);
+    assert.equal(patchJob.data.job.interval_minutes, 90);
+
+    // Resolve an alert
+    const firstAlertId = after.data.alerts[0].id;
+    const resolveRes = await request('PATCH', `/api/automations/alerts/${firstAlertId}`, {
+      status: 'Selesai',
+    }, token);
+    assert.equal(resolveRes.status, 200);
+    assert.equal(resolveRes.data.alert.status, 'Selesai');
+
+    // Root 23-folder scan endpoint works cleanly in snapshot fallback mode
+    const rootScan = await request('POST', '/api/integrations/gdrive/refresh-root', { allow_live: false }, token);
+    assert.equal(rootScan.status, 200);
+    assert.ok(rootScan.data.total_scanned >= 1300);
+  });
 });
 
 

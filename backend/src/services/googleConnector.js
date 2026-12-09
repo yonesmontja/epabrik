@@ -6,9 +6,36 @@ const { getConfigMap, getMaterialsMap } = require('./analyticsService');
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_GDRIVE_FOLDER_ID = '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R';
+const DEFAULT_GDRIVE_ROOT_FOLDER_ID = '1EtZd__H-i38X4eeJL_SimKoyQR2RqvJS';
 const DEFAULT_KALKULATOR_SHEET_ID = '1K473932HGmRvjG4FJtum0rB-8GGKnPXlgUOqYH3D30M';
 const DEFAULT_SALES_SHEET_ID = '1-lOtYkIaRg1GBKHSWd71WWl1lGxVZtgzYOu_y3yl4Qs';
 const DEFAULT_4W1H_SHEET_ID = '1WHy9eIlwNoC8DSwq1Hp9LFh-335V1WBsVEdmvOVsWq4';
+
+const SUBFOLDER_DOMAIN_MAP = {
+  '01_Formulasi': 'Sains & Formulasi',
+  '02_TDU_Ternak': 'Kandang & PoC Ternak',
+  '03_Pabrik_Pakan': 'Operasional Pabrik',
+  '04_Supply_Chain': 'Supply Chain & Logistik',
+  '05_Evaluasi_Bulanan': 'Evaluasi & Kinerja',
+  '06_PR_KPG': 'Pengadaan & PR',
+  '07_Perencanaan_Bisnis': 'Perencanaan Bisnis 2027',
+  '08_SDM_SOP': 'QMS SOP & SDM',
+  '09_Fasilitas': 'Fasilitas & Aset',
+  '10_Pendidikan_Aner': 'Pemberdayaan SDM OAP',
+  '11_Marketing': 'Marketing & Komersial',
+  '12_Audio': 'Dokumentasi & Riset',
+  '13_Analisis_Kinerja': 'Evaluasi & Kinerja',
+  '14_Referensi': 'Dokumentasi & Riset',
+  '15_Desain_Kandang': 'Kandang & PoC Ternak',
+  '16_Lampiran_Foto_WA': 'Operasional Pabrik',
+  '17_Arsip_Draft_Otomatis': 'Arsip & Otomasi',
+  '18_Pelet Pakan KPG': 'Operasional Pabrik',
+  '19_Percakapan Gemini': 'Dokumentasi & Riset',
+  '20_Listrik': 'Energi & Utilitas PLN',
+  '21_Nota Belanja': 'Keuangan & Kas',
+  '22_Aplikasi': 'Pengembangan Aplikasi ERP',
+  '23_Konsultasi': 'Pemberdayaan SDM OAP',
+};
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -354,12 +381,15 @@ function applyReceiptsToDb(db, receipts) {
   }
 }
 
-function upsertDriveFiles(db, files, { useTransaction = true } = {}) {
+function upsertDriveFiles(db, files, { useTransaction = true, defaultSubfolder = '03_Pabrik_Pakan' } = {}) {
   if (useTransaction) db.exec('BEGIN TRANSACTION');
   try {
     const stmt = db.prepare(`
-      INSERT INTO gdrive_files (file_id, name, mime_type, size_bytes, modified_time, web_url, category, synced_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      INSERT INTO gdrive_files (
+        file_id, name, mime_type, size_bytes, modified_time, web_url, category,
+        subfolder_code, relative_path, domain_bisnis, synced_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(file_id) DO UPDATE SET
         name = excluded.name,
         mime_type = excluded.mime_type,
@@ -367,6 +397,9 @@ function upsertDriveFiles(db, files, { useTransaction = true } = {}) {
         modified_time = excluded.modified_time,
         web_url = excluded.web_url,
         category = excluded.category,
+        subfolder_code = excluded.subfolder_code,
+        relative_path = excluded.relative_path,
+        domain_bisnis = excluded.domain_bisnis,
         synced_at = CURRENT_TIMESTAMP
     `);
     for (const f of files) {
@@ -374,6 +407,9 @@ function upsertDriveFiles(db, files, { useTransaction = true } = {}) {
       if (!fid) continue;
       const mime = f.mimeType || f.mime_type || 'application/octet-stream';
       const name = f.name || 'Untitled';
+      const subfolderCode = f.subfolder_code || defaultSubfolder;
+      const relPath = f.relative_path || `${subfolderCode}/${name}`;
+      const domain = f.domain_bisnis || SUBFOLDER_DOMAIN_MAP[subfolderCode] || 'Dokumen Induk';
       stmt.run(
         fid,
         name,
@@ -381,7 +417,10 @@ function upsertDriveFiles(db, files, { useTransaction = true } = {}) {
         Number(f.size || f.size_bytes || 0),
         f.modifiedTime || f.modified_time || '',
         f.webViewLink || f.web_url || buildDriveWebUrl(fid, mime),
-        classifyDriveFile(name, mime)
+        classifyDriveFile(name, mime),
+        subfolderCode,
+        relPath,
+        domain
       );
     }
     if (useTransaction) db.exec('COMMIT');
@@ -690,14 +729,36 @@ function importProductionCsv(db, csvText) {
 
 async function getConnectorStatus(db) {
   const cfg = getConfigMap(db);
-  const files = db.prepare('SELECT * FROM gdrive_files ORDER BY category ASC, modified_time DESC, name ASC').all();
+  const files = db.prepare('SELECT * FROM gdrive_files ORDER BY subfolder_code ASC, modified_time DESC, name ASC').all();
   const logs = db.prepare('SELECT * FROM sync_logs ORDER BY id DESC LIMIT 15').all();
   const [gdriveCli, gsheetsCli] = await Promise.all([hasCli('gdrive'), hasCli('gsheets')]);
 
   const folderId = cfg.gdrive_folder_id || DEFAULT_GDRIVE_FOLDER_ID;
+  const rootFolderId = cfg.gdrive_root_folder_id || DEFAULT_GDRIVE_ROOT_FOLDER_ID;
   const kalkulatorId = cfg.gsheets_kalkulator_id || DEFAULT_KALKULATOR_SHEET_ID;
   const salesId = cfg.gsheets_sales_id || DEFAULT_SALES_SHEET_ID;
   const w1hId = cfg.gsheets_4w1h_id || DEFAULT_4W1H_SHEET_ID;
+
+  const subfolderCounts = new Map();
+  for (const f of files) {
+    const sf = f.subfolder_code || '03_Pabrik_Pakan';
+    if (!subfolderCounts.has(sf)) {
+      subfolderCounts.set(sf, {
+        subfolder_code: sf,
+        domain_bisnis: f.domain_bisnis || SUBFOLDER_DOMAIN_MAP[sf] || 'Dokumen Induk',
+        file_count: 0,
+        latest_modified: '',
+      });
+    }
+    const rec = subfolderCounts.get(sf);
+    rec.file_count += 1;
+    if (f.modified_time && f.modified_time > rec.latest_modified) {
+      rec.latest_modified = f.modified_time;
+    }
+  }
+  const subfolderSummary = [...subfolderCounts.values()].sort((a, b) =>
+    a.subfolder_code.localeCompare(b.subfolder_code)
+  );
 
   return {
     connected_folder: {
@@ -706,6 +767,14 @@ async function getConnectorStatus(db) {
       url: `https://drive.google.com/drive/folders/${folderId}?usp=drive_link`,
       file_count: files.length,
     },
+    root_folder: {
+      id: rootFolderId,
+      name: 'Proyek Marten - Pakan Babi KPG (23 Subfolder Induk)',
+      url: `https://drive.google.com/drive/folders/${rootFolderId}?usp=sharing`,
+      subfolder_count: subfolderSummary.length,
+      file_count: files.length,
+    },
+    subfolder_summary: subfolderSummary,
     spreadsheets: [
       {
         key: 'gsheets_kalkulator_id',
@@ -1121,11 +1190,148 @@ async function pushToGoogleSheets(db, { type = 'production', payload = null } = 
   };
 }
 
+/**
+ * Crawls all 23 subfolders of the root Proyek Marten - Pakan Babi KPG folder (live via gdrive CLI when available,
+ * or falls back cleanly to bundled gdrive_full_snapshot.json for offline/local deployments).
+ */
+async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const cfg = getConfigMap(db);
+  const rootId = cfg.gdrive_root_folder_id || DEFAULT_GDRIVE_ROOT_FOLDER_ID;
+  const existingMap = new Map(
+    db.prepare('SELECT file_id, modified_time FROM gdrive_files').all().map((r) => [r.file_id, r.modified_time])
+  );
+
+  let collected = [];
+  let transport = 'snapshot_local';
+  let subfoldersScanned = 0;
+
+  if (allowLive && (await hasCli('gdrive'))) {
+    try {
+      const { stdout: rootOut } = await execFileAsync('gdrive', ['readonly', 'ls', rootId, '--max', '100', '--json'], {
+        timeout: 15000,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      const rootItems = JSON.parse(rootOut);
+      const topFolders = (Array.isArray(rootItems) ? rootItems : rootItems.files || []).filter(
+        (it) => (it.mimeType || it.mime_type) === 'application/vnd.google-apps.folder'
+      );
+
+      for (const tf of topFolders) {
+        const tfName = tf.name || 'Root';
+        collected.push({
+          file_id: tf.id,
+          name: tfName,
+          mime_type: 'application/vnd.google-apps.folder',
+          size_bytes: 0,
+          modified_time: tf.modifiedTime || '',
+          web_url: buildDriveWebUrl(tf.id, 'application/vnd.google-apps.folder'),
+          subfolder_code: tfName,
+          relative_path: tfName,
+          domain_bisnis: SUBFOLDER_DOMAIN_MAP[tfName] || 'Dokumen Induk',
+        });
+      }
+
+      // Crawl each top-level subfolder in small parallel batches
+      const batchSize = 5;
+      for (let i = 0; i < topFolders.length; i += batchSize) {
+        const slice = topFolders.slice(i, i + batchSize);
+        const results = await Promise.all(
+          slice.map(async (tf) => {
+            try {
+              const { stdout } = await execFileAsync('gdrive', ['readonly', 'ls', tf.id, '--max', '250', '--json'], {
+                timeout: 15000,
+                maxBuffer: 5 * 1024 * 1024,
+              });
+              const parsed = JSON.parse(stdout);
+              const list = Array.isArray(parsed) ? parsed : parsed.files || [];
+              return { tfName: tf.name, list };
+            } catch {
+              return { tfName: tf.name, list: [] };
+            }
+          })
+        );
+        for (const r of results) {
+          subfoldersScanned += 1;
+          for (const item of r.list) {
+            const mime = item.mimeType || item.mime_type || 'application/octet-stream';
+            collected.push({
+              file_id: item.id,
+              name: item.name || 'Untitled',
+              mime_type: mime,
+              size_bytes: Number(item.size || 0),
+              modified_time: item.modifiedTime || '',
+              web_url: item.webViewLink || buildDriveWebUrl(item.id, mime),
+              subfolder_code: r.tfName,
+              relative_path: `${r.tfName}/${item.name}`,
+              domain_bisnis: SUBFOLDER_DOMAIN_MAP[r.tfName] || 'Dokumen Induk',
+            });
+          }
+        }
+      }
+
+      if (collected.length > 0) {
+        transport = 'gdrive_cli_root_23';
+      }
+    } catch {
+      collected = [];
+    }
+  }
+
+  if (collected.length === 0) {
+    const snapPath = path.join(__dirname, '..', 'db', 'data', 'gdrive_full_snapshot.json');
+    if (fs.existsSync(snapPath)) {
+      collected = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+      const sfSet = new Set(collected.map((c) => c.subfolder_code).filter(Boolean));
+      subfoldersScanned = sfSet.size;
+      transport = 'snapshot_23_subfolders';
+    }
+  }
+
+  let newFiles = 0;
+  let updatedFiles = 0;
+  const newlyChanged = [];
+  for (const item of collected) {
+    const prevMod = existingMap.get(item.file_id);
+    if (prevMod === undefined) {
+      newFiles += 1;
+      newlyChanged.push(item);
+    } else if (item.modified_time && item.modified_time !== prevMod) {
+      updatedFiles += 1;
+      newlyChanged.push(item);
+    }
+  }
+
+  if (collected.length > 0) {
+    upsertDriveFiles(db, collected);
+    recordSyncLog(db, {
+      source: `Root GDrive 23 Subfolder (${rootId})`,
+      transport,
+      status: 'Berhasil',
+      rows_processed: collected.length,
+      summary: `Scan ${subfoldersScanned} subfolder: ${collected.length} file terindeks (${newFiles} baru, ${updatedFiles} diperbarui) via ${transport}.`,
+    });
+  }
+
+  return {
+    transport,
+    root_folder_id: rootId,
+    subfolders_scanned: subfoldersScanned,
+    total_scanned: collected.length,
+    new_files: newFiles,
+    updated_files: updatedFiles,
+    newly_changed_sample: newlyChanged.slice(0, 10),
+  };
+}
+
 module.exports = {
   DEFAULT_GDRIVE_FOLDER_ID,
+  DEFAULT_GDRIVE_ROOT_FOLDER_ID,
   DEFAULT_KALKULATOR_SHEET_ID,
   DEFAULT_SALES_SHEET_ID,
   DEFAULT_4W1H_SHEET_ID,
+  SUBFOLDER_DOMAIN_MAP,
   parseCsv,
   parseProductionGrid,
   parseReceiptsGrid,
@@ -1134,6 +1340,7 @@ module.exports = {
   parseEmbeddedFolderHtml,
   upsertDriveFiles,
   refreshDriveFolder,
+  refreshRootDriveFolder,
   syncFromGoogleSheets,
   syncSalesFromGoogleSheets,
   sync4W1HFromGoogleSheets,

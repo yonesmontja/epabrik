@@ -5,12 +5,14 @@ const { hashPin } = require('../middleware/auth');
 const { solveAllFormulas, evaluateProductionBatch } = require('../services/formulaEngine');
 const {
   DEFAULT_GDRIVE_FOLDER_ID,
+  DEFAULT_GDRIVE_ROOT_FOLDER_ID,
   DEFAULT_KALKULATOR_SHEET_ID,
   DEFAULT_SALES_SHEET_ID,
   DEFAULT_4W1H_SHEET_ID,
   upsertDriveFiles,
 } = require('../services/googleConnector');
 const { ensureDefaultStesRevisions } = require('../services/stesService');
+const { ensureAutomationJobsSeeded } = require('../services/automationEngine');
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -27,7 +29,7 @@ function loadJsonData(filename) {
 function seedDatabase(db, { reset = false } = {}) {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
   if (!reset && existingUsers.cnt > 0) {
-    // Ensure new tables (machine_catalog, gdrive_files, stes_revisions, sync config) are populated on upgrade
+    // Ensure new tables (machine_catalog, gdrive_files, stes_revisions, business framework, automations) are populated on upgrade
     ensureNewTablesPopulated(db);
     return { seeded: false, reason: 'already_populated' };
   }
@@ -36,6 +38,15 @@ function seedDatabase(db, { reset = false } = {}) {
   try {
     if (reset) {
       const tables = [
+        'automation_alerts',
+        'automation_runs',
+        'automation_jobs',
+        'competitor_benchmarks',
+        'strategic_vendors',
+        'business_risks',
+        'farm_poc_trials',
+        'qms_ncr_capa',
+        'qms_sop_registry',
         'hr_tdu_assessments',
         'hr_logbook',
         'hr_gantt_items',
@@ -461,6 +472,9 @@ function seedDatabase(db, { reset = false } = {}) {
     // 18. Seed Dynamic Schemas & HR Empowerment Profiles/Trainings/Attendance
     seedDynamicSchemasAndHr(db);
 
+    // 19. Seed Complete MARTEN Business Framework (QMS SOP v1.4, Farm PoC, Risks, Vendors, Competitors) & 5 Background Automations
+    seedBusinessFrameworkAndAutomations(db);
+
     db.prepare(`
       INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -634,6 +648,11 @@ function seedMachineCatalog(db) {
 }
 
 function seedDriveFilesSnapshot(db, { useTransaction = false } = {}) {
+  const fullSnapshot = loadJsonData('gdrive_full_snapshot.json');
+  if (Array.isArray(fullSnapshot) && fullSnapshot.length > 0) {
+    upsertDriveFiles(db, fullSnapshot, { useTransaction });
+    return;
+  }
   const snapshot = loadJsonData('gdrive_folder_snapshot.json');
   if (Array.isArray(snapshot) && snapshot.length > 0) {
     upsertDriveFiles(db, snapshot, { useTransaction });
@@ -851,13 +870,231 @@ function seedDynamicSchemasAndHr(db) {
   }
 }
 
+function seedBusinessFrameworkAndAutomations(db) {
+  // 1. 32 Controlled SOPs v1.4 (from 08_SDM_SOP/SOP_MARTEN_Prosedur_Rinci_v1.4_Terkendali)
+  const sopCount = db.prepare('SELECT COUNT(*) AS cnt FROM qms_sop_registry').get().cnt;
+  if (sopCount === 0) {
+    const sops = [
+      ['SOP-PRD-01', 'SOP-PRD', 'Penerimaan Order Produksi', 'v1.4', 'Terkendali', 'Theo / Jidon', 'FRM-PRD-01', 'Pencatatan order pelanggan/inhouse dan konfirmasi jadwal kirim.'],
+      ['SOP-PRD-02', 'SOP-PRD', 'Perencanaan Produksi', 'v1.4', 'Terkendali', 'Theo', 'CHK-PRD-05', 'Alokasi target harian/mingguan berdasarkan stok bahan & pesanan.'],
+      ['SOP-PRD-03', 'SOP-PRD', 'Penjadwalan Produksi', 'v1.4', 'Terkendali', 'Theo / Gabriel', 'CHK-PRD-05', 'Penentuan urutan varian Starter/Grower/Finisher dan giliran mesin.'],
+      ['SOP-PRD-04', 'SOP-PRD', 'Perhitungan Kapasitas Produksi', 'v1.4', 'Terkendali', 'Dion / Theo', 'Kalkulator v3', 'Perhitungan kapasitas 70 kg/jam basah (12 jam 3-shift = 16 sak 50 kg/hr).'],
+      ['SOP-PRD-05', 'SOP-PRD', 'Persiapan Produksi & Line Clearance', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-PRD-01, CHK-PRD-02, FRM-GDG-03', 'Pembersihan jalur ganti varian, cek bahan, dan APD sebelum start.'],
+      ['SOP-PRD-06', 'SOP-PRD', 'Pelaksanaan Produksi Harian (Pengadukan Basah)', 'v1.4', 'Terkendali', 'Gabriel / Pit', 'CHK-PRD-03, CHK-PRD-04', 'Pengadukan air panas 85–95°C (15–18%) + Lignobond 0,2% + pemeraman 15–20 menit.'],
+      ['SOP-PRD-07', 'SOP-PRD', 'Pengendalian Parameter Proses Kritis', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-PRD-04', 'Kontrol suhu air, kadar air adonan 26–30%, dan kadar air kering 10–11%.'],
+      ['SOP-PRD-08', 'SOP-PRD', 'Jadwal Kerja, 3-Shift, dan Pengendalian Target', 'v1.4', 'Terkendali', 'Theo', 'Jadwal 3 Shift', 'Pengaturan 3 shift × 4 jam (07:30–11:30, 11:30–15:30, 17:30–21:30) pada daya 7,7 kVA.'],
+      ['SOP-MSN-01', 'SOP-MSN', 'Pemeriksaan Mesin Sebelum & Pasca Produksi', 'v1.4', 'Terkendali', 'Gabriel / Pit', 'CHK-MSN-01, CHK-MSN-02, CHK-MSN-05', 'Cek 5R, baut roller, pelumas, dan pembersihan die setelah operasi.'],
+      ['SOP-MSN-02', 'SOP-MSN', 'Penanganan Mesin Rusak & Eskalasi Roller (L1–L3)', 'v1.4', 'Terkendali', 'Gabriel / Dion', 'CHK-MSN-03, FRM-MSN-01', 'Prosedur LOTO & eskalasi roller macet: Operator (WD-40) → Dion (Gemuk Cobra) → Bengkel.'],
+      ['SOP-MSN-03', 'SOP-MSN', 'Kalibrasi Alat Ukur (Timbangan & Moisture Meter)', 'v1.4', 'Terkendali', 'Theo / Gabriel', 'CHK-MSN-04', 'Verifikasi berkala timbangan duduk/karung & alat ukur kadar air.'],
+      ['SOP-MSN-04', 'SOP-MSN', 'Pencatatan Downtime dan OEE Sederhana', 'v1.4', 'Terkendali', 'Gabriel', 'FRM-MSN-01', 'Log jam operasi, downtime PLN/mesin, dan analisis efektivitas peralatan.'],
+      ['SOP-MSN-05', 'SOP-MSN', 'Perubahan Mesin atau Proses', 'v1.4', 'Terkendali', 'Dion', 'FRM-MSN-02', 'Uji 3 batch formula MARTEN wajib sebelum perubahan mesin/upgrade ROT190.'],
+      ['SOP-GDG-01', 'SOP-GDG', 'Penerimaan Bahan Baku', 'v1.4', 'Terkendali', 'Theo / Gabriel', 'FRM-GDG-01', 'Pencatatan berat, sak, pemasok, dan surat jalan penerimaan.'],
+      ['SOP-GDG-02', 'SOP-GDG', 'Pemeriksaan Bahan Baku Masuk (QC Incoming)', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-GDG-01, FRM-GDG-02', 'Cek jamur/aflatoksin, kadar air jagung, dan bau/mutu tepung ikan.'],
+      ['SOP-GDG-03', 'SOP-GDG', 'Penyimpanan Bahan Baku (FIFO & Palet)', 'v1.4', 'Terkendali', 'Gabriel / Pit', 'CHK-GDG-02', 'Penyimpanan di atas palet kayu maks 2 tumpukan palet, jarak dinding & FIFO.'],
+      ['SOP-GDG-04', 'SOP-GDG', 'Pengeluaran Bahan Baku ke Produksi', 'v1.4', 'Terkendali', 'Gabriel', 'FRM-GDG-03', 'Penimbangan sesuai resep Kalkulator ME dan pencatatan mutasi stok.'],
+      ['SOP-GDG-05', 'SOP-GDG', 'Pengemasan Produk, Kemasan & Label', 'v1.4', 'Terkendali', 'Pit / Jerry', 'CHK-GDG-03, CHK-GDG-04, FRM-GDG-04', 'Cek jahitan karung 25/50 kg, kode batch, dan tanggal kadaluarsa +90 hari.'],
+      ['SOP-GDG-06', 'SOP-GDG', 'Penyimpanan Barang Jadi (Target Gudang 20 Ton)', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-GDG-02', 'Pengelompokan per varian, FIFO keluar, dan pemeriksaan kelembapan gudang.'],
+      ['SOP-GDG-07', 'SOP-GDG', 'Penyerahan Barang (Penjualan, Inhouse, Pengiriman)', 'v1.4', 'Terkendali', 'Jidon / Theo', 'CHK-GDG-05, FRM-GDG-05', 'Verifikasi serah terima ke pelanggan P1/P2/agen dan kandang internal KPG.'],
+      ['SOP-MTU-01', 'SOP-MTU', 'Pemeriksaan Saat Proses (In-Process QC)', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-PRD-04', 'Uji kekompakan pelet, suhu adonan, dan kadar air basah 26–30%.'],
+      ['SOP-MTU-02', 'SOP-MTU', 'Pemeriksaan Produk Akhir', 'v1.4', 'Terkendali', 'Gabriel', 'CHK-MTU-01', 'Verifikasi kadar air kering ≤11–12% (tolak >14%), berat bersih, dan label.'],
+      ['SOP-MTU-03', 'SOP-MTU', 'Persetujuan dan Pelepasan Produk Jadi', 'v1.4', 'Terkendali', 'Theo / Gabriel', 'CHK-MTU-01', 'Otorisasi pelepasan lot lolos QC sebelum dijual atau dikirim.'],
+      ['SOP-MTU-04', 'SOP-MTU', 'Penahanan Produk Bermasalah (Quarantine)', 'v1.4', 'Terkendali', 'Gabriel', 'Tag Karantina', 'Pemisahan fisik karung basah/rusak agar tidak tercampur stok jual.'],
+      ['SOP-MTU-05', 'SOP-MTU', 'Penanganan Produk Tidak Sesuai (NCR), Rework & Scrap', 'v1.4', 'Terkendali', 'Theo', 'FRM-MTU-01', 'Penerbitan tiket NCR untuk yield <95%, kadar air >14%, atau pelet hancur.'],
+      ['SOP-MTU-06', 'SOP-MTU', 'Penanganan Komplain Pelanggan', 'v1.4', 'Terkendali', 'Jidon / Theo', 'FRM-MTU-02', 'Respon kunjungan kandang, investigasi batch, dan penggantian bila perlu.'],
+      ['SOP-MTU-07', 'SOP-MTU', 'Analisis Akar Masalah dan CAPA', 'v1.4', 'Terkendali', 'Dion / Theo', 'FRM-MTU-03', 'Tindakan korektif & preventif terukur agar penyimpangan tidak berulang.'],
+      ['SOP-MTU-08', 'SOP-MTU', 'Pengendalian Yield dan Loss', 'v1.4', 'Terkendali', 'Theo / Dion', 'LOG PRODUKSI', 'Monitoring target yield ≥98% dan investigasi susut tepung/debu.'],
+      ['SOP-MTU-09', 'SOP-MTU', 'Pelacakan Lot dan Catatan Lot Produksi', 'v1.4', 'Terkendali', 'Theo', 'Batch Code', 'Ketertelusuran dari lot bahan baku → batch produksi → pelanggan akhir.'],
+      ['SOP-SUP-01', 'SOP-SUP', 'Evaluasi dan Kualifikasi Supplier', 'v1.4', 'Terkendali', 'Dion / Shanti', 'CHK-SUP-01', 'Penilaian mutu, harga, dan keandalan pemasok jagung/ikan/premix.'],
+      ['SOP-SUP-02', 'SOP-SUP', 'Perubahan Formula, Material, atau Proses', 'v1.4', 'Terkendali', 'Dion', 'FRM-DOK-02', 'Approval wajib Manajer Proyek sebelum mengubah rasio nutrisi ME 3.100.'],
+      ['SOP-DOK-01', 'SOP-DOK', 'Pengendalian Dokumen & Catatan (v1.4)', 'v1.4', 'Terkendali', 'Theo / Dion', 'FRM-DOK-01', 'Penetapan 1 Single Source of Truth & pengarsipan versi usang di GDrive.'],
+      ['SOP-K3-01', 'SOP-K3', 'HIRADC Sederhana & Safety Pass', 'v1.4', 'Terkendali', 'Theo', 'FRM-K3-03', 'Identifikasi bahaya mesin berputar, panas, debu, & listrik 1/3-fasa.'],
+      ['SOP-K3-02', 'SOP-K3', 'Pelaporan Near Miss dan Insiden K3', 'v1.4', 'Terkendali', 'Theo', 'FRM-K3-01', 'Pelaporan segera & hak STOP PRODUKSI K3 oleh PJ Pabrik.'],
+      ['SOP-K3-03', 'SOP-K3', 'Keadaan Darurat, P3K, dan Pemulihan Restart', 'v1.4', 'Terkendali', 'Theo / Gabriel', 'CHK-K3-01, CHK-K3-02', 'Prosedur evakuasi, kotak P3K, dan verifikasi aman sebelum restart mesin.'],
+    ];
+    const insSop = db.prepare(`
+      INSERT OR IGNORE INTO qms_sop_registry (sop_code, group_code, title, version, status, pic_role, evidence_forms, summary)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const s of sops) insSop.run(...s);
+  }
+
+  // 2. Initial QMS NCR / CAPA tickets grounded in real KPG factory findings
+  const ncrCount = db.prepare('SELECT COUNT(*) AS cnt FROM qms_ncr_capa').get().cnt;
+  if (ncrCount === 0) {
+    const ncrs = [
+      [
+        'NCR-2026-001',
+        '2026-11-30',
+        'Produksi',
+        'MRT-261130-GRW',
+        'LET180B',
+        'Tinggi',
+        'Sesi akhir 30 Nov: mesin pelet 4-roller LET180B panas, adonan mengeras dan menghasilkan tepung/fines berlebih.',
+        'Celah roller-die bergeser & penumpukan kerak kering di lubang die 3 mm saat jam kerja mendekati 42 jam tanpa servis penuh.',
+        'Rework',
+        'Terapkan SOP Break Maintenance Roller Level 1–2 (buka baut 6/8, bersihkan penyaring bor 3 mm, WD-40, gemuk Cobra) setiap 40 jam operasi.',
+        'Gabriel',
+        '2026-12-10',
+        'Ditindaklanjuti',
+        'Theo',
+      ],
+      [
+        'NCR-2026-002',
+        '2026-12-03',
+        'Gudang / Kemasan',
+        'MRT-261203-GRW',
+        'SEWING-01',
+        'Sedang',
+        'Benang jahit karung habis di pabrik sementara toko Sumber Jaya Teknik tutup sementara.',
+        'Belum ada buffer stok pengaman 2 minggu untuk perlengkapan habis pakai (benang jahit, WD-40, gemuk Cobra).',
+        'Pengadaan Darurat',
+        'Tambahkan perlengkapan kemasan & pelumas ke daftar cek mingguan CHK-PRD-05 dengan stok minimal 2 minggu.',
+        'Theo',
+        '2026-12-08',
+        'Selesai',
+        'Theo',
+      ],
+    ];
+    const insNcr = db.prepare(`
+      INSERT OR IGNORE INTO qms_ncr_capa (
+        ncr_number, report_date, source_type, batch_code, machine_code, severity,
+        description, root_cause, disposition, capa_action, pic_name, due_date, status, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const n of ncrs) insNcr.run(...n);
+  }
+
+  // 3. Farm PoC Trials (from 02_TDU_Ternak/PoC_Marten_v7 & 13_Analisis_Kinerja)
+  const pocCount = db.prepare('SELECT COUNT(*) AS cnt FROM farm_poc_trials').get().cnt;
+  if (pocCount === 0) {
+    const trials = [
+      ['POC-SEKAT-DH', 'Kandang Sekat (Benchmark)', 'De Heus (Kompetitor)', 'Grower', 9, '2026-06-01', 29, 28.6, 41.4, 2000, 440.6, 2.85, 450, 2.5, 'Selesai', 'Benchmark kompetitor De Heus di Wonorejo; rasio intake:ADG 4,5.'],
+      ['POC-TIKAN-HIST', 'Kandang Tikan (Historis)', 'MARTEN Tepung Ikan Penuh (Mar–Apr)', 'Starter-Grower', 9, '2026-03-15', 23, 17.5, 24.5, 1300, 305.1, 2.67, 450, 2.5, 'Selesai', 'Trial awal formula tepung ikan penuh; FCR lebih baik namun ADG masih di bawah 450 g/hr.'],
+      ['POC-ALPHA-GRW', 'Kandang PoC Alpha Grower', 'MARTEN Grower In-House (Sep 2026)', 'Grower', 12, '2026-09-07', 25, 41.6, 58.5, 2000, 677.0, 2.95, 450, 2.5, 'Berjalan', 'Update H-25 (2 Okt 2026): ADG 677 g/hr melampaui target 450 g/hr (✅); FCR 2,95 terus dioptimalkan menuju ≤2,50.'],
+      ['POC-ALPHA-FIN', 'Kandang PoC Alpha Finisher', 'MARTEN Finisher In-House (Sep 2026)', 'Finisher', 10, '2026-09-07', 25, 86.7, 117.2, 3450, 1221.0, 2.83, 450, 2.5, 'Berjalan', 'Update H-25 (2 Okt 2026): ADG 1.221 g/hr sangat kuat (✅); terapkan batas pakan flat cap 3,50 kg/hr (>100 kg).'],
+      ['POC-K3-GOMP', 'Kandang K3 Wonorejo (Gompertz)', 'Kalibrasi Fase BB2→BB3→BB4', 'Finisher II', 9, '2026-01-28', 132, 9.9, 90.0, 2900, 890.0, 2.65, 650, 2.5, 'Selesai', 'Mencapai 90 kg pada usia 132 hari (proyeksi 100 kg H-144); kurva mendekati standar DLY GB/T 39235.'],
+    ];
+    const insPoc = db.prepare(`
+      INSERT OR IGNORE INTO farm_poc_trials (
+        trial_code, kandang_name, feed_type, phase, pig_count, start_date, observation_days,
+        initial_weight_kg, current_weight_kg, intake_g_per_day, adg_g_per_day, fcr,
+        target_adg_g, target_fcr, status, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const t of trials) insPoc.run(...t);
+  }
+
+  // 4. 11 Business & Operational Risks (from 03_Pabrik_Pakan/Lampiran_Pakan_Babi_2027_v1)
+  const riskCount = db.prepare('SELECT COUNT(*) AS cnt FROM business_risks').get().cnt;
+  if (riskCount === 0) {
+    const risks = [
+      [1, 'Target Mar 2027 (2.000 sak) 5–12× kemampuan tambal sulam saat ini', 'Kapasitas', 5, 5, 25, 'Ramp-up bertahap Mar 500–800 sak mengikuti realisasi PO mesin baru & PLN 23 kVA.', 'Dion', 'Aktif'],
+      [2, 'Upgrade daya PLN 23 kVA 3-fasa belum terealisasi', 'Energi', 4, 5, 20, 'Kunci jadwal resmi PLN Nabire; siapkan genset 11 kVA sebagai jembatan operasional.', 'Theo', 'Aktif'],
+      [3, 'Kapasitas katalog mesin pabrikan sering tidak sesuai formula basah MARTEN', 'Mesin', 4, 5, 20, 'Wajib demo uji 3 batch dengan formula asli MARTEN (ROT190/ROT260) sebelum terbit PO.', 'Dion', 'Aktif'],
+      [4, 'Pasokan tepung ikan (bottleneck musiman Ikan Wadio/Supiori)', 'Supply Chain', 4, 5, 20, 'Kontrak bulanan pemasok Makassar + stok pengaman 30–32 hari + pengembangan rantai pasok Supiori.', 'Dion & Shanti', 'Aktif'],
+      [5, 'Asumsi margin 50% terlalu optimis (HPP bahan 5.620–5.826/kg)', 'Keuangan', 4, 4, 16, 'Gunakan basis konservatif 40% (Rp 199.820/sak) & tekan HPP lewat jagung lokal Lagari/Wanggar.', 'Dion', 'Aktif'],
+      [6, 'Formula belum tervalidasi penuh FCR jangka panjang di kandang baterai', 'Sains & Mutu', 3, 5, 15, 'Lanjutkan uji kandang baterai PoC Marten 8–12 minggu & uji lab proksimat + aflatoksin Undip/IPB.', 'Dion', 'Aktif'],
+      [7, 'Izin edar / Nomor Pendaftaran Pakan (NPP) belum diajukan', 'Legalitas', 3, 4, 12, 'Mulai proses pengajuan Q1 2027 dan cantumkan status pendaftaran pada desain karung Dimi.', 'Dion', 'Aktif'],
+      [8, 'Kekurangan operator mesin tersertifikasi untuk skala 2–3 shift', 'SDM OAP', 3, 4, 12, 'Jalankan Safety Pass + sertifikasi minimal 2 operator sebelum Jun 2027 & pelepasan bertahap.', 'Theo & Gabriel', 'Aktif'],
+      [9, 'Angka target dobel antara sheet pakan27 vs konsultasi27', 'Tata Kelola', 4, 3, 12, 'Tetapkan 1 dokumen target tunggal (Base 26.500 vs Stretch 38.000 sak) terpusat di ePabrik.', 'Dion', 'Mitigasi'],
+      [10, 'Kerusakan mesin di tengah produksi tanpa teknisi tetap', 'Mesin', 3, 3, 9, 'Terapkan SOP Break Maintenance Roller Level 1–3 + siapkan stok bearing/sparepart kritis.', 'Gabriel', 'Aktif'],
+      [11, 'Ketergantungan keputusan operasional pada Dion (off 5 Des – 5 Jan)', 'SDM OAP', 3, 3, 9, 'Delegasi PJ ke Theo, Supervisor ke Gabriel, & evaluasi 4 ukuran perilaku mandiri tanpa asumsi.', 'Theo', 'Mitigasi'],
+    ];
+    const insRisk = db.prepare(`
+      INSERT INTO business_risks (risk_no, title, category, likelihood, impact, score, mitigation, pic_name, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const r of risks) insRisk.run(...r);
+  }
+
+  // 5. 13 Strategic Vendors (from Lampiran_Pakan_Babi_2027_v1 & 04_Supply_Chain)
+  const vendorCount = db.prepare('SELECT COUNT(*) AS cnt FROM strategic_vendors').get().cnt;
+  if (vendorCount === 0) {
+    const vendors = [
+      ['Agrowindo / Maksindo (Cakung)', 'Mesin Pelet & Mixer', 'HMR90, MVT100, LET160B/180B; opsi upgrade ROT190 (5,5 kW, Rp 24,7 jt Nabire) & ROT260.', 'Aktif', 'Minta demo ROT190 dengan formula basah MARTEN sebelum PO.', 'Mas Edi · 0812-3314-4166', '03_Pabrik_Pakan'],
+      ['Nusa Mesin (Temanggung)', 'Lini Pelet Industri', 'MHH-350 (Rp 48,5 jt), ribbon mixer Rp 27,5 jt, conveyor, crumbler (butuh 22 kW).', 'Penawaran Lama', 'Minta penawaran ulang 2027 + uji formula setelah PLN naik.', 'Temanggung, Jateng', '03_Pabrik_Pakan'],
+      ['PLN ULP Nabire', 'Energi & Daya Listrik', 'Upgrade daya 7.700 VA 1-fasa → 23 kVA 3-fasa (R/S/T) syarat wajib Fase 2.', 'Proses Permohonan', 'Kunci tanggal pemasangan resmi & RAB upgrade 23 kVA.', 'PLN 123 / Nabire', '20_Listrik'],
+      ['Vendor Genset 11 kVA', 'Listrik Cadangan', 'Opsi jembatan produksi saat padam >9–12 jam/bulan.', 'Dipertimbangkan', 'Bandingkan skema sewa vs beli beserta konsumsi solar.', 'Nabire', '20_Listrik'],
+      ['Mitra Jagung Labene / Lagari / Wanggar', 'Bahan Baku Jagung Lokal', 'Potensi ±140 ton/musim panen (28 ha); target 15–50% pasokan lokal 2027.', 'Mitra Aktif', 'Ikat kontrak harga pembelian & jadwal panen bersama petani.', 'Lagari & Wanggar, Nabire', '04_Supply_Chain'],
+      ['Pak Ernes (Makimi) / Ikan Nasi Wadio', 'Tepung Ikan Lokal', 'Ikan nasi halus musiman Papua; kontrak awal sudah ditandatangani.', 'Aktif', 'Petakan kalender musim panen ikan & standar kadar garam/air.', 'Makimi / Wadio, Nabire', '04_Supply_Chain'],
+      ['Kemitraan Ikan Supiori (via Biak)', 'Tepung Ikan Ekspansi', 'Ikan kering Rp 5.000/kg di Supiori; jalur darat 4 jam ke Biak + kapal ke Nabire.', 'Rencana Strategis', 'Validasi tarif kapal Biak–Nabire & edukasi struktur biaya kampung mandiri.', 'Supiori – Biak', '04_Supply_Chain'],
+      ['Pemasok Tepung Ikan Makassar', 'Tepung Ikan Rutin', 'Pengiriman kapal rutin ±2 minggu tiba sebagai tulang punggung stok 32 hari.', 'Aktif', 'Amankan kontrak pasokan bulanan untuk mencegah bottleneck.', 'Makassar, Sulsel', '04_Supply_Chain'],
+      ['Eka Farma', 'Premix & Mineral', 'Penawaran Mineral-10 Rp 7.500/kg (MOQ 1 ton) & Pigmix.', 'Penawaran', 'Aktifkan MOQ 1 ton saat volume produksi mencapai ≥1.000 sak/bln.', 'Surabaya / Jawa', '19_Percakapan Gemini'],
+      ['Medion / Eka (Kesehatan Ternak)', 'Obat & Vaksin Kandang', 'Suplai vaksin, vitamin, dan biosekuriti kandang babi Wonorejo.', 'Aktif', 'Sinkronkan jadwal vaksinasi dengan batch PoC TDU Ternak.', 'Distributor Nasional', '02_TDU_Ternak'],
+      ['Lab Nutrisi Undip / IPB', 'Uji Lab Proksimat & Aflatoksin', 'Analisis ME, CP, Asam Amino (Lys/Met), dan kadar aflatoksin.', 'Prioritas Tinggi', 'Kirim sampel Tepung Ikan, Bekatul, & Pelet Grower MARTEN.', 'Semarang / Bogor', '01_Formulasi'],
+      ['Dimi (Desain & Cetak Kemasan)', 'Kemasan Karung 25/50 kg', 'Karung 50×90 cm; area cetak 35×52 cm sesuai Marketing Spec KPG.', 'Aktif', 'Finalisasi desain sak 50 kg & label nutrisi resmi.', 'Mitra Kemasan', '11_Marketing'],
+      ['PT Samudera Tama Putra / LTI / LSJ', 'Ekspedisi Kontainer SBY–Nabire', 'Tarif kontainer 20ft Rp 25–29 jt; 40ft Rp 35–78 jt (5–10 hari transit).', 'Aktif', 'Optimalkan konsolidasi muatan 20ft (22 ton pipil) agar landed cost kompetitif.', 'Surabaya – Nabire', '04_Supply_Chain'],
+    ];
+    const insVen = db.prepare(`
+      INSERT OR IGNORE INTO strategic_vendors (vendor_name, category, offer_notes, status, next_step, contact_info, source_folder)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const v of vendors) insVen.run(...v);
+  }
+
+  // 6. Competitor Benchmarks (from 04_Supply_Chain/DB_Harga_Pakan_v2 & 11_Marketing)
+  const compCount = db.prepare('SELECT COUNT(*) AS cnt FROM competitor_benchmarks').get().cnt;
+  if (compCount === 0) {
+    const comps = [
+      ['Charoen Pokphand', 'Hi-Gro 550', 'Prestarter', 50, 375000, 12800, 640000, 70.7, '20,5%', '3%', '6%', 14, '0,90–1,20%', '1,20–2,00%', 'Label CP & DB_Harga_Pakan_v2'],
+      ['Charoen Pokphand', 'Hi-Gro 551', 'Starter', 50, 368000, 12500, 625000, 69.8, '18,5%', '3%', '7%', 14, '0,90–1,20%', '0,70–1,00%', 'Label CP & DB_Harga_Pakan_v2'],
+      ['Charoen Pokphand', 'Hi-Gro 552', 'Grower-Finisher', 50, 355000, 12300, 615000, 73.2, '18,0%', '7%', '7%', 14, '0,90–1,20%', '0,60–1,00%', 'Label CP & DB_Harga_Pakan_v2'],
+      ['Charoen Pokphand', 'Hi-Gro 553', 'Finisher', 50, 345000, 11400, 570000, 65.2, '16,0%', '3%', '8%', 14, '0,90–1,20%', '0,60–1,00%', 'Label CP & DB_Harga_Pakan_v2'],
+      ['De Heus', 'BB2 Piglet Starter', 'Starter', 50, 380000, 11587, 579333, 52.5, '17,0%', '7%', '5%', 14, '0,90–1,20%', '0,60–1,00%', 'Label DH & DB_Harga_Pakan_v2'],
+      ['De Heus', 'BB3 Swine Grower', 'Grower', 50, 370000, 10469, 523431, 41.5, '15,5%', '5%', '6%', 14, '0,80–1,00%', '0,60–0,90%', 'Label DH & DB_Harga_Pakan_v2'],
+      ['De Heus', 'BB4 Swine Finisher', 'Finisher', 50, 360000, 8588, 429375, 19.3, '14,0%', '4%', '7%', 14, '0,70–0,90%', '0,50–0,80%', 'Label DH & DB_Harga_Pakan_v2'],
+      ['PT KPG (MARTEN)', 'MARTEN Grower 25/50 kg', 'Grower (No AGP)', 50, 0, 8500, 425000, 0, '17,3–18,5%', '4–6%', '≤8%', 11, '0,85–1,10%', '0,60–0,85%', 'Formula ME 3.100 & Marketing Spec v1'],
+    ];
+    const insComp = db.prepare(`
+      INSERT OR IGNORE INTO competitor_benchmarks (
+        brand, product_name, phase, pack_kg, price_java_sack, price_nabire_kg, price_nabire_sack,
+        markup_pct, cp_pct, fat_pct, cf_pct, moisture_max_pct, ca_pct, p_pct, source_label
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const c of comps) insComp.run(...c);
+  }
+
+  // 7. Enrich HR Profiles with Pelepasan Bertahap SDM OAP Mandiri (5 Jan - Mei 2027) & BMK metrics
+  const oapUpdates = [
+    ['theo', 'Lepas Sebagian', 88, 82, 85, 1, 1, 1, 1],
+    ['gabriel', 'Lepas Sebagian', 80, 84, 76, 1, 1, 1, 1],
+    ['pit', 'Dampingi', 74, 76, 68, 1, 1, 0, 1],
+    ['jerry', 'Dampingi', 64, 62, 58, 0, 0, 0, 0],
+    ['jidon', 'Lepas Sebagian', 84, 78, 76, 1, 1, 1, 0],
+    ['shanti', 'Lepas Penuh', 88, 90, 88, 1, 1, 1, 1],
+    ['dion', 'Lepas Penuh', 95, 96, 95, 1, 1, 1, 1],
+  ];
+  const updOap = db.prepare(`
+    UPDATE hr_profiles
+    SET autonomy_stage = ?, bmk_bahasa = ?, bmk_matematika = ?, bmk_komputer = ?,
+        obs_log_same_day = ?, obs_decision_authority = ?, obs_proactive_report = ?, obs_peer_coaching = ?
+    WHERE username = ? AND obs_log_same_day = 0 AND obs_decision_authority = 0
+  `);
+  for (const [uname, stage, b, m, k, o1, o2, o3, o4] of oapUpdates) {
+    updOap.run(stage, b, m, k, o1, o2, o3, o4, uname);
+  }
+
+  // 8. Seed 5 Background Automations
+  ensureAutomationJobsSeeded(db);
+
+  // 9. Ensure root folder config exists
+  db.prepare(
+    'INSERT OR IGNORE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)'
+  ).run(
+    'gdrive_root_folder_id',
+    DEFAULT_GDRIVE_ROOT_FOLDER_ID,
+    'Google Drive Root Folder ID (Proyek Marten - Pakan Babi KPG · 23 Subfolder)',
+    'integrasi'
+  );
+}
+
 function ensureNewTablesPopulated(db) {
   const catCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_catalog').get().cnt;
   if (catCount === 0) {
     seedMachineCatalog(db);
   }
   const driveCount = db.prepare('SELECT COUNT(*) AS cnt FROM gdrive_files').get().cnt;
-  if (driveCount === 0) {
+  if (driveCount < 200) {
     seedDriveFilesSnapshot(db);
   }
   const pmCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_maintenance').get().cnt;
@@ -865,10 +1102,12 @@ function ensureNewTablesPopulated(db) {
     seedMachineMaintenance(db);
   }
   seedDynamicSchemasAndHr(db);
+  seedBusinessFrameworkAndAutomations(db);
   ensureDefaultStesRevisions(db);
   // Ensure connector config keys exist on upgraded DBs
   const extraConfigs = [
     ['gdrive_folder_id', DEFAULT_GDRIVE_FOLDER_ID, 'Google Drive Folder ID (03_Pabrik_Pakan)', 'integrasi'],
+    ['gdrive_root_folder_id', DEFAULT_GDRIVE_ROOT_FOLDER_ID, 'Google Drive Root Folder ID (23 Subfolder Induk)', 'integrasi'],
     ['gsheets_kalkulator_id', DEFAULT_KALKULATOR_SHEET_ID, 'Google Sheet ID Kalkulator_Bahan_Pakan_KPG_v3', 'integrasi'],
     ['gsheets_sales_id', DEFAULT_SALES_SHEET_ID, 'Google Sheet ID Laporan penjualan Pakan', 'integrasi'],
     ['gsheets_4w1h_id', DEFAULT_4W1H_SHEET_ID, 'Google Sheet ID 4W1H Serah Terima', 'integrasi'],
@@ -897,4 +1136,5 @@ module.exports = {
   seedIfEmpty,
   seedMachineCatalog,
   seedDynamicSchemasAndHr,
+  seedBusinessFrameworkAndAutomations,
 };

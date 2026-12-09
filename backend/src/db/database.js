@@ -497,6 +497,160 @@ function initSchema(db) {
       follow_up_plan TEXT DEFAULT '',
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS qms_sop_registry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sop_code TEXT UNIQUE NOT NULL,
+      group_code TEXT NOT NULL,
+      title TEXT NOT NULL,
+      version TEXT NOT NULL DEFAULT 'v1.4',
+      status TEXT NOT NULL DEFAULT 'Terkendali',
+      pic_role TEXT DEFAULT 'Theo',
+      evidence_forms TEXT DEFAULT '',
+      summary TEXT DEFAULT '',
+      source_folder TEXT DEFAULT '08_SDM_SOP',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS qms_ncr_capa (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ncr_number TEXT UNIQUE NOT NULL,
+      report_date TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'Produksi',
+      batch_code TEXT DEFAULT '',
+      machine_code TEXT DEFAULT '',
+      severity TEXT NOT NULL DEFAULT 'Sedang',
+      description TEXT NOT NULL,
+      root_cause TEXT DEFAULT '',
+      disposition TEXT NOT NULL DEFAULT 'Rework',
+      capa_action TEXT DEFAULT '',
+      pic_name TEXT NOT NULL DEFAULT 'Theo',
+      due_date TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Terbuka',
+      created_by TEXT DEFAULT 'System',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS farm_poc_trials (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      trial_code TEXT UNIQUE NOT NULL,
+      kandang_name TEXT NOT NULL,
+      feed_type TEXT NOT NULL,
+      phase TEXT NOT NULL DEFAULT 'Grower',
+      pig_count INTEGER NOT NULL DEFAULT 1,
+      start_date TEXT NOT NULL,
+      observation_days INTEGER NOT NULL DEFAULT 10,
+      initial_weight_kg REAL DEFAULT 0,
+      current_weight_kg REAL DEFAULT 0,
+      intake_g_per_day REAL DEFAULT 2000,
+      adg_g_per_day REAL DEFAULT 0,
+      fcr REAL DEFAULT 0,
+      target_adg_g REAL DEFAULT 450,
+      target_fcr REAL DEFAULT 2.5,
+      status TEXT NOT NULL DEFAULT 'Berjalan',
+      notes TEXT DEFAULT '',
+      created_by TEXT DEFAULT 'Dion',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS business_risks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      risk_no INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Operasional',
+      likelihood INTEGER NOT NULL DEFAULT 3,
+      impact INTEGER NOT NULL DEFAULT 4,
+      score INTEGER NOT NULL DEFAULT 12,
+      mitigation TEXT NOT NULL,
+      pic_name TEXT DEFAULT 'Dion',
+      status TEXT NOT NULL DEFAULT 'Aktif',
+      source_ref TEXT DEFAULT 'Lampiran_Pakan_Babi_2027_v1',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS strategic_vendors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      vendor_name TEXT UNIQUE NOT NULL,
+      category TEXT NOT NULL,
+      offer_notes TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Aktif',
+      next_step TEXT DEFAULT '',
+      contact_info TEXT DEFAULT '',
+      source_folder TEXT DEFAULT '04_Supply_Chain',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS competitor_benchmarks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      brand TEXT NOT NULL,
+      product_name TEXT UNIQUE NOT NULL,
+      phase TEXT NOT NULL,
+      pack_kg INTEGER NOT NULL DEFAULT 50,
+      price_java_sack REAL DEFAULT 0,
+      price_nabire_kg REAL DEFAULT 0,
+      price_nabire_sack REAL DEFAULT 0,
+      markup_pct REAL DEFAULT 0,
+      cp_pct TEXT DEFAULT '',
+      fat_pct TEXT DEFAULT '',
+      cf_pct TEXT DEFAULT '',
+      moisture_max_pct REAL DEFAULT 14,
+      ca_pct TEXT DEFAULT '',
+      p_pct TEXT DEFAULT '',
+      source_label TEXT DEFAULT 'DB_Harga_Pakan_v2'
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_key TEXT UNIQUE NOT NULL,
+      code TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      gdrive_sources TEXT NOT NULL,
+      dev_impact TEXT NOT NULL,
+      interval_minutes INTEGER NOT NULL DEFAULT 60,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'Siap',
+      last_run_at TEXT DEFAULT '',
+      next_run_at TEXT DEFAULT '',
+      last_duration_ms INTEGER DEFAULT 0,
+      last_summary TEXT DEFAULT '',
+      run_count INTEGER NOT NULL DEFAULT 0,
+      config_json TEXT DEFAULT '{}',
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_key TEXT NOT NULL,
+      trigger_type TEXT NOT NULL DEFAULT 'scheduled',
+      started_at TEXT NOT NULL,
+      finished_at TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'Sukses',
+      items_scanned INTEGER NOT NULL DEFAULT 0,
+      actions_taken INTEGER NOT NULL DEFAULT 0,
+      alerts_created INTEGER NOT NULL DEFAULT 0,
+      summary TEXT DEFAULT '',
+      details_json TEXT DEFAULT '{}'
+    );
+
+    CREATE TABLE IF NOT EXISTS automation_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job_key TEXT NOT NULL,
+      alert_fingerprint TEXT DEFAULT '',
+      severity TEXT NOT NULL DEFAULT 'Sedang',
+      category TEXT NOT NULL DEFAULT 'Pengembangan',
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      source_folder TEXT DEFAULT '',
+      target_module TEXT DEFAULT 'kerangka',
+      action_payload_json TEXT DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'Baru',
+      resolved_by TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      resolved_at TEXT DEFAULT ''
+    );
   `);
 
   ensureColumn(db, 'machines', 'image_path', "TEXT DEFAULT ''");
@@ -506,6 +660,18 @@ function initSchema(db) {
   ensureColumn(db, 'hr_profiles', 'functions_json', "TEXT DEFAULT '[]'");
   ensureColumn(db, 'hr_profiles', 'role_responsibilities', "TEXT DEFAULT ''");
   ensureColumn(db, 'hr_profiles', 'active', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(db, 'hr_profiles', 'autonomy_stage', "TEXT DEFAULT 'Dampingi'");
+  ensureColumn(db, 'hr_profiles', 'bmk_bahasa', 'INTEGER NOT NULL DEFAULT 72');
+  ensureColumn(db, 'hr_profiles', 'bmk_matematika', 'INTEGER NOT NULL DEFAULT 70');
+  ensureColumn(db, 'hr_profiles', 'bmk_komputer', 'INTEGER NOT NULL DEFAULT 68');
+  ensureColumn(db, 'hr_profiles', 'obs_log_same_day', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'hr_profiles', 'obs_decision_authority', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'hr_profiles', 'obs_proactive_report', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'hr_profiles', 'obs_peer_coaching', 'INTEGER NOT NULL DEFAULT 0');
+
+  ensureColumn(db, 'gdrive_files', 'subfolder_code', "TEXT DEFAULT '03_Pabrik_Pakan'");
+  ensureColumn(db, 'gdrive_files', 'relative_path', "TEXT DEFAULT ''");
+  ensureColumn(db, 'gdrive_files', 'domain_bisnis', "TEXT DEFAULT 'Operasional Pabrik'");
 }
 
 module.exports = {

@@ -7,6 +7,7 @@ const { getDb } = require('./db/database');
 const { seedIfEmpty } = require('./db/seed');
 const { attachUser } = require('./middleware/auth');
 const { createApiRouter } = require('./routes/api');
+const { startAutomationScheduler, stopAutomationScheduler } = require('./services/automationEngine');
 
 function createApp() {
   const db = getDb();
@@ -75,8 +76,16 @@ if (require.main === module) {
   const HOST = process.env.HOST || '0.0.0.0';
   const PUBLIC_URL = process.env.PUBLIC_URL || '';
   const app = createApp();
-  app.listen(PORT, HOST, () => {
+  if (process.env.MARTEN_DISABLE_SCHEDULER !== '1') {
+    startAutomationScheduler(getDb(), { tickMs: 60000, runInitialBootPass: true });
+  }
+  const server = app.listen(PORT, HOST, () => {
     console.log(`[MARTEN KPG] Server aktif di http://${HOST}:${PORT}${PUBLIC_URL ? ` (Publik: ${PUBLIC_URL})` : ''}`);
+    console.log('[MARTEN KPG] Background Automation Scheduler aktif (5 automations).');
+  });
+  process.on('SIGTERM', () => {
+    stopAutomationScheduler();
+    server.close();
   });
 }
 

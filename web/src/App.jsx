@@ -21,6 +21,8 @@ import {
   Smartphone,
   Palette,
   X,
+  FolderTree,
+  Bot,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
 import LoginPage from './pages/LoginPage';
@@ -35,6 +37,8 @@ import IntegrasiGDrivePage from './pages/IntegrasiGDrivePage';
 import DokumenStesPage from './pages/DokumenStesPage';
 import AiWhatsAppPage from './pages/AiWhatsAppPage';
 import PemberdayaanSdmPage from './pages/PemberdayaanSdmPage';
+import KerangkaBisnisPage from './pages/KerangkaBisnisPage';
+import AutomationsPage from './pages/AutomationsPage';
 import WhatsAppModal from './components/WhatsAppModal';
 import ChangePinModal from './components/ChangePinModal';
 import AndroidDownloadModal from './components/AndroidDownloadModal';
@@ -46,6 +50,8 @@ import ThemeWidget, {
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
+  { id: 'kerangka', label: 'Kerangka Bisnis & QMS', subtitle: '23 Folder GDrive, Bisnis 2027, Supply Chain, PoC & SOP v1.4', icon: FolderTree, group: 'Operasional Utama' },
+  { id: 'automations', label: 'Otomasi Belakang Layar', subtitle: '5 Background Automations dari Subfolder Internal GDrive', icon: Bot, group: 'Operasional Utama' },
   { id: 'ai_wa', label: 'AI Hub (WA, Media & GDrive)', subtitle: 'WA Dinamis, Galeri Media & Analisis Folder GDrive', icon: Sparkles, group: 'Operasional Utama' },
   { id: 'formulasi', label: 'Formulasi & Mixing', subtitle: 'Solver ME v9.1 & SOP Air Panas', icon: FlaskConical, group: 'Operasional Utama' },
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
@@ -54,7 +60,7 @@ const NAV_ITEMS = [
   { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, PM Mesin, Katalog & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
   { id: 'sdm', label: 'Pemberdayaan SDM & TDU', subtitle: 'Staf (CRUD), Pemetaan Peran, Kalender, Gantt, Log Book & TDU', icon: Users, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Audit Trail & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
-  { id: 'gdrive', label: 'Konektor GDrive', subtitle: 'Folder 03_Pabrik_Pakan & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
+  { id: 'gdrive', label: 'Konektor GDrive (23 Folder)', subtitle: 'Proyek Marten (1.304 File) & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
   { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },
 ];
 
@@ -354,6 +360,12 @@ export default function App() {
               onOpenWaReport={() => setShowWaModal(true)}
               onNotify={notify}
             />
+          )}
+          {activePage === 'kerangka' && (
+            <KerangkaBisnisPage onNavigate={handleNavigate} onNotify={notify} />
+          )}
+          {activePage === 'automations' && (
+            <AutomationsPage onNavigate={handleNavigate} onNotify={notify} />
           )}
           {activePage === 'ai_wa' && (
             <AiWhatsAppPage

@@ -74,8 +74,10 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
   const [tab, setTab] = useState('files');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
+  const [subfolder, setSubfolder] = useState('ALL');
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [refreshingFolder, setRefreshingFolder] = useState(false);
+  const [refreshingRoot, setRefreshingRoot] = useState(false);
   const [pushing2Way, setPushing2Way] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [importingCsv, setImportingCsv] = useState(false);
@@ -150,6 +152,19 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
     }
   }
 
+  async function handleRefreshRootFolder() {
+    setRefreshingRoot(true);
+    try {
+      const res = await apiRequest('/integrations/gdrive/refresh-root', { method: 'POST', body: { allow_live: true } });
+      onNotify?.(`Scan 23 subfolder selesai: ${res.total_scanned} item terindeks (${res.new_files} baru, ${res.updated_files} diperbarui) via ${res.transport}`);
+      loadStatus();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setRefreshingRoot(false);
+    }
+  }
+
   async function handleCsvImport(e) {
     e.preventDefault();
     setImportingCsv(true);
@@ -199,11 +214,14 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
   if (!status) return <div className="card">Memuat konektor Google Drive & Google Sheets...</div>;
 
   const categories = ['ALL', ...Array.from(new Set(status.files.map((f) => f.category)))];
+  const subfolders = ['ALL', ...Array.from(new Set(status.files.map((f) => f.subfolder_code || '03_Pabrik_Pakan'))).sort()];
   const filteredFiles = status.files.filter((f) => {
     const matchCat = category === 'ALL' || f.category === category;
-    const matchQuery = !search.trim() || f.name.toLowerCase().includes(search.toLowerCase());
-    return matchCat && matchQuery;
+    const matchSub = subfolder === 'ALL' || (f.subfolder_code || '03_Pabrik_Pakan') === subfolder;
+    const matchQuery = !search.trim() || f.name.toLowerCase().includes(search.toLowerCase()) || (f.relative_path || '').toLowerCase().includes(search.toLowerCase());
+    return matchCat && matchSub && matchQuery;
   });
+  const displayedFiles = filteredFiles.slice(0, 250);
 
   return (
     <>
@@ -214,11 +232,11 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <FolderOpen size={20} color="#ffd799" />
               <h2 style={{ color: '#ffffff', fontSize: 18, fontWeight: 800 }}>
-                Konektor Google Drive — {status.connected_folder.name}
+                Konektor Google Drive — {status.root_folder?.name || status.connected_folder.name}
               </h2>
             </div>
             <div className="mono" style={{ fontSize: 12, color: 'rgba(255,255,255,0.78)' }}>
-              Folder ID: {status.connected_folder.id} · {status.connected_folder.file_count} file terindeks
+              Root ID: {status.root_folder?.id || status.connected_folder.id} · {status.root_folder?.subfolder_count || 23} subfolder · {status.files.length.toLocaleString('id-ID')} file terindeks
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
               <span className="badge badge-ok">
@@ -231,13 +249,13 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                   : 'Mode Langsung HTTPS (Folder Link-Shared Aktif)'}
               </span>
               <a
-                href={status.connected_folder.url}
+                href={status.root_folder?.url || status.connected_folder.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-outline btn-sm"
                 style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
               >
-                <ExternalLink size={14} /> Buka Folder GDrive
+                <ExternalLink size={14} /> Buka Folder Induk 23 Subfolder
               </a>
             </div>
           </div>
@@ -255,11 +273,19 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
             )}
             <button
               className="btn btn-outline btn-sm"
+              onClick={handleRefreshRootFolder}
+              disabled={refreshingRoot}
+              style={{ background: 'rgba(255,255,255,0.22)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.45)' }}
+            >
+              <RefreshCw size={14} /> {refreshingRoot ? 'Memindai 23 Folder...' : 'Pindai 23 Subfolder Induk'}
+            </button>
+            <button
+              className="btn btn-outline btn-sm"
               onClick={handleRefreshFolder}
               disabled={refreshingFolder}
               style={{ background: 'rgba(255,255,255,0.16)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.34)' }}
             >
-              <RefreshCw size={14} /> {refreshingFolder ? 'Memuat Folder...' : 'Refresh Daftar Folder'}
+              <RefreshCw size={14} /> {refreshingFolder ? 'Memuat Folder...' : 'Refresh 03_Pabrik_Pakan'}
             </button>
             <button
               className="btn btn-outline btn-sm"
@@ -336,19 +362,28 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Daftar File Folder `03_Pabrik_Pakan` (Google Drive)</h3>
-              <p className="card-desc">Klik tombol Buka untuk mengakses dokumen, spreadsheet, layout pabrik, atau penawaran mesin langsung di Google Drive.</p>
+              <h3 className="card-title">Daftar File Proyek Marten - Pakan Babi KPG (23 Subfolder)</h3>
+              <p className="card-desc">Menampilkan {displayedFiles.length} dari {filteredFiles.length} file cocok. Filter per subfolder atau cari nama dokumen.</p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ position: 'relative' }}>
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari file (mis. Kalkulator, Mesin)..."
-                  style={{ padding: '7px 10px 7px 30px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13, width: 240 }}
+                  placeholder="Cari file (SOP, PoC, Landed Cost)..."
+                  style={{ padding: '7px 10px 7px 30px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13, width: 220 }}
                 />
                 <Search size={14} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--ink-muted)' }} />
               </div>
+              <select
+                value={subfolder}
+                onChange={(e) => setSubfolder(e.target.value)}
+                style={{ padding: '7px 10px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13 }}
+              >
+                {subfolders.map((sf) => (
+                  <option key={sf} value={sf}>{sf === 'ALL' ? 'Semua 23 Subfolder' : sf}</option>
+                ))}
+              </select>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
@@ -365,6 +400,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
             <table>
               <thead>
                 <tr>
+                  <th>Subfolder</th>
                   <th>Nama File</th>
                   <th>Kategori</th>
                   <th className="text-right">Ukuran</th>
@@ -373,8 +409,9 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                 </tr>
               </thead>
               <tbody>
-                {filteredFiles.map((f) => (
+                {displayedFiles.map((f) => (
                   <tr key={f.file_id}>
+                    <td><span className="badge badge-info">{f.subfolder_code || '03_Pabrik_Pakan'}</span></td>
                     <td style={{ fontWeight: 600 }}>{f.name}</td>
                     <td><span className="badge badge-neutral">{f.category}</span></td>
                     <td className="text-right mono" style={{ fontSize: 12 }}>

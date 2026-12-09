@@ -55,6 +55,21 @@ marten-kpg/
    - **Dokumen 2 — Monograf STES & *Useful Knowledge* (Joel Mokyr — Nobel Ekonomi 2025)**: Konsep Sains ($\Omega$-knowledge), Teknologi ($\lambda$-knowledge: mesin pelet, kelistrikan 7,7→23 kVA, sistem bahan baku), Entrepreneurship (HPP/GPM, kas, PR), dan Sosial (pemberdayaan SDM Papua & K3) yang menjadi tulang punggung unit usaha Pabrik Pakan MARTEN PT KPG.
    - **Auto-Update & Ekspor Akademik**: Seluruh metrik tabel diperbarui otomatis dari database pabrik, mendukung log revisi versi (*living changelog*), cetak PDF akademik, dan ekspor 1-klik ke `.md` (`GET /api/stes/export.md`).
 
+10. **Kerangka Sistem Bisnis Lengkap MARTEN (Riset Penuh 23 Subfolder Google Drive Induk · 1.304 File)**
+    - **Peta 23 Subfolder & 8 Isian Kosong Kritis**: Integrasi penuh folder induk `Proyek Marten - Pakan Babi KPG` (`01_Formulasi` s.d. `23_Konsultasi`) dengan indeks 1.304 dokumen.
+    - **Proyeksi Bisnis 2027, 3-Shift & Register Risiko**: Target Base 26.500 sak (Rp 13,25 M) vs Stretch 38.000 sak (Rp 19 M), Alokasi Margin 40% (SAP 25%, Komunitas 5%, Re-invest 25%, Capex/Hutang 30%, Profit Share 15%), Jadwal 3-Shift PLN 7.700 VA (12 jam/hr = 798 kg/hr = 319 sak/bln), SOP Break Maintenance Roller 14 langkah (Level 1→2→3), 11 Risiko Terukur (CRUD), & 13 Vendor Strategis.
+    - **Supply Chain Landed Cost & Intelijen Kompetitor**: Kalkulator Landed Cost Kontainer 20ft Malang–Nabire (Tongkol vs Pipil vs Lokal) + Rute Ikan Supiori–Biak–Nabire, Matriks Harga & Nutrisi CP Hi-Gro / De Heus vs MARTEN, & Segmentasi Pasar P1–P4.
+    - **Kandang & PoC Ternak (ADG/FCR/Gompertz)**: Dashboard PoC Marten v7 (De Heus benchmark, PoC Tikan, PoC Alpha Grower/Finisher, K3 Gompertz), CRUD penimbangan PoC, & Kalkulator Bobot LD–PB + Jatah Pakan Flat Cap 3,5 kg/hr.
+    - **QMS SOP Terkendali v1.4, NCR/CAPA & Pelepasan Bertahap SDM OAP Mandiri**: 35 SOP Terkendali v1.4, 15 Modul Sertifikasi (`MOD-01`–`MOD-15`), CRUD Tiket NCR/CAPA (`SOP-MTU-05/07`), & evaluasi Pelepasan Bertahap SDM OAP Mandiri (5 Jan–Mei 2027: BMK + 4 Ukuran Teramati).
+
+11. **5 Background Automations (Bekerja Otomatis di Belakang Layar dari Subfolder GDrive)**
+    - **`AUTO-01` GDrive 23-Subfolder Knowledge Watcher**: Memindai perubahan file di 23 subfolder, mendeteksi *version sprawl*, dan menghasilkan backlog pengembangan aplikasi otomatis.
+    - **`AUTO-02` Multi-Sheet Operational Sync & Data Drift Guard**: Mendeteksi *data drift* antara spreadsheet GDrive terbaru (`kapasitas_bahan_kalkulator_1226v3`, `Kalkulator_Bahan_Pakan_KPG_v3`, `DB_Harga_Pakan_v2`, `PoC_Marten_v7`) dan database aplikasi.
+    - **`AUTO-03` Smart Procurement Reorder & Landed Cost Guard (32 Hari)**: Evaluasi cakupan stok aktual + stress-test 3-shift (798 kg/hr) dan penerbitan otomatis draf `FORM_PR` (routing Theo/Pak Eng Go).
+    - **`AUTO-04` QMS Yield/QC Anomaly Detector, Auto-NCR & PM Watchdog**: Deteksi otomatis Yield <95%, Kadar Air >14%, deviasi formula, & jam servis mesin → auto-tiket NCR/CAPA & eskalasi roller Level 1–3.
+    - **`AUTO-05` SDM OAP Autonomy & STES Development Readiness Pulse**: Evaluasi 4 perilaku teramati Pelepasan Bertahap SDM OAP, 8 isian kritis backlog aplikasi, dan *auto-pulse* revisi dokumen STES.
+    - Dapat dikontrol via menu **Otomasi Belakang Layar**, berjalan otomatis melalui scheduler server (`60s heartbeat`), maupun dijalankan *headless* via cron/CLI: `npm --prefix backend run automations:run`.
+
 ---
 
 ## Cara Menjalankan
