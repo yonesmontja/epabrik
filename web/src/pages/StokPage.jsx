@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { PackagePlus, Calculator, AlertCircle, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 export default function StokPage({ currentUser, onNotify }) {
+  const confirm = useConfirm();
   const [refVariant, setRefVariant] = useState('Starter');
   const [inv, setInv] = useState(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -100,7 +102,14 @@ export default function StokPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteReceipt(r) {
-    if (!window.confirm(`Hapus catatan penerimaan ${r.material_code} (${r.weight_kg} kg, ${r.receipt_date})?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Penerimaan Bahan Baku?',
+      highlight: `${r.material_code} · ${r.weight_kg} kg (${r.receipt_date})`,
+      message: 'Catatan penerimaan bahan baku ini akan dihapus dan saldo stok gudang akan dihitung ulang secara otomatis.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Penerimaan',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/inventory/receipts/${r.id}`, { method: 'DELETE' });
       onNotify?.('Catatan penerimaan stok dihapus.');

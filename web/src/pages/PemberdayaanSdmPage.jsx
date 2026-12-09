@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 const SKILL_DOMAINS = [
   { key: 'skill_formulasi', avgKey: 'formulasi', label: 'Formulasi & Nutrisi' },
@@ -106,6 +107,7 @@ function calcTduPreview(teori, praktik, sikap) {
 }
 
 export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
+  const confirm = useConfirm();
   const [data, setData] = useState(null);
   const [tab, setTab] = useState('staff');
   const [loading, setLoading] = useState(true);
@@ -239,7 +241,14 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteStaff(p) {
-    if (!window.confirm(`Hapus staf "${p.full_name}" beserta pemetaan perannya dari daftar SDM?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Profil Staf SDM',
+      highlight: p.full_name,
+      message: 'Profil staf beserta seluruh pemetaan fungsi dan perannya akan dihapus dari daftar SDM pabrik.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Staf',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/profiles/${p.username}`, { method: 'DELETE' });
       onNotify?.(`Staf "${p.full_name}" telah dihapus.`);
@@ -268,7 +277,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteRoleMapping(id) {
-    if (!window.confirm('Hapus baris pemetaan fungsi & peran ini?')) return;
+    const ok = await confirm({
+      title: 'Hapus Pemetaan Fungsi & Peran',
+      message: 'Baris pemetaan fungsi dan tanggung jawab peran SDM ini akan dihapus secara permanen.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Pemetaan',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/role-mappings/${id}`, { method: 'DELETE' });
       onNotify?.('Pemetaan peran dihapus.');
@@ -308,7 +323,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteCalendar(id) {
-    if (!window.confirm('Hapus agenda kalender kerja ini?')) return;
+    const ok = await confirm({
+      title: 'Hapus Agenda Kalender Kerja',
+      message: 'Agenda kerja yang dipilih akan dihapus permanen dari kalender operasional SDM.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Agenda',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/calendar/${id}`, { method: 'DELETE' });
       loadHr();
@@ -336,7 +357,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteGantt(id) {
-    if (!window.confirm('Hapus baris program ini dari Gantt Chart?')) return;
+    const ok = await confirm({
+      title: 'Hapus Program Gantt Chart',
+      message: 'Baris program ini akan dihapus permanen dari jadwal Gantt Chart pemberdayaan SDM.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Program',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/gantt/${id}`, { method: 'DELETE' });
       loadHr();
@@ -377,7 +404,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteLogbook(id) {
-    if (!window.confirm('Hapus catatan Log Book ini?')) return;
+    const ok = await confirm({
+      title: 'Hapus Catatan Log Book',
+      message: 'Entri Log Book harian SDM ini akan dihapus secara permanen.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Catatan',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/logbook/${id}`, { method: 'DELETE' });
       loadHr();
@@ -405,7 +438,13 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteTdu(id) {
-    if (!window.confirm('Hapus data evaluasi Test & Ukur (TDU) ini?')) return;
+    const ok = await confirm({
+      title: 'Hapus Evaluasi Test & Ukur (TDU)',
+      message: 'Data hasil evaluasi kompetensi TDU ini akan dihapus secara permanen.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Evaluasi',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/hr/tdu/${id}`, { method: 'DELETE' });
       loadHr();

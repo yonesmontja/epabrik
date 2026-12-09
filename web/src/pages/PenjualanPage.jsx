@@ -3,8 +3,10 @@ import { Plus, UserPlus, FileText, CheckCircle2, Printer, Edit3, Trash2 } from '
 import { apiRequest, formatNum, formatRp } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 export default function PenjualanPage({ currentUser, onNotify }) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState('ledger');
   const [sales, setSales] = useState(null);
   const [prData, setPrData] = useState({ theo_budget_limit_rp: 2500000, requests: [] });
@@ -107,7 +109,14 @@ export default function PenjualanPage({ currentUser, onNotify }) {
   }
 
   async function deleteSale(row) {
-    if (!window.confirm(`Hapus transaksi "${row.customer_name}" (${row.tx_date})?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Transaksi Penjualan',
+      highlight: `${row.customer_name} · ${row.tx_date}`,
+      message: 'Transaksi penjualan / kas ini akan dihapus permanen dari buku besar KPG.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Transaksi',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/sales/${row.id}`, { method: 'DELETE' });
       onNotify?.('Transaksi dihapus.');
@@ -157,7 +166,14 @@ export default function PenjualanPage({ currentUser, onNotify }) {
   }
 
   async function deletePr(pr) {
-    if (!window.confirm(`Hapus Purchase Request ${pr.pr_number} (${pr.item_name})?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Purchase Request',
+      highlight: `${pr.pr_number} · ${pr.item_name}`,
+      message: 'Permintaan pembelian ini akan dihapus permanen dari daftar pengajuan KPG.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus PR',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/purchase-requests/${pr.id}`, { method: 'DELETE' });
       onNotify?.(`PR ${pr.pr_number} dihapus.`);

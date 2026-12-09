@@ -3,6 +3,7 @@ import { Plus, Download, CheckCircle2, AlertTriangle, Trash2, Printer, Edit3 } f
 import { apiRequest, formatNum } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 const EMPTY_FORM = {
   prod_date: new Date().toISOString().slice(0, 10),
@@ -30,6 +31,7 @@ const EMPTY_FORM = {
 };
 
 export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser, onNotify }) {
+  const confirm = useConfirm();
   const [data, setData] = useState({ stats: null, logs: [] });
   const [filterVariant, setFilterVariant] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
@@ -142,7 +144,14 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   }
 
   async function handleDelete(id, batchCode) {
-    if (!window.confirm(`Hapus log produksi batch ${batchCode}?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Log Produksi?',
+      highlight: batchCode,
+      message: 'Catatan batch produksi ini akan dihapus permanen dari database pabrik dan kalkulasi stok akan disesuaikan kembali.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Batch',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/production/${id}`, { method: 'DELETE' });
       onNotify?.(`Batch ${batchCode} dihapus.`);

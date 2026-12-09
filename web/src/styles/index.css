@@ -1031,7 +1031,7 @@ tbody tr:hover {
   position: fixed;
   bottom: 78px;
   right: 22px;
-  z-index: 80;
+  z-index: 10100;
   background: var(--brand-forest);
   color: #ffffff;
   padding: 12px 18px;
@@ -2748,6 +2748,284 @@ body,
     width: 24px;
     height: 24px;
     padding: 4px;
+  }
+}
+
+/* ==================== Aesthetic Animated Modals & Custom Confirm Dialog ==================== */
+@keyframes modalBackdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalCardPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-backdrop {
+  z-index: 1000;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  animation: modalBackdropFadeIn 0.16s ease-out;
+}
+
+.modal-card,
+.modal {
+  border: 1px solid rgba(var(--accent-rgb), 0.14);
+  border-radius: 18px;
+  box-shadow:
+    0 24px 60px -12px rgba(15, 23, 42, 0.28),
+    0 4px 16px -4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  animation: modalCardPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme='dark'] .modal-card,
+[data-theme='dark'] .modal {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 28px 64px -10px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.modal-header {
+  padding: 18px 22px;
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-surface-subtle) 100%);
+}
+
+.modal-header h3,
+.modal-header .card-title {
+  font-size: 16.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.modal-footer {
+  padding: 14px 22px;
+  background: var(--bg-surface-subtle);
+}
+
+/* Custom Executive Confirm Dialog (Replaces native window.confirm) */
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  animation: modalBackdropFadeIn 0.15s ease-out;
+}
+
+.confirm-dialog {
+  position: relative;
+  width: 100%;
+  max-width: 448px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  box-shadow:
+    0 24px 64px -12px rgba(15, 23, 42, 0.32),
+    0 4px 16px -4px rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+  animation: modalCardPopIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-theme='dark'] .confirm-dialog {
+  background: #131d27;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.68);
+}
+
+.confirm-dialog::before {
+  content: '';
+  display: block;
+  height: 4px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--brand-forest), var(--brand-amber));
+}
+
+.confirm-dialog.confirm-danger::before {
+  background: linear-gradient(90deg, #e11d48, #f43f5e);
+}
+
+.confirm-dialog.confirm-warning::before {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+
+.confirm-close-btn {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.confirm-close-btn:hover {
+  background: var(--bg-muted);
+  color: var(--ink-primary);
+}
+
+.confirm-body {
+  padding: 24px 24px 20px;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.confirm-icon-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.confirm-icon-danger {
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border: 1px solid rgba(190, 18, 60, 0.18);
+  box-shadow: 0 6px 18px rgba(190, 18, 60, 0.14);
+}
+
+.confirm-icon-warning {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  border: 1px solid rgba(180, 83, 9, 0.22);
+  box-shadow: 0 6px 18px rgba(217, 119, 6, 0.14);
+}
+
+.confirm-icon-info {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+  border: 1px solid rgba(4, 120, 87, 0.18);
+  box-shadow: 0 6px 18px rgba(4, 120, 87, 0.14);
+}
+
+.confirm-text-col {
+  min-width: 0;
+  flex: 1;
+  padding-right: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  line-height: 1.3;
+}
+
+.confirm-highlight {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12.2px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  background: var(--bg-muted);
+  border: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.confirm-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  overflow-wrap: break-word;
+}
+
+.confirm-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--status-danger-bg);
+  border: 1px solid rgba(190, 18, 60, 0.15);
+  color: var(--status-danger);
+  font-size: 11.8px;
+  font-weight: 600;
+}
+
+.confirm-dialog.confirm-warning .confirm-note {
+  background: var(--status-warn-bg);
+  border-color: rgba(180, 83, 9, 0.18);
+  color: var(--status-warn);
+}
+
+.confirm-footer {
+  padding: 14px 22px;
+  background: var(--bg-surface-subtle);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+}
+
+.confirm-cancel-btn,
+.confirm-ok-btn {
+  min-height: 40px;
+  padding: 9px 18px;
+  border-radius: 10px;
+  font-size: 13.2px;
+  font-weight: 700;
+}
+
+@media (max-width: 520px) {
+  .confirm-backdrop {
+    align-items: flex-end;
+    padding: 12px;
+  }
+  .confirm-body {
+    flex-direction: column;
+    padding: 20px 18px 16px;
+    gap: 12px;
+  }
+  .confirm-text-col {
+    padding-right: 0;
+  }
+  .confirm-footer {
+    flex-direction: column-reverse;
+    padding: 12px 18px 16px;
+  }
+  .confirm-cancel-btn,
+  .confirm-ok-btn {
+    width: 100%;
   }
 }
 

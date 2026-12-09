@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, formatRp } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 const SOP_STEPS = [
   {
@@ -46,6 +47,7 @@ const SOP_STEPS = [
 ];
 
 export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }) {
+  const confirm = useConfirm();
   const [data, setData] = useState(null);
   const [catalog, setCatalog] = useState(null);
   const [pmData, setPmData] = useState({ summary: { total: 0, overdue: 0, due_soon: 0 }, items: [] });
@@ -168,13 +170,17 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
 
   async function toggleEmergencyStop() {
     const nextState = !data.emergency_stop;
-    if (
-      nextState &&
-      !window.confirm(
-        'Aktifkan STOP PRODUKSI K3? Seluruh pencatatan batch produksi akan dikunci sementara hingga area dinyatakan aman.'
-      )
-    ) {
-      return;
+    if (nextState) {
+      const ok = await confirm({
+        title: 'Aktifkan STOP PRODUKSI K3?',
+        highlight: 'PROSEDUR DARURAT K3 PABRIK',
+        message:
+          'Seluruh pencatatan batch produksi akan dikunci sementara hingga area mesin dinyatakan aman oleh penanggung jawab.',
+        note: 'Segera eskalasi laporan ke Theo → Dion → Pak Eng Go dalam 1 jam.',
+        variant: 'warning',
+        confirmLabel: 'Aktifkan STOP K3',
+      });
+      if (!ok) return;
     }
     try {
       await apiRequest('/emergency-stop', { method: 'POST', body: { active: nextState } });
@@ -223,7 +229,14 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
   }
 
   async function deleteOutage(o) {
-    if (!window.confirm(`Hapus log padam PLN tanggal ${o.outage_date} (${o.duration_minutes} menit)?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Log Pemadaman PLN',
+      highlight: `${o.outage_date} · ${o.duration_minutes} menit`,
+      message: 'Catatan pemadaman listrik ini akan dihapus dari riwayat analisis kebutuhan genset.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Log',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/pln-outages/${o.id}`, { method: 'DELETE' });
       onNotify?.('Log padam PLN dihapus.');
@@ -284,7 +297,14 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
   }
 
   async function deleteIncident(inc) {
-    if (!window.confirm(`Hapus catatan insiden K3 tanggal ${inc.incident_date} (${inc.area})?`)) return;
+    const ok = await confirm({
+      title: 'Hapus Catatan Insiden K3',
+      highlight: `${inc.incident_date} · ${inc.area}`,
+      message: 'Laporan insiden keselamatan kerja ini akan dihapus secara permanen dari log K3 pabrik.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Insiden',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/safety-incidents/${inc.id}`, { method: 'DELETE' });
       onNotify?.('Catatan insiden K3 dihapus.');

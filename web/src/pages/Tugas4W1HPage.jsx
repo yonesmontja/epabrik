@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Phone, Shield, Clock, Plus, History, Edit3, Trash2, CheckCircle2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
+import { useConfirm } from '../components/ConfirmDialog';
 
 const PHASES = [
   'ALL',
@@ -28,6 +29,7 @@ const EMPTY_TASK = {
 };
 
 export default function Tugas4W1HPage({ currentUser, onNotify }) {
+  const confirm = useConfirm();
   const [tasks, setTasks] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
@@ -108,7 +110,14 @@ export default function Tugas4W1HPage({ currentUser, onNotify }) {
   }
 
   async function handleDeleteTask(t) {
-    if (!window.confirm(`Hapus tugas 4W1H #${t.task_no}: "${t.what_task}"?`)) return;
+    const ok = await confirm({
+      title: `Hapus Tugas 4W1H #${t.task_no}?`,
+      highlight: t.what_task,
+      message: 'Tugas ini akan dihapus permanen dari papan serah terima 4W1H.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Tugas',
+    });
+    if (!ok) return;
     try {
       await apiRequest(`/tasks/${t.id}`, { method: 'DELETE' });
       onNotify?.(`Tugas #${t.task_no} dihapus.`);
