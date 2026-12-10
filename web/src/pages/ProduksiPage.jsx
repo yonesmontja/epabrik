@@ -484,7 +484,22 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
               </tr>
             </thead>
             <tbody>
-              {data.logs.map((row) => {
+              {data.logs.length === 0 ? (
+                <tr>
+                  <td colSpan={10} style={{ textAlign: 'center', padding: '42px 20px' }}>
+                    <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink-primary)', marginBottom: 6 }}>
+                      Belum Ada Data Log Produksi &amp; QC
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--ink-muted)', maxWidth: 520, margin: '0 auto 14px' }}>
+                      Data uji coba sebelumnya telah dibersihkan. Anda siap mencatat data produksi riil dari <strong>Kalkulator Mixing</strong> atau klik tombol di bawah untuk mulai mencatat batch baru.
+                    </div>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={openNewModal}>
+                      <Plus size={15} /> Catat Batch Riil Pertama
+                    </button>
+                  </td>
+                </tr>
+              ) : (
+                data.logs.map((row) => {
                 const isSelected = selectedSet.has(row.id);
                 return (
                   <tr key={row.id} className={isSelected ? 'row-selected' : undefined}>
@@ -582,7 +597,8 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>

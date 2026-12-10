@@ -26,7 +26,7 @@ function loadJsonData(filename) {
   return JSON.parse(fs.readFileSync(fullPath, 'utf8'));
 }
 
-function seedDatabase(db, { reset = false } = {}) {
+function seedDatabase(db, { reset = false, includeTrialProductionLogs = false } = {}) {
   const existingUsers = db.prepare('SELECT COUNT(*) AS cnt FROM users').get();
   if (!reset && existingUsers.cnt > 0) {
     // Ensure new tables (machine_catalog, gdrive_files, stes_revisions, business framework, automations) are populated on upgrade
@@ -185,81 +185,105 @@ function seedDatabase(db, { reset = false } = {}) {
       insertReceipt.run(...r);
     }
 
-    // 5. Exact 133 Historical Production Logs (28 Sep – 30 Nov 2026 from Kalkulator_Bahan_Pakan_KPG_v3)
-    const matRows = db.prepare('SELECT * FROM raw_materials').all();
-    const matMap = Object.fromEntries(matRows.map((m) => [m.code, m]));
-    const cfgRows = db.prepare('SELECT key, value FROM system_config').all();
-    const cfgMap = Object.fromEntries(cfgRows.map((c) => [c.key, c.value]));
-    const formulaResult = solveAllFormulas(matMap, cfgMap);
+    // 5. Production Logs — default clean slate (0 rows) for real Calculator go-live unless explicitly requested
+    const shouldSeedTrialLogs = Boolean(
+      includeTrialProductionLogs || process.env.MARTEN_SEED_TRIAL_LOGS === '1'
+    );
+    let seededBatchesCount = 0;
+    if (shouldSeedTrialLogs) {
+      const matRows = db.prepare('SELECT * FROM raw_materials').all();
+      const matMap = Object.fromEntries(matRows.map((m) => [m.code, m]));
+      const cfgRows = db.prepare('SELECT key, value FROM system_config').all();
+      const cfgMap = Object.fromEntries(cfgRows.map((c) => [c.key, c.value]));
+      const formulaResult = solveAllFormulas(matMap, cfgMap);
 
-    const exactLogs = loadJsonData('production_logs_seed.json');
-    const insertProd = db.prepare(`
-      INSERT INTO production_logs (
-        batch_code, prod_date, expiry_date, session, variant,
-        jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg,
-        total_input_kg, output_sak25, output_sak50, weighed_kg, effective_kg, yield_pct,
-        inhouse_sak25, sold_sak25, sample_sak25,
-        moisture_dough_pct, moisture_dry_pct, qc_status, water_temp_c, water_liters, conditioning_min,
-        formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+      const exactLogs = loadJsonData('production_logs_seed.json');
+      seededBatchesCount = exactLogs.length;
+      const insertProd = db.prepare(`
+        INSERT INTO production_logs (
+          batch_code, prod_date, expiry_date, session, variant,
+          jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg,
+          total_input_kg, output_sak25, output_sak50, weighed_kg, effective_kg, yield_pct,
+          inhouse_sak25, sold_sak25, sample_sak25,
+          moisture_dough_pct, moisture_dry_pct, qc_status, water_temp_c, water_liters, conditioning_min,
+          formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
 
-    exactLogs.forEach((row, idx) => {
-      const isNewSop = row.prod_date >= '2026-11-14';
-      const dryM = row.prod_date === '2026-10-02' ? 12.6 : isNewSop ? 10.6 : 11.7;
-      const doughM = row.prod_date === '2026-10-02' ? 38.0 : isNewSop ? 27.5 : 33.5;
+      exactLogs.forEach((row, idx) => {
+        const isNewSop = row.prod_date >= '2026-11-14';
+        const dryM = row.prod_date === '2026-10-02' ? 12.6 : isNewSop ? 10.6 : 11.7;
+        const doughM = row.prod_date === '2026-10-02' ? 38.0 : isNewSop ? 27.5 : 33.5;
 
-      const evalRes = evaluateProductionBatch(
-        {
-          ...row,
-          output_sak50: 0,
-          moisture_dry_pct: dryM,
-        },
-        formulaResult,
-        cfgMap
+        const evalRes = evaluateProductionBatch(
+          {
+            ...row,
+            output_sak50: 0,
+            moisture_dry_pct: dryM,
+          },
+          formulaResult,
+          cfgMap
+        );
+        const batchCode = `MRT-${row.prod_date.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`;
+        const expiryDate = addDays(row.prod_date, 90);
+        const waterTemp = isNewSop ? 90 : 28;
+        const waterLiters = Math.round(evalRes.total_input_kg * (isNewSop ? 0.16 : 0.25) * 10) / 10;
+        const condMin = isNewSop ? 18 : 0;
+        const operator = (row.notes || '').toLowerCase().includes('pit masuk') ? 'Pit' : 'Gabriel';
+
+        insertProd.run(
+          batchCode,
+          row.prod_date,
+          expiryDate,
+          row.session,
+          row.variant,
+          row.jagung_kg,
+          row.dedak_kg,
+          row.tepung_ikan_kg,
+          row.mineral10_kg,
+          row.pigmix_kg,
+          row.lignobond_kg,
+          evalRes.total_input_kg,
+          row.output_sak25,
+          0,
+          row.weighed_kg,
+          evalRes.effective_kg,
+          evalRes.yield_pct,
+          row.inhouse_sak25,
+          row.sold_sak25,
+          row.sample_sak25,
+          doughM,
+          dryM,
+          evalRes.qc_status,
+          waterTemp,
+          waterLiters,
+          condMin,
+          evalRes.formula_max_diff,
+          evalRes.formula_compliant,
+          evalRes.flag,
+          evalRes.valid_batch,
+          operator,
+          row.notes || ''
+        );
+      });
+      db.prepare(
+        'INSERT OR REPLACE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)'
+      ).run(
+        'production_logs_trial_purged_v1',
+        'skip_test',
+        'Penanda pembersihan data uji coba dilewati (mode fixture/testing)',
+        'operasional'
       );
-      const batchCode = `MRT-${row.prod_date.replace(/-/g, '')}-${String(idx + 1).padStart(3, '0')}`;
-      const expiryDate = addDays(row.prod_date, 90);
-      const waterTemp = isNewSop ? 90 : 28;
-      const waterLiters = Math.round(evalRes.total_input_kg * (isNewSop ? 0.16 : 0.25) * 10) / 10;
-      const condMin = isNewSop ? 18 : 0;
-      const operator = (row.notes || '').toLowerCase().includes('pit masuk') ? 'Pit' : 'Gabriel';
-
-      insertProd.run(
-        batchCode,
-        row.prod_date,
-        expiryDate,
-        row.session,
-        row.variant,
-        row.jagung_kg,
-        row.dedak_kg,
-        row.tepung_ikan_kg,
-        row.mineral10_kg,
-        row.pigmix_kg,
-        row.lignobond_kg,
-        evalRes.total_input_kg,
-        row.output_sak25,
-        0,
-        row.weighed_kg,
-        evalRes.effective_kg,
-        evalRes.yield_pct,
-        row.inhouse_sak25,
-        row.sold_sak25,
-        row.sample_sak25,
-        doughM,
-        dryM,
-        evalRes.qc_status,
-        waterTemp,
-        waterLiters,
-        condMin,
-        evalRes.formula_max_diff,
-        evalRes.formula_compliant,
-        evalRes.flag,
-        evalRes.valid_batch,
-        operator,
-        row.notes || ''
+    } else {
+      db.prepare(
+        'INSERT OR REPLACE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)'
+      ).run(
+        'production_logs_trial_purged_v1',
+        '1',
+        'Penanda pembersihan data uji coba Log Produksi & QC untuk go-live data riil Kalkulator',
+        'operasional'
       );
-    });
+    }
 
     // 6. Customers
     const customers = [
@@ -485,7 +509,7 @@ function seedDatabase(db, { reset = false } = {}) {
       'SEED_INIT',
       'database',
       'v1.3.0',
-      `Inisialisasi sistem v1.3.0: ${exactLogs.length} batch produksi, katalog 21 mesin, jadwal PM mesin, & RBAC aktif.`
+      `Inisialisasi sistem v1.3.0: ${seededBatchesCount} batch produksi (siap data riil Kalkulator), katalog 21 mesin, jadwal PM mesin, & RBAC aktif.`
     );
 
     db.prepare(`
@@ -495,12 +519,14 @@ function seedDatabase(db, { reset = false } = {}) {
       'Kalkulator_Bahan_Pakan_KPG_v3 & Folder 03_Pabrik_Pakan',
       'gsheets_cli',
       'Berhasil',
-      exactLogs.length,
-      `Sinkronisasi awal lengkap: ${exactLogs.length} batch produksi (28 Sep – 30 Nov 2026), stok terkini (Jagung 4.216 kg), & katalog 21 mesin dari mesin_pakan.zip.`
+      seededBatchesCount,
+      seededBatchesCount > 0
+        ? `Sinkronisasi awal lengkap: ${seededBatchesCount} batch produksi (28 Sep – 30 Nov 2026), stok terkini, & katalog 21 mesin.`
+        : 'Inisialisasi bersih siap go-live: 0 batch produksi uji coba; siap menerima input riil dari Kalkulator.'
     );
 
     db.exec('COMMIT');
-    return { seeded: true, batches: exactLogs.length };
+    return { seeded: true, batches: seededBatchesCount };
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
@@ -1117,6 +1143,39 @@ function ensureNewTablesPopulated(db) {
   const stmt = db.prepare('INSERT OR IGNORE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)');
   for (const c of extraConfigs) {
     stmt.run(...c);
+  }
+
+  // One-time cleanup of trial production_logs on existing deployments for real Calculator go-live
+  const purgeFlag = db
+    .prepare("SELECT value FROM system_config WHERE key = 'production_logs_trial_purged_v1'")
+    .get();
+  if (!purgeFlag) {
+    const prevCount = db.prepare('SELECT COUNT(*) AS cnt FROM production_logs').get().cnt;
+    db.exec('BEGIN TRANSACTION');
+    try {
+      if (prevCount > 0) {
+        db.exec('DELETE FROM production_logs');
+        db.exec("DELETE FROM sqlite_sequence WHERE name='production_logs'");
+        db.prepare(`
+          INSERT INTO audit_logs (username, full_name, role, action, entity, entity_id, details)
+          VALUES ('system', 'Sistem Go-Live', 'manajer_proyek', 'PURGE_TRIAL_PRODUCTION_LOGS', 'production_logs', 'all_trial', ?)
+        `).run(
+          `Pembersihan satu kali sebanyak ${prevCount} baris data uji coba Log Produksi & QC untuk kesiapan input data riil dari Kalkulator.`
+        );
+      }
+      db.prepare(
+        'INSERT OR REPLACE INTO system_config (key, value, label, category) VALUES (?, ?, ?, ?)'
+      ).run(
+        'production_logs_trial_purged_v1',
+        '1',
+        'Penanda pembersihan data uji coba Log Produksi & QC untuk go-live data riil Kalkulator',
+        'operasional'
+      );
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   }
 }
 

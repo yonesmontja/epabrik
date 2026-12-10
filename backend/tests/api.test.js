@@ -34,7 +34,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
   before(async () => {
     const memDb = createDatabase(':memory:');
     setDb(memDb);
-    seedDatabase(memDb, { reset: true });
+    seedDatabase(memDb, { reset: true, includeTrialProductionLogs: true });
     const app = createApp();
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -849,6 +849,50 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(del.status, 200);
     assert.equal(del.data.deleted_count, 2);
     assert.equal(del.data.deleted_codes.length, 2);
+  });
+
+  it('Default seed starts with 0 production_logs and upgrades purge old trial logs once while preserving new real batches', async () => {
+    const cleanDb = createDatabase(':memory:');
+    seedDatabase(cleanDb, { reset: true });
+    const countClean = cleanDb.prepare('SELECT COUNT(*) AS cnt FROM production_logs').get().cnt;
+    assert.equal(countClean, 0);
+
+    // Simulate legacy DB with trial rows and NO purge flag yet
+    const legacyDb = createDatabase(':memory:');
+    seedDatabase(legacyDb, { reset: true, includeTrialProductionLogs: true });
+    legacyDb.prepare("DELETE FROM system_config WHERE key = 'production_logs_trial_purged_v1'").run();
+    assert.ok(legacyDb.prepare('SELECT COUNT(*) AS cnt FROM production_logs').get().cnt > 100);
+
+    // First upgrade boot purges all trial production_logs cleanly
+    seedDatabase(legacyDb, { reset: false });
+    assert.equal(legacyDb.prepare('SELECT COUNT(*) AS cnt FROM production_logs').get().cnt, 0);
+    const flag = legacyDb.prepare("SELECT value FROM system_config WHERE key = 'production_logs_trial_purged_v1'").get();
+    assert.equal(flag?.value, '1');
+
+    // Subsequent real batch is preserved across restarts
+    legacyDb.prepare(`
+      INSERT INTO production_logs (
+        batch_code, prod_date, expiry_date, session, variant,
+        jagung_kg, dedak_kg, tepung_ikan_kg, mineral10_kg, pigmix_kg, lignobond_kg,
+        total_input_kg, output_sak25, output_sak50, weighed_kg, effective_kg, yield_pct,
+        inhouse_sak25, sold_sak25, sample_sak25,
+        moisture_dough_pct, moisture_dry_pct, qc_status, water_temp_c, water_liters, conditioning_min,
+        formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes
+      ) VALUES (
+        'MRT-REAL-001', '2026-12-10', '2027-03-10', 'Pagi', 'Grower',
+        40, 10.38, 19.05, 0.71, 0.35, 0.14,
+        70.63, 2.8, 0, 70, 70, 99.1,
+        0, 0, 0,
+        28, 10.8, 'LOLOS QC', 90, 11.2, 18,
+        0.1, 1, '', 1, 'Gabriel', 'Batch riil pertama dari Kalkulator'
+      )
+    `).run();
+
+    // Second restart MUST NOT delete real batches
+    seedDatabase(legacyDb, { reset: false });
+    assert.equal(legacyDb.prepare('SELECT COUNT(*) AS cnt FROM production_logs').get().cnt, 1);
+    cleanDb.close();
+    legacyDb.close();
   });
 });
 
