@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import TechSpecsPanel from '../components/TechSpecsPanel';
 
 const APPS_SCRIPT_SNIPPET = `function doGet(e) {
   var action = e.parameter.action || 'listFolder';
@@ -302,6 +303,9 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
           </div>
         </div>
       </div>
+
+      {/* Paket Dokumen Teknis Konsep Awal (.xlsx, .pdf, .docx, .md) tersinkron ke 03_Pabrik_Pakan */}
+      <TechSpecsPanel />
 
       {/* Linked Core Spreadsheets */}
       <div className="grid-3">

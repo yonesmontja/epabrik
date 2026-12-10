@@ -894,6 +894,30 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     cleanDb.close();
     legacyDb.close();
   });
+
+  it('Serves 7 custom chart datasets and 4 synchronized technical specification docs (xlsx/pdf/docx/md)', async () => {
+    const ds = await request('GET', '/api/analytics/custom-datasets');
+    assert.equal(ds.status, 200);
+    for (const key of ['production', 'inventory', 'sales', 'formulas', 'hr', 'outages', 'tasks']) {
+      assert.ok(Array.isArray(ds.data.datasets[key]), `dataset ${key} should be an array`);
+    }
+    assert.ok(ds.data.datasets.inventory.length >= 6);
+    assert.ok(ds.data.datasets.formulas.length >= 3);
+
+    const docs = await request('GET', '/api/docs/spesifikasi-awal');
+    assert.equal(docs.status, 200);
+    assert.equal(docs.data.files.length, 4);
+    assert.equal(docs.data.folder_name, '03_Pabrik_Pakan');
+    for (const f of docs.data.files) {
+      assert.equal(f.available_local, true);
+      assert.ok(f.gdrive_url.startsWith('https://drive.google.com/'));
+    }
+
+    const dl = await fetch(`${baseUrl}/api/docs/spesifikasi-awal/Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.xlsx`);
+    assert.equal(dl.status, 200);
+    const buf = await dl.arrayBuffer();
+    assert.ok(buf.byteLength > 20000);
+  });
 });
 
 

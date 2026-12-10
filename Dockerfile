@@ -19,6 +19,7 @@ RUN cd backend && npm ci --omit=dev
 
 COPY backend/src ./backend/src
 COPY backend/releases ./backend/releases
+COPY docs/spesifikasi-awal ./docs/spesifikasi-awal
 COPY --from=web-builder /app/web/dist ./web/dist
 
 RUN mkdir -p /app/backend/data

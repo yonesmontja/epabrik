@@ -6,7 +6,7 @@
 | Atribut Dokumen | Keterangan |
 | :--- | :--- |
 | **Kode Dokumen** | `KPG-MRT-TECH-URS-ARS-001` |
-| **Versi & Status** | 1.0 (Konsep Awal & Reverse-Engineered Baseline) |
+| **Versi & Status** | 1.1 (URS/ARS + Formula Ilmiah Dashboard + Ekspor Kartu & Grafik Kustom) |
 | **Tanggal** | 10 Desember 2026 |
 | **Perusahaan / Lokasi** | PT Kampung Papua Global (KPG) — Unit Pabrik Pakan MARTEN, Wanggar, Nabire, Papua Tengah |
 | **Pemohon (User / PO)** | Pemilik Produk / Pemohon Bisnis (User / Manajer Proyek & Operasional Pabrik MARTEN) |
@@ -114,7 +114,7 @@ flowchart LR
 
 ## 4. User Requirements Specification (URS — Perspektif Pengguna)
 
-Daftar **24 Kebutuhan Pengguna (UR-01 s/d UR-24)** berikut merupakan permintaan fungsional resmi dari pemilik bisnis dan tim pabrik kepada tim Software Engineering:
+Daftar **24 Kebutuhan Pengguna (UR-01 s/d UR-26)** berikut merupakan permintaan fungsional resmi dari pemilik bisnis dan tim pabrik kepada tim Software Engineering:
 
 | ID | Blok FBD | Fase | Prio | Peran Pengguna | Pernyataan Kebutuhan Pengguna (User Story) | Kriteria Penerimaan (Acceptance Criteria) | Checklist | Status |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
@@ -142,6 +142,8 @@ Daftar **24 Kebutuhan Pengguna (UR-01 s/d UR-24)** berikut merupakan permintaan 
 | **UR-22** | Lintas Blok (Keamanan & RBAC) | W0 | **P0** | Manajemen PT KPG | Sebagai manajemen, saya membutuhkan autentikasi PIN aman (JWT + hashing PIN), hak akses berbasis peran (RBAC 8 posisi tim KPG), fitur ganti PIN mandiri, dan Audit Trail tak terhapus untuk setiap aksi create/update/delete. | Endpoint terproteksi mengembalikan HTTP 401 tanpa token dan HTTP 403 jika role tidak berwenang; PIN tersimpan ter-hash (scrypt/HMAC); setiap aksi CRUD tercatat otomatis. | `K.01, K.04, J.01` | **Tersedia** |
 | **UR-23** | Pendukung D (Riset & STES) | W2 | **P2** | Manajer Proyek / Peneliti (Dion) | Sebagai pengembang konsep bisnis & peneliti, saya membutuhkan modul Dokumen STES (Socio-Technical-Economic System) yang secara otomatis menyusun blueprint arsitektur & ringkasan metrik pabrik langsung dari data live dan dapat diekspor ke Markdown/PDF. | Menyajikan blueprint sistem berbasis data terkini, pencatatan revisi STES, dan tombol ekspor `.md` serta cetak PDF rapi. | `N.01, N.04, K.01` | **Tersedia** |
 | **UR-24** | Skala Masa Depan (W3 > 100 ton/bln) | W3 | **P3** | Direktur & Manajer Proyek | Sebagai manajemen yang merencanakan ekspansi pabrik melewati 100 ton/bulan, saya membutuhkan kesiapan arsitektur (placeholder/roadmap) untuk item berstatus Tunda: pemantauan silo jagung curah (suhu/aerasi), manajemen forklift, sensor OEE/PLC otomatis, dan sistem dust collector industri. | Item Tunda (13 item checklist) terdokumentasi jelas pemicunya (>100 ton/bulan) sehingga tidak membebani operasional awal W0–W1 namun siap diintegrasikan lewat API modular saat ekspansi. | `D.06, D.08, F.11, F.12, I.07, E.14` | **Tunda (Roadmap W3 > 100 ton/bln)** |
+| **UR-25** | Dashboard Eksekutif (Ekspor Kartu) | W0 | **P1** | Direktur, Manajer Proyek & PJ Pabrik | Sebagai pengguna Dashboard Eksekutif, saya membutuhkan tombol ekspor di setiap kartu KPI, grafik, tabel, maupun kartu grafik kustom agar masing-masing kartu dapat langsung diunduh ke format .PNG (berkop resmi), .PDF (A4 lengkap dengan visual + tabel data), dan .XLSX (Excel siap olah). | Setiap kartu di Dashboard (4 kartu KPI + 4 panel analitik utama + seluruh grafik kustom) memiliki menu unduh 1-klik PNG, PDF, dan XLSX yang menghasilkan file valid tanpa error di browser desktop maupun mobile. | `K.01, K.05, M.04` | **Tersedia (v1.4)** |
+| **UR-26** | Dashboard Eksekutif (Pembuat Grafik Kustom) | W1 | **P1** | Manajer Proyek, Formulator & PJ Pabrik | Sebagai pengguna analitik (terinspirasi dari web.saprapor.com), saya membutuhkan fitur Pembuat Grafik Kustom di Dashboard yang menyediakan pilihan sumber matriks data pabrik (7 matriks), kolom/dimensi Sumbu-X (kategori/waktu), multi-variabel Sumbu-Y, fungsi agregasi (SUM/AVG/MAX/MIN/COUNT), urutan, Top-N, preset cepat, dan 8 tipe grafik (Batang, Horizontal, Garis, Area, Donat, Pai, Polar, Radar). | Pengguna dapat membuat, melihat live preview, menyimpan permanen di dashboard, mengedit, menghapus (dengan ConfirmDialog), dan mengekspor (PNG/PDF/XLSX) grafik kustom secara mandiri tanpa bantuan programmer. | `K.05, M.04, N.01` | **Tersedia (v1.4)** |
 
 ## 5. Application & Functional Specifications (ARS — 14 Modul & 5 Automasi)
 
@@ -150,7 +152,7 @@ Daftar **24 Kebutuhan Pengguna (UR-01 s/d UR-24)** berikut merupakan permintaan 
 | Kode | Nama Modul | Komponen UI | Ringkasan Fitur & Logika Bisnis | Tabel DB Utama | Endpoint REST API Utama | Status |
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- |
 | **M-01** | **Login & Autentikasi** | `LoginPage.jsx` | Pemilihan profil 8 staf KPG, login PIN 4+ digit (JWT), ganti PIN mandiri, unduh APK Android. | `users` | `GET /api/auth/users, POST /api/auth/login, GET /api/auth/me, POST /api/auth/change-pin` | Tersedia |
-| **M-02** | **Dashboard Eksekutif** | `DashboardPage.jsx` | KPI produksi real-time, yield valid, stok bahan pembatas, proyeksi kapasitas, status emergency K3, ringkasan kas & laporan WA 17:00 WIT. | `production_logs, raw_materials, stock_receipts, sales_transactions, pln_outages` | `GET /api/dashboard, GET /api/reports/whatsapp, GET/PATCH /api/config` | Tersedia |
+| **M-02** | **Dashboard Eksekutif** | `DashboardPage.jsx` | KPI produksi real-time, yield valid, stok bahan pembatas, proyeksi kapasitas, ringkasan kas, Ekspor PNG/PDF/XLSX di setiap kartu, serta Pembuat Grafik Kustom (7 matriks × 8 tipe grafik). | `production_logs, raw_materials, stock_receipts, sales_transactions, pln_outages` | `GET /api/dashboard, GET /api/reports/whatsapp, GET/PATCH /api/config` | Tersedia |
 | **M-03** | **Formulasi & Mixing** | `FormulasiPage.jsx` | Solver ME NRC 2012 (Skenario A/B, preset ikan v3/v9.1), HPP/kg, margin, Kalkulator Reverse-Mix, SOP Air Panas & Lignobond, kirim langsung ke Log Produksi. | `raw_materials, system_config` | `GET /api/formulas, PATCH /api/materials/:code, POST /api/formulas/mix` | Tersedia |
 | **M-04** | **Log Produksi & QC** | `ProduksiPage.jsx` | Pencatatan batch harian, auto-yield & auto-QC kadar air, deviasi formula, cetak label karung, select per baris & Select All, Simpan CSV, Simpan/Verifikasi Massal, Hapus Massal, ekspor CSV. | `production_logs` | `GET/POST/PATCH/DELETE /api/production, POST /api/production/bulk-update, POST /api/production/bulk-delete, GET /api/production/export.csv` | Tersedia (Clean Slate) |
 | **M-05** | **Gudang & Bahan Baku** | `StokPage.jsx` | Saldo stok real-time, penerimaan bahan baku (CRUD), deteksi limiting material, days-of-cover, simulator kebutuhan bahan baku untuk target sak. | `raw_materials, stock_receipts, production_logs` | `GET /api/inventory, POST/PATCH/DELETE /api/inventory/receipts, POST /api/inventory/simulate` | Tersedia |
@@ -194,6 +196,154 @@ Daftar **24 Kebutuhan Pengguna (UR-01 s/d UR-24)** berikut merupakan permintaan 
 | **AI Hub Dinamis & Media Lapangan (3)** | `dynamic_schemas`, `dynamic_records`, `media_assets` |
 | **Automasi Latar Belakang (3)** | `automation_jobs`, `automation_runs`, `automation_alerts` |
 | **Kolaborasi 4W1H, Integrasi GDrive & STES (5)** | `tasks_4w1h`, `contacts`, `gdrive_files`, `sync_logs`, `stes_revisions` |
+
+### 6.3 Formulasi Matematis & Penjelasan Ilmiah Seluruh Kartu Dashboard Eksekutif
+
+Setiap angka KPI, grafik, dan indikator pada **Dashboard Eksekutif** dibangun di atas persamaan matematis deterministik yang terverifikasi secara ilmiah (Hukum Kekekalan Massa, NRC 2012 Linear Energy Solver, Teori Persediaan Reorder-Point, Hukum Minimum Liebig, Identitas Akuntansi Kas, Analisis Breakeven Utilitas, serta Aljabar Relasional OLAP untuk Grafik Kustom):
+
+#### CARD-01 — KPI 1 — Total Hasil Produksi
+- **Metrik UI:** Total Sak @50kg, Total Berat Efektif (kg), Jumlah Batch, Hari Aktif
+- **Sumber Tabel & Kolom DB:** `production_logs (output_sak25, output_sak50, weighed_kg, effective_kg, total_input_kg, prod_date)`
+- **Ekuivalen Formula Excel:** `=SUM(Produksi!M:M)/2  &  =SUM(Produksi!O:O)`
+- **Persamaan Matematis:**
+```text
+S₂₅ = Σᵢ (output_sak25ᵢ + 2 × output_sak50ᵢ)
+S₅₀ = S₂₅ / 2
+W_eff = Σᵢ effective_kgᵢ , di mana effective_kgᵢ = weighed_kgᵢ (jika ditimbang) atau (25·output_sak25ᵢ + 50·output_sak50ᵢ)
+D_aktif = |{ prod_dateᵢ : total_input_kgᵢ > 0 }|
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Hukum Kekekalan Massa & Normalisasi Satuan Kemasan (Mass-Balance Normalization): Karena pabrik memproduksi 2 format kemasan (karung 25 kg dan 50 kg), seluruh keluaran dikonversi ke ekuivalen sak 50 kg (1 sak 50 kg = 2 sak 25 kg) agar sebanding langsung dengan target serah terima (170–400 sak @50 kg) dan kapasitas skala Wanggar (500 sak @50 kg/bulan = 25 ton/bulan). Prioritas bobot timbangan riil (weighed_kg) mencegah bias nominal kemasan saat terjadi penyusutan kadar air.
+
+#### CARD-02 — KPI 2 — Yield Valid & Kualitas
+- **Metrik UI:** Yield Valid (%), Alarm <98%, Batch Flag, Deviasi Formula
+- **Sumber Tabel & Kolom DB:** `production_logs (effective_kg, total_input_kg, valid_batch, flag, formula_max_diff, formula_compliant, moisture_dry_pct)`
+- **Ekuivalen Formula Excel:** `=SUMIFS(Produksi!O:O,Produksi!AD:AD,1)/SUMIFS(Produksi!L:L,Produksi!AD:AD,1)*100`
+- **Persamaan Matematis:**
+```text
+Y_valid = [ Σᵢ∈V effective_kgᵢ / Σᵢ∈V total_input_kgᵢ ] × 100%
+V = { i : valid_batchᵢ = 1 ∧ total_input_kgᵢ > 0 } (tanpa baris anomali/CEK)
+Δ_formula,i = max_k | (%aktual_k,i − %target_k) | ; Patuh jika Δ_formula,i ≤ 1,5 poin %
+Status QC: DITOLAK jika KA_kering > 14%; JEMUR ULANG jika 12% < KA_kering ≤ 14%; LOLOS QC jika KA_kering ≤ 12%
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Efisiensi Konversi Massa & Statistical Process Control (SPC) Pabrik Pakan: Yield rasio massa tertimbang (weighted aggregate ratio) lebih akurat dibanding rata-rata sederhana yield per batch karena memberi bobot proporsional terhadap ukuran batch. Ambang alarm <98% mendeteksi kehilangan debu/fines berlebih, tumpahan, atau penguapan tak terkendali. Batas kadar air kering ≤14% (target ideal 10–11%) mengacu pada batas keamanan mikrobiologi & pertumbuhan jamur Aspergillus flavus (aflatoksin) sesuai standar SNI & CPPB.
+
+#### CARD-03 — KPI 3 — Stok Pakan Jadi (Gudang)
+- **Metrik UI:** Stok Jadi @25kg, Setara @50kg, Inhouse, Terjual, Sampel
+- **Sumber Tabel & Kolom DB:** `production_logs (output_sak25, output_sak50, inhouse_sak25, sold_sak25, sample_sak25)`
+- **Ekuivalen Formula Excel:** `=SUM(Produksi!M:M)-SUM(Produksi!Q:Q)-SUM(Produksi!R:R)-SUM(Produksi!S:S)`
+- **Persamaan Matematis:**
+```text
+FG₂₅ = S₂₅ − Σᵢ inhouse_sak25ᵢ − Σᵢ sold_sak25ᵢ − Σᵢ sample_sak25ᵢ
+FG₅₀ = FG₂₅ / 2
+FG_kg = FG₂₅ × 25
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Persamaan Neraca Persediaan Barang Jadi (Perpetual Finished-Goods Balance Equation): Memisahkan secara eksplisit konsumsi internal kandang KPG (inhouse), penjualan komersial (sold), dan sampel promosi/uji (sample) agar saldo gudang barang jadi selalu akuntabel untuk rekonsiliasi fisik (stock opname) dan pengendalian FEFO (First Expired, First Out).
+
+#### CARD-04 — KPI 4 — Saldo Kas Penjualan Pakan
+- **Metrik UI:** Saldo Kas (Rp), Total Kas Masuk (Rp), Total Biaya (Rp)
+- **Sumber Tabel & Kolom DB:** `sales_transactions (debit, credit, tx_type, sak_25kg, sak_50kg, tx_date)`
+- **Ekuivalen Formula Excel:** `=SUM(Penjualan!Debit)-SUM(Penjualan!Credit)`
+- **Persamaan Matematis:**
+```text
+R_total = Σⱼ debitⱼ   (Kas Masuk / Pendapatan Penjualan)
+E_total = Σⱼ creditⱼ  (Kas Keluar / Biaya Operasional & Bahan)
+Cash_balance = R_total − E_total = Σⱼ (debitⱼ − creditⱼ)
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Identitas Akuntansi Arus Kas (Cash-Basis Running Ledger Identity): Menghitung posisi kas bersih kumulatif (net operating cash position) secara real-time dari buku besar transaksi. Transaksi bertipe Marketing/Sampel dipisahkan dari volume Order komersial agar perhitungan pendapatan efektif tidak terdistorsi oleh pakan promosi.
+
+#### CARD-05 — Grafik — Tren Output Produksi Harian (kg Efektif)
+- **Metrik UI:** Output Harian (kg), Rata-rata Harian (kg/hr), Garis Target 215 kg/hr
+- **Sumber Tabel & Kolom DB:** `production_logs (prod_date, effective_kg, total_input_kg, output_sak25)`
+- **Ekuivalen Formula Excel:** `=SUMIF(Produksi!B:B,Tanggal,Produksi!O:O)  &  =AVERAGE(RangeHarian)`
+- **Persamaan Matematis:**
+```text
+Q_d = Σ_{i ∈ tanggal d} effective_kgᵢ
+Q̄_hari = W_eff / max(1, D_aktif)
+Yield_d = (Q_d / Σ_{i ∈ d} total_input_kgᵢ) × 100%
+Garis Acuan Target = 215 kg/hari (Skenario 3: Tambal Sulam + Lembur 9 jam pada PLN 7,7 kVA)
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Analisis Deret Waktu & Throughput Rate (Time-Series Production Throughput): Menampilkan 18 hari produksi aktif terakhir secara kronologis terhadap garis batas kapasitas realistis 215 kg/hari untuk mendeteksi tren penurunan produktivitas, efek pemadaman PLN, atau lonjakan output setelah adopsi SOP Air Panas & upgrade daya 23 kVA.
+
+#### CARD-06 — Grafik — Cakupan Stok Bahan Baku & Bahan Pembatas
+- **Metrik UI:** Saldo Bahan (kg), Cakupan Hari (hr), Reorder Point (kg), Bahan Pembatas & Maks Sak @50kg
+- **Sumber Tabel & Kolom DB:** `raw_materials (initial_stock_kg), stock_receipts (weight_kg), production_logs (jagung_kg..lignobond_kg), system_config (lead_time_days=25, safety_stock_days=7, bekatul_ratio=0.92)`
+- **Ekuivalen Formula Excel:** `=FLOOR(MIN(Saldo_k/Persen_k*100)/50, 1)  &  =ROUND(PakaiHarian*(25+7),0)`
+- **Persamaan Matematis:**
+```text
+I_k = I_{0,k} + Σ Terima_k − U_k   (dengan U_BEKATUL = r_bekatul × U_dedak, r = 0,92)
+d̄_k = U_k / max(1, D_aktif)  (konsumsi rata-rata harian kg/hari)
+DOC_k = I_k / d̄_k   (Days of Cover; 999 jika d̄_k = 0)
+ROP_k = round( d̄_k × (L + SS) )   dengan L = 25 hari (kapal SBY–Nabire), SS = 7 hari → W = 32 hari
+Cap_k = ⌊ (max(0, I_k) / p_k) × 100 ⌋  (kg pakan maks dari bahan k)
+Limiting Material = argmin_k (Cap_k) ;  Max_Sak50 = ⌊ min_k(Cap_k) / 50 ⌋
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Teori Pengendalian Persediaan Deterministik & Hukum Minimum Liebig (Bottleneck / Limiting Reactant Principle): Reorder Point (ROP = d̄ × (L + SS)) dirancang khusus untuk rantai pasok maritim Surabaya–Nabire (25 hari pengiriman + 7 hari penyangga). Kapasitas produksi maksimum dari stok mengikuti prinsip stoikiometri pereaksi pembatas (min_k Cap_k): pabrik tidak dapat memproduksi melebihi kapasitas bahan dengan ketersediaan relatif terendah (sering kali Jagung Kuning atau Tepung Ikan). Status: Kritis jika DOC < 7 hr; Pesan Ulang jika DOC < 32 hr atau I_k ≤ ROP_k; Aman selainnya.
+
+#### CARD-07 — Kartu — Target Produksi & Jalur Serah Terima (4W1H)
+- **Metrik UI:** % Target Minimum (170 sak), Capaian Bulan Berjalan vs 600 sak @25kg, 5 Skenario Kapasitas
+- **Sumber Tabel & Kolom DB:** `production_logs, system_config (target_min_sak50=170, target_stretch_sak50=400, target_monthly_sak25=600, workdays_per_month=26)`
+- **Ekuivalen Formula Excel:** `=MIN(100,ROUND(S50/170*100,0))  &  =ROUND(S25_Bulan/600*100,1)`
+- **Persamaan Matematis:**
+```text
+P_min = min(100, round( (S₅₀ / T_min) × 100 ))   dengan T_min = 170 sak @50 kg
+P_bln = round( (S_{25,bulan} / T_bln) × 100 , 1 )  dengan T_bln = 600 sak @25 kg
+Proyeksi_bln = round( (S₂₅ / D_aktif) × H_kerja )  dengan H_kerja = 26 hari kerja/bulan
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Manajemen Kapasitas & Analisis Skenario Bottleneck (Theory of Constraints / Model Tambal Sulam v4): Membandingkan realisasi kumulatif terhadap target serah terima serta memodelkan 5 skenario peningkatan kapasitas (dari 142 kg/hr pada Status Quo PLN 7,7 kVA → 215 kg/hr Lembur 9 jam → 416 kg/hr setelah upgrade PLN 23 kVA 3-fasa → 445 kg/hr dengan Genset 11 kVA).
+
+#### CARD-08 — Kartu — Ringkasan Formula Aktif (Solver ME NRC 2012) & HPP/GPM
+- **Metrik UI:** CP (%), ME (kkal/kg), HPP Bahan & Efektif (Rp/kg), Gross Profit Margin (GPM %)
+- **Sumber Tabel & Kolom DB:** `raw_materials (cp_pct, me_kcal, cf_pct, lys_pct, price_per_kg), system_config (active_scenario, fish_preset, bekatul_ratio, lys_sid_ratio, sell_price_kg)`
+- **Ekuivalen Formula Excel:** `=(100*3100 - Ikan%*ME_Ikan - Sisa%*ME_Dedak)/(ME_Jagung - ME_Dedak)  &  =(10000-HPP_Eff)/10000`
+- **Persamaan Matematis:**
+```text
+Dedak Custom (r = 0,92): N_dedak = r·N_bekatul + (1−r)·N_sekam
+Solver Linear 2-Persamaan Skenario B (Tanpa Minyak, ME_target = 3.100 kkal/kg):
+  (1) x_J + x_D = R = 100 − x_fixed − x_ikan   (x_fixed = Lignobond 0,1% + Min10 1,0% + Pigmix 0,5%)
+  (2) x_J·ME_J + x_D·ME_D + x_ikan·ME_ikan = 100 · ME_target
+  ⇒ x_J = (100·ME_target − x_ikan·ME_ikan − R·ME_D) / (ME_J − ME_D)  ;  x_D = R − x_J
+Nutrisi Campuran: CP = Σ_k (x_k·CP_k)/100  ;  ME = Σ_k (x_k·ME_k)/100  ;  Lys_SID = 0,85 × Σ_k (x_k·Lys_k)/100
+Ekonomi: HPP_bahan = Σ_k (x_k·P_k)/100 ;  HPP_efektif = HPP_bahan / Y_ratio ;  GPM = ((P_jual − HPP_efektif)/P_jual) × 100%
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Pemrograman Linear Nutrisi Ternak (NRC 2012 Swine Nutrient Requirements) & Akuntansi Biaya Manufaktur: Pada Skenario B (tanpa minyak sawit mahal Rp 40.000/kg), sistem menyelesaikan persamaan neraca massa dan neraca energi metabolis (ME = 3.100 kkal/kg) secara eksak tertutup (closed-form linear algebra) untuk memperoleh proporsi optimal Jagung Kuning vs Dedak Custom. Pembagian HPP bahan oleh rasio yield aktual (HPP_efektif = HPP_bahan / Y_ratio) memasukkan biaya susut proses (process loss) sehingga Gross Profit Margin (GPM) mencerminkan profitabilitas riil pabrik.
+
+#### CARD-09 — Sub-Kartu — Listrik, Pemadaman PLN & Kelayakan Genset
+- **Metrik UI:** Total Jam Padam (jam), Rekomendasi Investasi Genset (Breakeven 9–12 jam/bulan)
+- **Sumber Tabel & Kolom DB:** `pln_outages (duration_minutes, outage_date), system_config (pln_power_va, pln_23kva_target_date)`
+- **Ekuivalen Formula Excel:** `=SUM(PLN_Outages!DurasiMenit)/60  &  =IF(H_padam>=9,"Evaluasi Genset","Fokus PLN 23 kVA")`
+- **Persamaan Matematis:**
+```text
+H_padam = (Σ_m duration_minutes_m) / 60
+Keputusan: Evaluasi Genset jika H_padam ≥ 9,0 jam/bulan (titik impas ekonomi 9–12 jam/bulan); selain itu fokus aktivasi PLN 23 kVA 3-fasa.
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Analisis Titik Impas Ekonomi Utilitas (Capital Breakeven Analysis): Membandingkan biaya kerugian produksi akibat downtime PLN terhadap biaya penyusutan + BBM genset 11 kVA; investasi genset baru layak secara finansial ketika frekuensi padam melampaui ambang impas ≥9 jam/bulan.
+
+#### CARD-10 — Sub-Kartu — Tugas 4W1H Serah Terima
+- **Metrik UI:** Jumlah Selesai / Total Tugas, Tugas Sedang Proses, Checkpoint Minggu 2
+- **Sumber Tabel & Kolom DB:** `tasks_4w1h (status, phase, due_date)`
+- **Ekuivalen Formula Excel:** `=COUNTIF(Tasks_4W1H!Status,"Selesai") & "/" & COUNTA(Tasks_4W1H!Status)`
+- **Persamaan Matematis:**
+```text
+N_selesai = |{ t : status_t = "Selesai" }|  ;  N_proses = |{ t : status_t = "Proses" }|
+Rasio_4W1H = (N_selesai / max(1, N_total)) × 100%
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Pengendalian Proyek Operasional Berbasis Milestone (4W1H Execution Tracking): Mengukur disiplin penyelesaian tindakan korektif & persiapan serah terima pabrik lintas PIC (Theo, Dion, Gabriel, Shanti, Jidon).
+
+#### CARD-11 — Fitur Baru — Mesin Grafik Kustom (Custom Chart Builder Multi-Matriks)
+- **Metrik UI:** 7 Matriks Sumber × Pilihan Sumbu-X (Dimensi/Waktu) × Multi-Variabel Sumbu-Y × 5 Fungsi Agregasi × 8 Tipe Grafik
+- **Sumber Tabel & Kolom DB:** `GET /api/analytics/custom-datasets (production_logs, inventory_items, sales_transactions, machines_power, hr_profiles, formulas, tasks_4w1h)`
+- **Ekuivalen Formula Excel:** `=SUMIFS(...) / =AVERAGEIFS(...) / =MAXIFS(...) / =MINIFS(...) / =COUNTIFS(...)`
+- **Persamaan Matematis:**
+```text
+Untuk setiap kelompok g ∈ X dan variabel metrik y ∈ Y pada matriks M:
+  SUM(g, y)   = Σ_{r ∈ M_g} r[y]
+  AVG(g, y)   = (1 / |M_g|) × Σ_{r ∈ M_g} r[y]
+  MAX(g, y)   = max_{r ∈ M_g} r[y]
+  MIN(g, y)   = min_{r ∈ M_g} r[y]
+  COUNT(g, y) = |M_g|
+Pengelompokan Waktu (Harian / Mingguan Senin-ISO / Bulanan YYYY-MM) + Sorting (Desc/Asc/Label) + Top-N Cutoff.
+```
+- **Landasan Ilmiah & Rasional Rekayasa:** Aljabar Relasional OLAP (Group-By & Aggregation Operators): Mengadopsi prinsip Business Intelligence (BI) mandiri (self-service analytics) sehingga manajemen KPG dapat mengeksplorasi korelasi operasional lintas dimensi (misalnya Output vs Input per Varian, Kompetensi 6 Domain per Staf dalam Radar Chart, Tren Kas Masuk vs Biaya per Bulan, atau Saldo vs Nilai Stok Bahan Baku) serta mengekspor hasilnya langsung ke PNG berkop, PDF A4, maupun Excel (.xlsx) tanpa mengubah kode program.
 
 ## 7. Matriks Hak Akses (RBAC 8 Peran KPG) & Keamanan
 

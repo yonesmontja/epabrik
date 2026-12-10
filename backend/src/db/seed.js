@@ -1177,6 +1177,60 @@ function ensureNewTablesPopulated(db) {
       throw err;
     }
   }
+
+  // Ensure the 4 synced technical specification deliverables appear under 03_Pabrik_Pakan in gdrive_files
+  const techSpecDriveFiles = [
+    [
+      '1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      75306,
+      'https://drive.google.com/file/d/1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy/view',
+      '03_Pabrik_Pakan',
+      '2026-12-10T07:46:40Z',
+    ],
+    [
+      '10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.pdf',
+      'application/pdf',
+      864981,
+      'https://drive.google.com/file/d/10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t/view',
+      '03_Pabrik_Pakan',
+      '2026-12-10T07:46:42Z',
+    ],
+    [
+      '1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.docx',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      261928,
+      'https://drive.google.com/file/d/1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl/view',
+      '03_Pabrik_Pakan',
+      '2026-12-10T07:46:44Z',
+    ],
+    [
+      '1ihwcn86aYcqKUWaUujqSagvllOuRvqR8',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.md',
+      'text/markdown',
+      67034,
+      'https://drive.google.com/file/d/1ihwcn86aYcqKUWaUujqSagvllOuRvqR8/view',
+      '03_Pabrik_Pakan',
+      '2026-12-10T07:46:46Z',
+    ],
+  ];
+  const upsertSpecFile = db.prepare(`
+    INSERT INTO gdrive_files (file_id, name, mime_type, size_bytes, modified_time, web_url, category, subfolder_code, relative_path, domain_bisnis)
+    VALUES (?, ?, ?, ?, ?, ?, 'Dokumen Teknis URS/ARS', ?, ?, 'Rekayasa & Spesifikasi Sistem')
+    ON CONFLICT(file_id) DO UPDATE SET
+      name = excluded.name,
+      size_bytes = excluded.size_bytes,
+      web_url = excluded.web_url,
+      modified_time = excluded.modified_time,
+      subfolder_code = excluded.subfolder_code,
+      relative_path = excluded.relative_path
+  `);
+  for (const tf of techSpecDriveFiles) {
+    upsertSpecFile.run(tf[0], tf[1], tf[2], tf[3], tf[6], tf[4], tf[5], `${tf[5]}/${tf[1]}`);
+  }
 }
 
 function seedIfEmpty(db) {

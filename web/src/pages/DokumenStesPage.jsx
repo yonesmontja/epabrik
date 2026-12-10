@@ -19,6 +19,7 @@ import {
   MokyrUsefulKnowledgeDiagram,
   FactoryProcessFlowDiagram,
 } from '../components/StesDiagrams';
+import TechSpecsPanel from '../components/TechSpecsPanel';
 
 export default function DokumenStesPage({ currentUser, onNotify }) {
   const [stes, setStes] = useState(null);
@@ -127,6 +128,9 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
           </div>
         </div>
       </div>
+
+      {/* Paket Dokumen Teknis Konsep Awal (.xlsx, .pdf, .docx, .md) + GDrive 03_Pabrik_Pakan */}
+      <TechSpecsPanel />
 
       {/* Document Switcher Tabs */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>

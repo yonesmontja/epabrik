@@ -3338,6 +3338,209 @@ function createApiRouter() {
     res.json({ alert: db.prepare('SELECT * FROM automation_alerts WHERE id = ?').get(id) });
   });
 
+  // =========================================================================
+  // CUSTOM CHART BUILDER DATASETS (7 Matriks Operasional MARTEN)
+  // =========================================================================
+  router.get('/analytics/custom-datasets', (_req, res) => {
+    const db = getDb();
+    const config = getConfigMap(db);
+    const materialsMap = getMaterialsMap(db);
+    const prodStats = computeProductionStats(db);
+    const inv = computeInventory(db, 'Starter');
+    const sales = computeSalesSummary(db);
+    const power = computeMachineAndPowerSummary(db);
+    const formulas = solveAllFormulas(materialsMap, {
+      ...config,
+      actual_yield_ratio: prodStats.valid_yield_pct / 100,
+    });
+
+    const productionRows = db
+      .prepare('SELECT * FROM production_logs ORDER BY prod_date ASC, id ASC')
+      .all()
+      .map((r) => ({
+        prod_date: r.prod_date,
+        batch_code: r.batch_code,
+        session: r.session || 'Pagi',
+        variant: r.variant || 'Grower',
+        operator_name: r.operator_name || '-',
+        qc_status: r.qc_status || 'LOLOS QC',
+        total_input_kg: Number(r.total_input_kg || 0),
+        effective_kg: Number(r.effective_kg || 0),
+        output_sak25: Number(r.output_sak25 || 0),
+        output_sak50: round(Number(r.output_sak25 || 0) / 2 + Number(r.output_sak50 || 0), 2),
+        yield_pct: Number(r.yield_pct || 0),
+        moisture_dry_pct: Number(r.moisture_dry_pct || 0),
+        moisture_dough_pct: Number(r.moisture_dough_pct || 0),
+        jagung_kg: Number(r.jagung_kg || 0),
+        dedak_kg: Number(r.dedak_kg || 0),
+        tepung_ikan_kg: Number(r.tepung_ikan_kg || 0),
+      }));
+
+    const inventoryRows = inv.items.map((i) => ({
+      code: i.code,
+      name: i.name,
+      category: i.category,
+      status: i.status,
+      current_kg: Number(i.current_kg || 0),
+      current_sak50: Number(i.current_sak50 || 0),
+      used_kg: Number(i.used_kg || 0),
+      avg_daily_use_kg: Number(i.avg_daily_use_kg || 0),
+      coverage_days: Number(i.coverage_days || 0),
+      reorder_point_kg: Number(i.reorder_point_kg || 0),
+      max_feed_sak50: Number(i.max_feed_sak50 || 0),
+      stock_value_rp: Number(i.stock_value_rp || 0),
+      price_per_kg: Number(i.price_per_kg || 0),
+    }));
+
+    const salesRows = db
+      .prepare('SELECT * FROM sales_transactions ORDER BY tx_date ASC, id ASC')
+      .all()
+      .map((r) => ({
+        tx_date: r.tx_date,
+        customer_name: r.customer_name || '-',
+        tx_type: r.tx_type || 'Order',
+        variant: r.variant || 'Grower',
+        payment_status: r.payment_status || 'Lunas',
+        pic_name: r.pic_name || '-',
+        debit: Number(r.debit || 0),
+        credit: Number(r.credit || 0),
+        net_cash: Number(r.debit || 0) - Number(r.credit || 0),
+        sak_25kg: Number(r.sak_25kg || 0),
+        sak_50kg: Number(r.sak_50kg || 0),
+        total_kg: Number(r.sak_25kg || 0) * 25 + Number(r.sak_50kg || 0) * 50,
+      }));
+
+    const formulaRows = Object.values(formulas.variants).map((f) => ({
+      code: f.code,
+      variant: f.name,
+      status: f.nutrition_status,
+      cp_pct: Number(f.nutrition.cp_pct || 0),
+      me_kcal: Number(f.nutrition.me_kcal || 0),
+      cf_pct: Number(f.nutrition.cf_pct || 0),
+      lys_sid_pct: Number(f.nutrition.lys_sid_pct || 0),
+      hpp_bahan_kg: Number(f.economics.hpp_bahan_kg || 0),
+      hpp_efektif_kg: Number(f.economics.hpp_efektif_kg || 0),
+      sell_price_kg: Number(f.economics.sell_price_kg || 0),
+      margin_kg: Number(f.economics.margin_kg || 0),
+      gpm_pct: Number(f.economics.gpm_pct || 0),
+    }));
+
+    const hrRows = db
+      .prepare('SELECT * FROM hr_profiles ORDER BY id ASC')
+      .all()
+      .map((p) => {
+        const s1 = Number(p.skill_formulasi || 0);
+        const s2 = Number(p.skill_sop_air_panas || 0);
+        const s3 = Number(p.skill_mesin || 0);
+        const s4 = Number(p.skill_k3_listrik || 0);
+        const s5 = Number(p.skill_qc_yield || 0);
+        const s6 = Number(p.skill_manajemen || 0);
+        return {
+          full_name: p.full_name,
+          department: p.department || 'Produksi & QC',
+          autonomy_stage: p.autonomy_stage || 'Dampingi',
+          employment_stage: p.employment_stage || 'Aktif',
+          skill_formulasi: s1,
+          skill_sop_air_panas: s2,
+          skill_mesin: s3,
+          skill_k3_listrik: s4,
+          skill_qc_yield: s5,
+          skill_manajemen: s6,
+          avg_competency: round((s1 + s2 + s3 + s4 + s5 + s6) / 6, 1),
+          bmk_avg: round((Number(p.bmk_bahasa || 0) + Number(p.bmk_matematika || 0) + Number(p.bmk_komputer || 0)) / 3, 1),
+        };
+      });
+
+    const outageRows = power.outages.map((o) => ({
+      outage_date: o.outage_date,
+      affected_machines: o.affected_machines || 'Pabrik',
+      duration_minutes: Number(o.duration_minutes || 0),
+      duration_hours: round(Number(o.duration_minutes || 0) / 60, 2),
+    }));
+
+    const taskRows = db
+      .prepare('SELECT * FROM tasks_4w1h ORDER BY id ASC')
+      .all()
+      .map((t) => ({
+        phase: t.phase || 'Fase 1',
+        pic: t.who || 'Tim KPG',
+        status: t.status || 'Belum',
+        priority: t.priority || 'Sedang',
+        due_date: t.when_due || '',
+        count: 1,
+      }));
+
+    res.json({
+      generated_at: new Date().toISOString(),
+      datasets: {
+        production: productionRows,
+        inventory: inventoryRows,
+        sales: salesRows,
+        formulas: formulaRows,
+        hr: hrRows,
+        outages: outageRows,
+        tasks: taskRows,
+      },
+    });
+  });
+
+  // =========================================================================
+  // DOKUMEN TEKNIS KONSEP AWAL (URS, ARS, FORMULA ILMIAH & BACKLOG SE)
+  // =========================================================================
+  const SPECS_DIR = path.resolve(__dirname, '..', '..', '..', 'docs', 'spesifikasi-awal');
+
+  router.get('/docs/spesifikasi-awal', (_req, res) => {
+    const manifestPath = path.join(SPECS_DIR, 'gdrive_manifest.json');
+    let manifest = {
+      folder_id: '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R',
+      folder_name: '03_Pabrik_Pakan',
+      folder_url: 'https://drive.google.com/drive/folders/1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R',
+      files: [],
+    };
+    if (fs.existsSync(manifestPath)) {
+      try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      } catch {
+        // ignore parse fallback
+      }
+    }
+
+    const enriched = (manifest.files || []).map((f) => {
+      const fullPath = path.join(SPECS_DIR, path.basename(f.filename));
+      const exists = fs.existsSync(fullPath);
+      const stat = exists ? fs.statSync(fullPath) : null;
+      return {
+        ...f,
+        available_local: exists,
+        size_bytes: stat ? stat.size : f.size_bytes || 0,
+        updated_at: stat ? stat.mtime.toISOString() : manifest.uploaded_at || null,
+        download_url: `/api/docs/spesifikasi-awal/${encodeURIComponent(path.basename(f.filename))}`,
+      };
+    });
+
+    res.json({
+      title: 'Dokumen Teknis Konsep Awal Aplikasi (URS, ARS, Formula Ilmiah Dashboard & Work-Order SE)',
+      version: '1.1',
+      folder_id: manifest.folder_id,
+      folder_name: manifest.folder_name,
+      folder_url: manifest.folder_url,
+      uploaded_at: manifest.uploaded_at || null,
+      files: enriched,
+    });
+  });
+
+  router.get('/docs/spesifikasi-awal/:filename', (req, res) => {
+    const safeName = path.basename(String(req.params.filename || ''));
+    if (!safeName || safeName === 'gdrive_manifest.json' || !/\.(xlsx|pdf|docx|md)$/i.test(safeName)) {
+      return res.status(400).json({ error: 'Nama file dokumen tidak valid.' });
+    }
+    const fullPath = path.join(SPECS_DIR, safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Berkas dokumen teknis tidak ditemukan di server.' });
+    }
+    res.download(fullPath, safeName);
+  });
+
   return router;
 }
 
