@@ -1264,21 +1264,23 @@ export default function AiWhatsAppPage({ initialTab = 'wa', onNavigate, onNotify
                 <h3 style={{ marginTop: 0, fontSize: '1rem' }}>
                   Rekomendasi Organisasi Struktur Folder (Taksonomi STES — {driveReport.taxonomy?.length || 0} Klaster)
                 </h3>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: 12 }}>
                   {(driveReport.taxonomy || []).map((t) => (
-                    <div key={t.folder_code} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--border-subtle)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <strong style={{ fontSize: '0.88rem' }}>{t.folder_code}</strong>
-                        <span className="badge badge-ok">{t.file_count} file</span>
+                    <div key={t.folder_code} className="sub-box-card">
+                      <div className="sub-box-head">
+                        <strong className="sub-box-title" title={t.folder_code}>{t.folder_code}</strong>
+                        <span className="badge badge-ok" style={{ flexShrink: 0 }}>{t.file_count} file</span>
                       </div>
                       <div style={{ marginBottom: 6 }}>
                         <span className="badge badge-info" style={{ fontSize: '0.72rem' }}>Pilar {t.pillar_stes}</span>
                       </div>
-                      <div className="muted" style={{ fontSize: '0.8rem', marginBottom: 8 }}>{t.purpose}</div>
+                      <div className="muted" style={{ fontSize: '0.8rem', marginBottom: 8, overflowWrap: 'break-word' }}>{t.purpose}</div>
                       {t.key_files?.length > 0 && (
                         <ul style={{ margin: 0, paddingLeft: 16, fontSize: '0.77rem' }}>
                           {t.key_files.slice(0, 4).map((kf, kIdx) => (
-                            <li key={kIdx} style={{ marginBottom: 2 }}>{kf.name}</li>
+                            <li key={kIdx} style={{ marginBottom: 3, overflowWrap: 'anywhere', wordBreak: 'break-word' }} title={kf.name}>
+                              {kf.name}
+                            </li>
                           ))}
                         </ul>
                       )}

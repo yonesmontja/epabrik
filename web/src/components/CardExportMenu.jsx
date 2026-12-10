@@ -123,7 +123,11 @@ export default function CardExportMenu({
         aria-expanded={open}
         aria-haspopup="menu"
       >
-        {busy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+        {busy ? (
+          <Loader2 size={compact ? 12 : 13} className="spin" />
+        ) : (
+          <Download size={compact ? 12 : 13} strokeWidth={2.1} />
+        )}
         {!compact && <span>Ekspor</span>}
       </button>
 

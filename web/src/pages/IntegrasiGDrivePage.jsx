@@ -317,17 +317,23 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
               ? '/integrations/gsheets/sync-4w1h'
               : '/integrations/gsheets/sync';
           return (
-            <div key={ss.key} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                  <FileSpreadsheet size={17} color="#1f6f4a" />
-                  <strong style={{ fontSize: 13.5 }}>{ss.name}</strong>
+            <div key={ss.key} className="card resource-card">
+              <div className="resource-card-head">
+                <div className="resource-card-icon">
+                  <FileSpreadsheet size={16} />
                 </div>
-                <p style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{ss.role}</p>
+                <div className="resource-card-meta">
+                  <div className="resource-card-title" title={ss.name}>
+                    {ss.name}
+                  </div>
+                  <p className="resource-card-desc">{ss.role}</p>
+                </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{ss.id.slice(0, 12)}…</span>
-                <div style={{ display: 'flex', gap: 6 }}>
+              <div className="resource-card-foot">
+                <span className="resource-card-id mono" title={ss.id}>
+                  {ss.id.slice(0, 12)}…
+                </span>
+                <div className="resource-card-actions">
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
@@ -337,7 +343,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                     <RefreshCw size={12} /> Sync
                   </button>
                   <a href={ss.url} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                    <ExternalLink size={13} /> Buka
+                    <ExternalLink size={12} /> Buka
                   </a>
                 </div>
               </div>
@@ -416,7 +422,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                 {displayedFiles.map((f) => (
                   <tr key={f.file_id}>
                     <td><span className="badge badge-info">{f.subfolder_code || '03_Pabrik_Pakan'}</span></td>
-                    <td style={{ fontWeight: 600 }}>{f.name}</td>
+                    <td style={{ fontWeight: 600, overflowWrap: 'anywhere', wordBreak: 'break-word', maxWidth: 360 }}>{f.name}</td>
                     <td><span className="badge badge-neutral">{f.category}</span></td>
                     <td className="text-right mono" style={{ fontSize: 12 }}>
                       {f.size_bytes > 0 ? `${(f.size_bytes / 1024).toFixed(1)} KB` : '—'}

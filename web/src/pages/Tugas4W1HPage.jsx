@@ -306,14 +306,14 @@ export default function Tugas4W1HPage({ currentUser, onNotify }) {
         </div>
         <div className="grid-3">
           {contacts.map((c) => (
-            <div key={c.id} style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border-subtle)', background: 'var(--bg-surface-subtle)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>{c.name}</strong>
-                <span className="badge badge-info">{c.category}</span>
+            <div key={c.id} className="sub-box-card">
+              <div className="sub-box-head">
+                <strong className="sub-box-title">{c.name}</strong>
+                <span className="badge badge-info" style={{ flexShrink: 0 }}>{c.category}</span>
               </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3 }}>{c.role}</div>
-              <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand-forest)', marginTop: 6 }}>{c.phone}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{c.notes}</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 3, overflowWrap: 'break-word' }}>{c.role}</div>
+              <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand-forest)', marginTop: 6, overflowWrap: 'anywhere' }}>{c.phone}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4, overflowWrap: 'break-word' }}>{c.notes}</div>
             </div>
           ))}
         </div>

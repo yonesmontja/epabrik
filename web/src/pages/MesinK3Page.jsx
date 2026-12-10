@@ -644,16 +644,16 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
                       </span>
                     )}
                   </div>
-                  <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand-forest)' }}>{item.code}</span>
-                      <span className="badge badge-neutral">{item.category}</span>
+                  <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
+                    <div className="sub-box-head">
+                      <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand-forest)', overflowWrap: 'anywhere', minWidth: 0 }}>{item.code}</span>
+                      <span className="badge badge-neutral" style={{ flexShrink: 0 }}>{item.category}</span>
                     </div>
-                    <strong style={{ fontSize: 13.5, lineHeight: 1.3 }}>{item.name}</strong>
+                    <strong style={{ fontSize: 13.5, lineHeight: 1.35, overflowWrap: 'break-word' }}>{item.name}</strong>
                     <div className="mono" style={{ fontSize: 16, fontWeight: 800, color: 'var(--brand-amber)' }}>
                       {formatRp(item.price_rp)}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <div style={{ fontSize: 12, color: 'var(--ink-secondary)', display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'break-word' }}>
                       <div>Kapasitas: <strong>{item.capacity_spec}</strong></div>
                       <div>Daya: <strong>{item.power_spec}</strong> ({item.voltage})</div>
                       <div>Dimensi / Berat: {item.dimensions} · {item.weight_kg}</div>
