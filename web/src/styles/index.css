@@ -3750,6 +3750,43 @@ tbody tr.row-selected td:first-child {
   }
 }
 
+/* Inline Alert Banners (Weighed Guard >3%, Corn Moisture >14%, QC Warnings) */
+.alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-subtle);
+  color: var(--ink-primary);
+  margin: 4px 0;
+}
+
+.alert-banner.warn {
+  background: var(--status-warn-bg);
+  border-color: rgba(180, 106, 15, 0.35);
+  color: var(--status-warn);
+}
+
+.alert-banner.danger {
+  background: var(--status-danger-bg);
+  border-color: rgba(180, 48, 35, 0.35);
+  color: var(--status-danger);
+}
+
+.alert-banner.ok {
+  background: var(--status-ok-bg);
+  border-color: rgba(31, 111, 74, 0.35);
+  color: var(--status-ok);
+}
+
+.sub-box-card .form-group {
+  margin-bottom: 0;
+}
+
 /* Academic Print / PDF Styles for Dokumen STES */
 @media print {
   body {

@@ -9,8 +9,11 @@ class StockScreen extends StatelessWidget {
 
   void _openReceiptSheet(BuildContext context, {String? initialCode}) {
     String selectedCode = initialCode ?? 'JAGUNG';
+    String qcGateStatus = 'LULUS';
     final kgCtrl = TextEditingController(text: '1000');
     final supCtrl = TextEditingController(text: 'Albert / Labene (Jagung)');
+    final moistCtrl = TextEditingController(text: '12.5');
+    final lotCtrl = TextEditingController(text: '');
 
     showModalBottomSheet(
       context: context,
@@ -22,69 +25,128 @@ class StockScreen extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
           padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.inventory_2_rounded, color: MartenTheme.forest),
-                  const SizedBox(width: 8),
-                  const Expanded(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.inventory_2_rounded, color: MartenTheme.forest),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Penerimaan Bahan & Gate D1 QC',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedCode,
+                  decoration: const InputDecoration(labelText: 'Bahan Baku'),
+                  items: store.stocks
+                      .map((s) => DropdownMenuItem(value: s.code, child: Text(s.name)))
+                      .toList(),
+                  onChanged: (v) => setModalState(() => selectedCode = v ?? 'JAGUNG'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: kgCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Berat Masuk (kg)'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: moistCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: 'Kadar Air (%)'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: qcGateStatus,
+                  decoration: const InputDecoration(labelText: 'Keputusan Gate D1 (WO-06)'),
+                  items: const [
+                    DropdownMenuItem(value: 'LULUS', child: Text('LULUS (Tambah Stok Aktif)')),
+                    DropdownMenuItem(value: 'KARANTINA', child: Text('KARANTINA (Tahan Uji)')),
+                    DropdownMenuItem(value: 'TOLAK_RETUR', child: Text('TOLAK / RETUR (Auto-NCR)')),
+                  ],
+                  onChanged: (v) => setModalState(() => qcGateStatus = v ?? 'LULUS'),
+                ),
+                if (qcGateStatus != 'LULUS') ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: qcGateStatus == 'TOLAK_RETUR' ? MartenTheme.dangerBg : MartenTheme.warnBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     child: Text(
-                      'Catat Penerimaan Bahan Baku Masuk',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      qcGateStatus == 'TOLAK_RETUR'
+                          ? 'Status TOLAK_RETUR: TIDAK menambah stok aktif & otomatis membuat draf NCR di server.'
+                          : 'Status KARANTINA: TIDAK menambah stok aktif sebelum rilis QC Gate D1.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: qcGateStatus == 'TOLAK_RETUR' ? MartenTheme.danger : MartenTheme.warn,
+                      ),
                     ),
                   ),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
                 ],
-              ),
-              const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: selectedCode,
-                decoration: const InputDecoration(labelText: 'Bahan Baku'),
-                items: store.stocks
-                    .map((s) => DropdownMenuItem(value: s.code, child: Text(s.name)))
-                    .toList(),
-                onChanged: (v) => setModalState(() => selectedCode = v ?? 'JAGUNG'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: kgCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: 'Berat Masuk (kg)'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: supCtrl,
-                decoration: const InputDecoration(labelText: 'Pemasok / Kapal'),
-              ),
-              const SizedBox(height: 14),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: MartenTheme.forest,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: supCtrl,
+                  decoration: const InputDecoration(labelText: 'Pemasok / Kapal'),
                 ),
-                onPressed: () async {
-                  final kg = double.tryParse(kgCtrl.text) ?? 0;
-                  if (kg <= 0) return;
-                  await store.addStockReceipt(
-                    materialCode: selectedCode,
-                    weightKg: kg,
-                    supplier: supCtrl.text,
-                  );
-                  if (!ctx.mounted) return;
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Penerimaan ${kg.round()} kg $selectedCode ditambahkan ke stok.'),
-                      backgroundColor: MartenTheme.forest,
-                    ),
-                  );
-                },
-                child: const Text('Simpan Barang Masuk'),
-              ),
-            ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: lotCtrl,
+                  decoration: const InputDecoration(labelText: 'Kode Lot Pemasok (Opsional)'),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: qcGateStatus == 'TOLAK_RETUR' ? MartenTheme.danger : MartenTheme.forest,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  onPressed: () async {
+                    final kg = double.tryParse(kgCtrl.text) ?? 0;
+                    if (kg <= 0) return;
+                    await store.addStockReceipt(
+                      materialCode: selectedCode,
+                      weightKg: kg,
+                      supplier: supCtrl.text,
+                      qcGateStatus: qcGateStatus,
+                      moisturePct: double.tryParse(moistCtrl.text),
+                      lotCode: lotCtrl.text,
+                    );
+                    if (!ctx.mounted) return;
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          qcGateStatus == 'LULUS'
+                              ? 'Gate D1 LULUS: ${kg.round()} kg $selectedCode ditambahkan ke stok.'
+                              : 'Gate D1 $qcGateStatus dicatat (stok aktif tidak ditambah).',
+                        ),
+                        backgroundColor: qcGateStatus == 'LULUS' ? MartenTheme.forest : MartenTheme.amber,
+                      ),
+                    );
+                  },
+                  child: const Text('Simpan Inspeksi Gate D1'),
+                ),
+              ],
+            ),
           ),
         ),
       ),

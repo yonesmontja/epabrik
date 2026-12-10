@@ -189,9 +189,11 @@ function computeInventory(db, referenceVariant = 'Starter') {
     actual_yield_ratio: prodStats.valid_yield_pct / 100,
   });
 
-  // Receipts sum per material_code
+  // Receipts sum per material_code (WO-06 Gate D1: only LULUS receipts add usable stock)
   const receiptRows = db
-    .prepare('SELECT material_code, SUM(weight_kg) AS total_received_kg FROM stock_receipts GROUP BY material_code')
+    .prepare(
+      "SELECT material_code, SUM(weight_kg) AS total_received_kg FROM stock_receipts WHERE COALESCE(qc_gate_status, 'LULUS') = 'LULUS' GROUP BY material_code"
+    )
     .all();
   const receivedMap = {};
   for (const r of receiptRows) {
@@ -605,6 +607,99 @@ function generateWhatsAppReport(db, targetDate = null) {
   };
 }
 
+/**
+ * Keeps finished_goods_lots synchronized with a production_logs record (WO-12 FEFO).
+ */
+function syncFinishedGoodsLot(db, logRow) {
+  if (!logRow || !logRow.batch_code) return null;
+  const initialSak25 = round(Number(logRow.output_sak25 || 0) + Number(logRow.output_sak50 || 0) * 2, 2);
+  const inhouseSak25 = round(Number(logRow.inhouse_sak25 || 0), 2);
+  const sampleSak25 = round(Number(logRow.sample_sak25 || 0), 2);
+  const salesAgg = db
+    .prepare(
+      "SELECT COALESCE(SUM(sak_25kg + sak_50kg * 2), 0) AS sold_eq25 FROM sales_transactions WHERE batch_code = ? AND tx_type IN ('Order', 'Sampel')"
+    )
+    .get(logRow.batch_code);
+  const soldSak25 = round(Math.max(Number(logRow.sold_sak25 || 0), Number(salesAgg?.sold_eq25 || 0)), 2);
+  const remainingSak25 = round(Math.max(0, initialSak25 - inhouseSak25 - soldSak25 - sampleSak25), 2);
+  const releaseStatus = logRow.qc_release_status || 'RELEASED';
+
+  db.prepare(`
+    INSERT INTO finished_goods_lots (
+      batch_code, production_log_id, variant, prod_date, expiry_date,
+      initial_sak25, remaining_sak25, inhouse_sak25, sold_sak25, sample_sak25,
+      qc_release_status, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(batch_code) DO UPDATE SET
+      production_log_id = excluded.production_log_id,
+      variant = excluded.variant,
+      prod_date = excluded.prod_date,
+      expiry_date = excluded.expiry_date,
+      initial_sak25 = excluded.initial_sak25,
+      remaining_sak25 = excluded.remaining_sak25,
+      inhouse_sak25 = excluded.inhouse_sak25,
+      sold_sak25 = excluded.sold_sak25,
+      sample_sak25 = excluded.sample_sak25,
+      qc_release_status = excluded.qc_release_status,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(
+    logRow.batch_code,
+    logRow.id || null,
+    logRow.variant || 'Grower',
+    logRow.prod_date,
+    logRow.expiry_date,
+    initialSak25,
+    remainingSak25,
+    inhouseSak25,
+    soldSak25,
+    sampleSak25,
+    releaseStatus
+  );
+
+  return db.prepare('SELECT * FROM finished_goods_lots WHERE batch_code = ?').get(logRow.batch_code);
+}
+
+/**
+ * Lists finished goods lots ordered strictly FEFO (earliest expiry_date first).
+ */
+function getFefoLots(db, { status = '', onlyAvailable = false, variant = '' } = {}) {
+  // Backfill any production_logs missing from finished_goods_lots (idempotent)
+  const missing = db
+    .prepare(
+      'SELECT p.* FROM production_logs p LEFT JOIN finished_goods_lots f ON f.batch_code = p.batch_code WHERE f.id IS NULL AND (p.output_sak25 > 0 OR p.output_sak50 > 0)'
+    )
+    .all();
+  for (const m of missing) {
+    syncFinishedGoodsLot(db, m);
+  }
+
+  const where = [];
+  const params = [];
+  if (status) {
+    where.push('qc_release_status = ?');
+    params.push(status);
+  }
+  if (onlyAvailable) {
+    where.push('remaining_sak25 > 0');
+  }
+  if (variant) {
+    where.push('variant = ?');
+    params.push(variant);
+  }
+  const sql = `SELECT * FROM finished_goods_lots ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY expiry_date ASC, prod_date ASC, id ASC`;
+  const rows = db.prepare(sql).all(...params);
+  const nowMs = Date.now();
+  return rows.map((r) => {
+    const expMs = Date.parse(`${r.expiry_date}T00:00:00Z`);
+    const daysToExpiry = Number.isNaN(expMs) ? 90 : Math.ceil((expMs - nowMs) / (24 * 60 * 60 * 1000));
+    return {
+      ...r,
+      days_to_expiry: daysToExpiry,
+      fefo_priority: daysToExpiry <= 14 ? 'Segera Distribusi' : daysToExpiry <= 30 ? 'Prioritas' : 'Normal',
+    };
+  });
+}
+
 module.exports = {
   getConfigMap,
   getMaterialsMap,
@@ -614,4 +709,6 @@ module.exports = {
   computeMachineAndPowerSummary,
   computeDashboard,
   generateWhatsAppReport,
+  syncFinishedGoodsLot,
+  getFefoLots,
 };

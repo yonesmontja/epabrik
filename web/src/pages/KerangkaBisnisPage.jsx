@@ -16,8 +16,10 @@ import {
   Activity,
 } from 'lucide-react';
 import { apiRequest, formatRp, formatNum } from '../api/client';
+import TduPelletPanel from '../components/TduPelletPanel';
+import QmsLabRegulatoryPanel from '../components/QmsLabRegulatoryPanel';
 
-export default function KerangkaBisnisPage({ onNotify, onNavigate }) {
+export default function KerangkaBisnisPage({ user, onNotify, onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('ekosistem');
@@ -251,29 +253,29 @@ export default function KerangkaBisnisPage({ onNotify, onNavigate }) {
       {/* Tab Navigation */}
       <div className="tabs">
         <button className={`tab-btn ${tab === 'ekosistem' ? 'active' : ''}`} onClick={() => setTab('ekosistem')}>
-          <FolderTree size={15} /> Peta 23 Folder & Backlog
+          <FolderTree size={15} /> Peta 16 Folder Aktif &amp; Backlog
         </button>
         <button className={`tab-btn ${tab === 'bisnis27' ? 'active' : ''}`} onClick={() => setTab('bisnis27')}>
-          <TrendingUp size={15} /> Bisnis 2027, 3-Shift & Risiko
+          <TrendingUp size={15} /> Bisnis 2027, 3-Shift &amp; Risiko
         </button>
         <button className={`tab-btn ${tab === 'supply' ? 'active' : ''}`} onClick={() => setTab('supply')}>
-          <Truck size={15} /> Supply Chain & Kompetitor
+          <Truck size={15} /> Supply Chain &amp; Kompetitor
         </button>
         <button className={`tab-btn ${tab === 'poc' ? 'active' : ''}`} onClick={() => setTab('poc')}>
-          <Activity size={15} /> Kandang & PoC Ternak
+          <Activity size={15} /> Kandang, PoC &amp; TDU Pelet
         </button>
         <button className={`tab-btn ${tab === 'qms' ? 'active' : ''}`} onClick={() => setTab('qms')}>
-          <ClipboardCheck size={15} /> QMS SOP v1.4, NCR & SDM OAP
+          <ClipboardCheck size={15} /> QMS SOP v1.4, Lab, Regulasi &amp; SDM OAP
         </button>
       </div>
 
-      {/* TAB 1: PETA 23 SUBFOLDER GDRIVE & 8 ISIAN KOSONG KRITIS */}
+      {/* TAB 1: PETA 16 FOLDER AKTIF GDRIVE (+ ARSIP) & 8 ISIAN KOSONG KRITIS */}
       {tab === 'ekosistem' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div className="card">
             <div className="card-header">
               <div>
-                <div className="card-title">Arsitektur Sistem Bisnis Pabrik Pakan MARTEN (23 Subfolder Google Drive)</div>
+                <div className="card-title">Arsitektur Sistem Bisnis Pabrik Pakan MARTEN (16 Folder Aktif GDrive + 99_Arsip_Non_ePabrik)</div>
                 <div className="card-desc">
                   Seluruh folder internal dari{' '}
                   <a href={data?.root_gdrive?.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
@@ -940,6 +942,7 @@ export default function KerangkaBisnisPage({ onNotify, onNavigate }) {
               </div>
             )}
           </div>
+          <TduPelletPanel user={user} onNotify={onNotify} />
         </div>
       )}
 
@@ -1215,6 +1218,7 @@ export default function KerangkaBisnisPage({ onNotify, onNavigate }) {
               </div>
             </div>
           </div>
+          <QmsLabRegulatoryPanel user={user} onNotify={onNotify} />
         </div>
       )}
     </div>

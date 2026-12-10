@@ -7,10 +7,14 @@ const execFileAsync = promisify(execFile);
 
 const DEFAULT_GDRIVE_FOLDER_ID = '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R';
 const DEFAULT_GDRIVE_ROOT_FOLDER_ID = '1EtZd__H-i38X4eeJL_SimKoyQR2RqvJS';
+const DEFAULT_GDRIVE_ARCHIVE_FOLDER_ID = '1SgbIoc3znts5GQxrDurJKB7bUas7EHLi';
+const DEFAULT_GDRIVE_APPS_FOLDER_ID = '1lB3x1-Qbm4OAB4hbJYI5HGZR4YART1ZL';
+const DEFAULT_GDRIVE_LEGAL_FOLDER_ID = '1bWuh6ulOfLHYypM5q4OspdOtZpPTXn-0';
 const DEFAULT_KALKULATOR_SHEET_ID = '1K473932HGmRvjG4FJtum0rB-8GGKnPXlgUOqYH3D30M';
 const DEFAULT_SALES_SHEET_ID = '1-lOtYkIaRg1GBKHSWd71WWl1lGxVZtgzYOu_y3yl4Qs';
 const DEFAULT_4W1H_SHEET_ID = '1WHy9eIlwNoC8DSwq1Hp9LFh-335V1WBsVEdmvOVsWq4';
 
+// 16 active operational folders + 1 isolated archive folder (post-reorganization)
 const SUBFOLDER_DOMAIN_MAP = {
   '01_Formulasi': 'Sains & Formulasi',
   '02_TDU_Ternak': 'Kandang & PoC Ternak',
@@ -21,21 +25,36 @@ const SUBFOLDER_DOMAIN_MAP = {
   '07_Perencanaan_Bisnis': 'Perencanaan Bisnis 2027',
   '08_SDM_SOP': 'QMS SOP & SDM',
   '09_Fasilitas': 'Fasilitas & Aset',
-  '10_Pendidikan_Aner': 'Pemberdayaan SDM OAP',
   '11_Marketing': 'Marketing & Komersial',
-  '12_Audio': 'Dokumentasi & Riset',
-  '13_Analisis_Kinerja': 'Evaluasi & Kinerja',
   '14_Referensi': 'Dokumentasi & Riset',
-  '15_Desain_Kandang': 'Kandang & PoC Ternak',
   '16_Lampiran_Foto_WA': 'Operasional Pabrik',
-  '17_Arsip_Draft_Otomatis': 'Arsip & Otomasi',
-  '18_Pelet Pakan KPG': 'Operasional Pabrik',
-  '19_Percakapan Gemini': 'Dokumentasi & Riset',
   '20_Listrik': 'Energi & Utilitas PLN',
   '21_Nota Belanja': 'Keuangan & Kas',
   '22_Aplikasi': 'Pengembangan Aplikasi ERP',
   '23_Konsultasi': 'Pemberdayaan SDM OAP',
+  '99_Arsip_Non_ePabrik': 'Arsip Non-ePabrik (Diabaikan)',
 };
+
+const ARCHIVED_SUBFOLDERS = new Set([
+  '99_Arsip_Non_ePabrik',
+  '10_Pendidikan_Aner',
+  '17_Arsip_Draft_Otomatis',
+  '12_Audio',
+  '13_Analisis_Kinerja',
+  '15_Desain_Kandang',
+  '18_Pelet Pakan KPG',
+  '19_Percakapan Gemini',
+]);
+
+function isArchivedDrivePath(fileOrPath) {
+  if (!fileOrPath) return false;
+  const sf = typeof fileOrPath === 'string' ? '' : String(fileOrPath.subfolder_code || '');
+  const rel = typeof fileOrPath === 'string' ? fileOrPath : String(fileOrPath.relative_path || '');
+  const name = typeof fileOrPath === 'string' ? '' : String(fileOrPath.name || '');
+  if (sf && ARCHIVED_SUBFOLDERS.has(sf)) return true;
+  const combined = `${sf}/${rel}/${name}`;
+  return /(^|\/)_Arsip(\/|$)|99_Arsip_Non_ePabrik|99_Arsip_Lama|Temp_Files_Office|~\$/i.test(combined);
+}
 
 function addDays(dateStr, days) {
   const d = new Date(`${dateStr}T00:00:00Z`);
@@ -1089,7 +1108,222 @@ async function sync4W1HFromGoogleSheets(db) {
 }
 
 /**
- * Sync ALL 3 KPG Google Spreadsheets (Kalkulator + Penjualan + 4W1H) in one run
+ * Parses TDU RENDAM, TDU PILIHAN, and TDU INTAKE tabs from Kalkulator_Bahan_Pakan_KPG_v3
+ */
+function parseTduSoakGrid(rows) {
+  const { evaluateSoakTest } = require('./tduPelletService');
+  const out = [];
+  for (const r of rows || []) {
+    if (!r || r.length < 8) continue;
+    const testDate = parseDateId(r[0]);
+    if (!testDate) continue;
+    const brand = String(r[2] || 'MARTEN').trim() || 'MARTEN';
+    const evalRes = evaluateSoakTest({
+      pellets_tested: parseNumber(r[5]) || 10,
+      intact_5m: parseNumber(r[8]) || 0,
+      intact_10m: parseNumber(r[9]) || 0,
+      intact_15m: parseNumber(r[10]) || 0,
+      intact_30m: parseNumber(r[11]) || 0,
+    });
+    out.push({
+      test_date: testDate,
+      batch_code: String(r[1] || '').trim(),
+      brand,
+      variant: String(r[3] || 'Grower').trim() || 'Grower',
+      treatment: String(r[4] || '').trim(),
+      pellets_tested: evalRes.pellets_tested,
+      water_temp_c: parseNumber(r[6]) ?? 28.0,
+      water_vol_ml: parseNumber(r[7]) ?? 250.0,
+      intact_5m: evalRes.intact_5m,
+      intact_10m: evalRes.intact_10m,
+      intact_15m: evalRes.intact_15m,
+      intact_30m: evalRes.intact_30m,
+      moisture_pct: parseNumber(r[12]),
+      soak_stability_minutes: evalRes.soak_stability_minutes,
+      passed: evalRes.passed,
+      notes: String(r[13] || '').trim(),
+    });
+  }
+  return out;
+}
+
+function parseTduPreferenceGrid(rows) {
+  const { evaluatePreferenceTest } = require('./tduPelletService');
+  const out = [];
+  for (const r of rows || []) {
+    if (!r || r.length < 10) continue;
+    const testDate = parseDateId(r[0]);
+    if (!testDate) continue;
+    const penCode = String(r[1] || 'K3').trim();
+    const evalRes = evaluatePreferenceTest({
+      offered_kg_each: parseNumber(r[8]) || 2.0,
+      leftover_a_kg: parseNumber(r[9]) || 0,
+      leftover_b_kg: parseNumber(r[10]) || 0,
+      leftover_c_kg: parseNumber(r[11]) || 0,
+    });
+    out.push({
+      test_date: testDate,
+      pen_code: penCode,
+      pig_count: Math.max(1, Math.round(parseNumber(r[2]) || 1)),
+      previous_feed: String(r[3] || '').trim(),
+      variant: String(r[4] || 'Grower').trim() || 'Grower',
+      trough_a_label: String(r[5] || 'MARTEN Kontrol').trim(),
+      trough_b_label: String(r[6] || 'Kompetitor').trim(),
+      trough_c_label: String(r[7] || 'MARTEN Perbaikan').trim(),
+      ...evalRes,
+      notes: String(r[12] || '').trim(),
+    });
+  }
+  return out;
+}
+
+function parseTduIntakeGrid(rows) {
+  const { evaluateIntakeLog } = require('./tduPelletService');
+  const out = [];
+  for (const r of rows || []) {
+    if (!r || r.length < 9) continue;
+    const recordDate = parseDateId(r[0]);
+    if (!recordDate) continue;
+    const batchCode = String(r[1] || '').trim();
+    if (!batchCode) continue;
+    const evalRes = evaluateIntakeLog({
+      pig_count: parseNumber(r[5]) || 1,
+      avg_weight_kg: parseNumber(r[6]) || 0,
+      offered_kg: parseNumber(r[7]) || 0,
+      leftover_kg: parseNumber(r[8]) || 0,
+    });
+    out.push({
+      record_date: recordDate,
+      batch_code: batchCode,
+      treatment: String(r[2] || '').trim(),
+      variant: String(r[3] || 'Grower').trim() || 'Grower',
+      pen_or_crate: String(r[4] || 'C4-01').trim(),
+      ...evalRes,
+      day_number: Math.max(1, Math.round(parseNumber(r[9]) || 1)),
+      eating_behavior: String(r[10] || 'makan normal').trim(),
+      pellet_condition: String(r[11] || 'pelet utuh').trim(),
+      notes: String(r[12] || '').trim(),
+    });
+  }
+  return out;
+}
+
+async function syncTduPelletFromGoogleSheets(db) {
+  const cfg = getConfigMap(db);
+  const sheetId = cfg.gsheets_kalkulator_id || DEFAULT_KALKULATOR_SHEET_ID;
+  const counts = { soak: 0, preference: 0, intake: 0 };
+  const tabErrors = [];
+  let lastTransport = 'gsheets';
+
+  const tabs = [
+    { key: 'soak', name: 'TDU RENDAM', range: 'A1:P200' },
+    { key: 'preference', name: 'TDU PILIHAN', range: 'A1:O200' },
+    { key: 'intake', name: 'TDU INTAKE', range: 'A1:O300' },
+  ];
+
+  for (const t of tabs) {
+    try {
+      const res = await fetchSheetGrid(db, { sheetId, sheetName: t.name, range: t.range });
+      lastTransport = res.transport || lastTransport;
+      if (t.key === 'soak') {
+        const parsed = parseTduSoakGrid(res.rows);
+        if (parsed.length > 0) {
+          db.exec('BEGIN TRANSACTION');
+          try {
+            db.prepare("DELETE FROM tdu_soak_tests WHERE source = 'gsheets'").run();
+            const ins = db.prepare(`
+              INSERT INTO tdu_soak_tests (
+                test_date, batch_code, brand, variant, treatment, pellets_tested, water_temp_c, water_vol_ml,
+                intact_5m, intact_10m, intact_15m, intact_30m, moisture_pct, soak_stability_minutes, passed, notes, source
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gsheets')
+            `);
+            for (const x of parsed) {
+              ins.run(
+                x.test_date, x.batch_code, x.brand, x.variant, x.treatment, x.pellets_tested, x.water_temp_c, x.water_vol_ml,
+                x.intact_5m, x.intact_10m, x.intact_15m, x.intact_30m, x.moisture_pct, x.soak_stability_minutes, x.passed, x.notes
+              );
+            }
+            db.exec('COMMIT');
+            counts.soak = parsed.length;
+          } catch (err) {
+            db.exec('ROLLBACK');
+            throw err;
+          }
+        }
+      } else if (t.key === 'preference') {
+        const parsed = parseTduPreferenceGrid(res.rows);
+        if (parsed.length > 0) {
+          db.exec('BEGIN TRANSACTION');
+          try {
+            db.prepare("DELETE FROM tdu_preference_tests WHERE source = 'gsheets'").run();
+            const ins = db.prepare(`
+              INSERT INTO tdu_preference_tests (
+                test_date, pen_code, pig_count, previous_feed, variant, trough_a_label, trough_b_label, trough_c_label,
+                offered_kg_each, leftover_a_kg, leftover_b_kg, leftover_c_kg, consumed_a_kg, consumed_b_kg, consumed_c_kg,
+                pct_a, pct_b, pct_c, winner_trough, notes, source
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gsheets')
+            `);
+            for (const x of parsed) {
+              ins.run(
+                x.test_date, x.pen_code, x.pig_count, x.previous_feed, x.variant, x.trough_a_label, x.trough_b_label, x.trough_c_label,
+                x.offered_kg_each, x.leftover_a_kg, x.leftover_b_kg, x.leftover_c_kg, x.consumed_a_kg, x.consumed_b_kg, x.consumed_c_kg,
+                x.pct_a, x.pct_b, x.pct_c, x.winner_trough, x.notes
+              );
+            }
+            db.exec('COMMIT');
+            counts.preference = parsed.length;
+          } catch (err) {
+            db.exec('ROLLBACK');
+            throw err;
+          }
+        }
+      } else if (t.key === 'intake') {
+        const parsed = parseTduIntakeGrid(res.rows);
+        if (parsed.length > 0) {
+          db.exec('BEGIN TRANSACTION');
+          try {
+            db.prepare("DELETE FROM tdu_intake_logs WHERE source = 'gsheets'").run();
+            const ins = db.prepare(`
+              INSERT INTO tdu_intake_logs (
+                record_date, batch_code, treatment, variant, pen_or_crate, pig_count, avg_weight_kg,
+                offered_kg, leftover_kg, net_intake_kg, intake_per_pig_kg, pct_body_weight, day_number,
+                eating_behavior, pellet_condition, notes, source
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'gsheets')
+            `);
+            for (const x of parsed) {
+              ins.run(
+                x.record_date, x.batch_code, x.treatment, x.variant, x.pen_or_crate, x.pig_count, x.avg_weight_kg,
+                x.offered_kg, x.leftover_kg, x.net_intake_kg, x.intake_per_pig_kg, x.pct_body_weight, x.day_number,
+                x.eating_behavior, x.pellet_condition, x.notes
+              );
+            }
+            db.exec('COMMIT');
+            counts.intake = parsed.length;
+          } catch (err) {
+            db.exec('ROLLBACK');
+            throw err;
+          }
+        }
+      }
+    } catch (err) {
+      tabErrors.push(`${t.name}: ${err.message}`);
+    }
+  }
+
+  const total = counts.soak + counts.preference + counts.intake;
+  const summary = `Sync TDU Pelet (Rendam=${counts.soak}, Pilihan=${counts.preference}, Intake=${counts.intake})${tabErrors.length ? ` · Catatan: ${tabErrors.join('; ')}` : '.'}`;
+  recordSyncLog(db, {
+    source: `TDU Pelet 3-Tab (${sheetId})`,
+    transport: lastTransport,
+    status: tabErrors.length === 3 ? 'Peringatan' : 'Berhasil',
+    rows_processed: total,
+    summary,
+  });
+  return { transport: lastTransport, counts, total, errors: tabErrors, summary };
+}
+
+/**
+ * Sync ALL 3 KPG Google Spreadsheets (Kalkulator + TDU Pelet + Penjualan + 4W1H) in one run
  */
 async function syncAllGoogleSheets(db) {
   const results = {};
@@ -1099,6 +1333,11 @@ async function syncAllGoogleSheets(db) {
     results.kalkulator = await syncFromGoogleSheets(db);
   } catch (err) {
     errors.push(`Kalkulator: ${err.message}`);
+  }
+  try {
+    results.tdu_pellet = await syncTduPelletFromGoogleSheets(db);
+  } catch (err) {
+    errors.push(`TDU Pelet: ${err.message}`);
   }
   try {
     results.sales = await syncSalesFromGoogleSheets(db);
@@ -1120,7 +1359,7 @@ async function syncAllGoogleSheets(db) {
     synced_sheets: okCount,
     results,
     errors,
-    summary: `Sync 3-Sheet selesai (${okCount}/3 berhasil)${errors.length ? ` · Catatan: ${errors.join('; ')}` : '.'}`,
+    summary: `Sync Multi-Sheet selesai (${okCount} sumber berhasil)${errors.length ? ` · Catatan: ${errors.join('; ')}` : '.'}`,
   };
 }
 
@@ -1191,8 +1430,8 @@ async function pushToGoogleSheets(db, { type = 'production', payload = null } = 
 }
 
 /**
- * Crawls all 23 subfolders of the root Proyek Marten - Pakan Babi KPG folder (live via gdrive CLI when available,
- * or falls back cleanly to bundled gdrive_full_snapshot.json for offline/local deployments).
+ * Crawls all 16 active subfolders (+ 99_Arsip_Non_ePabrik) of the root Proyek Marten - Pakan Babi KPG folder
+ * (live via gdrive CLI when available, or falls back cleanly to bundled gdrive_full_snapshot.json).
  */
 async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
   const fs = require('node:fs');
@@ -1272,7 +1511,7 @@ async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
       }
 
       if (collected.length > 0) {
-        transport = 'gdrive_cli_root_23';
+        transport = 'gdrive_cli_root_16';
       }
     } catch {
       collected = [];
@@ -1285,7 +1524,7 @@ async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
       collected = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
       const sfSet = new Set(collected.map((c) => c.subfolder_code).filter(Boolean));
       subfoldersScanned = sfSet.size;
-      transport = 'snapshot_23_subfolders';
+      transport = 'snapshot_16_active_subfolders';
     }
   }
 
@@ -1306,7 +1545,7 @@ async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
   if (collected.length > 0) {
     upsertDriveFiles(db, collected);
     recordSyncLog(db, {
-      source: `Root GDrive 23 Subfolder (${rootId})`,
+      source: `Root GDrive 16 Folder Aktif (${rootId})`,
       transport,
       status: 'Berhasil',
       rows_processed: collected.length,
@@ -1328,20 +1567,29 @@ async function refreshRootDriveFolder(db, { allowLive = true } = {}) {
 module.exports = {
   DEFAULT_GDRIVE_FOLDER_ID,
   DEFAULT_GDRIVE_ROOT_FOLDER_ID,
+  DEFAULT_GDRIVE_ARCHIVE_FOLDER_ID,
+  DEFAULT_GDRIVE_APPS_FOLDER_ID,
+  DEFAULT_GDRIVE_LEGAL_FOLDER_ID,
   DEFAULT_KALKULATOR_SHEET_ID,
   DEFAULT_SALES_SHEET_ID,
   DEFAULT_4W1H_SHEET_ID,
   SUBFOLDER_DOMAIN_MAP,
+  ARCHIVED_SUBFOLDERS,
+  isArchivedDrivePath,
   parseCsv,
   parseProductionGrid,
   parseReceiptsGrid,
   parseSalesSheetGrid,
   parse4W1HSheetGrid,
+  parseTduSoakGrid,
+  parseTduPreferenceGrid,
+  parseTduIntakeGrid,
   parseEmbeddedFolderHtml,
   upsertDriveFiles,
   refreshDriveFolder,
   refreshRootDriveFolder,
   syncFromGoogleSheets,
+  syncTduPelletFromGoogleSheets,
   syncSalesFromGoogleSheets,
   sync4W1HFromGoogleSheets,
   syncAllGoogleSheets,

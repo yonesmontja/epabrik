@@ -1109,9 +1109,56 @@ function seedBusinessFrameworkAndAutomations(db) {
   ).run(
     'gdrive_root_folder_id',
     DEFAULT_GDRIVE_ROOT_FOLDER_ID,
-    'Google Drive Root Folder ID (Proyek Marten - Pakan Babi KPG · 23 Subfolder)',
+    'Google Drive Root Folder ID (Proyek Marten - Pakan Babi KPG · 16 Folder Aktif + Arsip)',
     'integrasi'
   );
+}
+
+function seedW1OperationalRegistries(db) {
+  const legalUrl = 'https://drive.google.com/drive/folders/1bWuh6ulOfLHYypM5q4OspdOtZpPTXn-0';
+  const regDefaults = [
+    ['NIB_OSS', 'NIB & Izin Usaha Berbasis Risiko (OSS RBA)', 'OSS / BKPM', 'Aktif', 'NIB-PT-KPG-NABIRE', '2025-06-01', '2030-06-01', 'Dion', legalUrl, 'KBLI Industri Makanan Ternak (10801) — PT Kampung Papua Global'],
+    ['NPP_KEMENTAN', 'Nomor Pendaftaran Pakan (NPP) Kementan RI', 'Ditjen PKH Kementan', 'Persiapan', '', '', '2027-06-30', 'Dion', legalUrl, 'Wajib dicantumkan pada label karung 25 kg & 50 kg sebelum distribusi skala W2'],
+    ['SNI_PAKAN', 'Kesesuaian SNI Pakan Babi (Starter/Grower/Finisher)', 'BSN / Lab Penguji', 'Persiapan', '', '', '2027-06-30', 'Dion', legalUrl, 'Verifikasi proksimat PK, LK, SK <= 8%, KA <= 14%, Aflatoksin <= 50 ppb'],
+    ['CPPB', 'Cara Pembuatan Pakan yang Baik (CPPB)', 'Ditjen PKH Kementan', 'Persiapan', '', '', '2027-12-31', 'Theo', legalUrl, 'Terintegrasi dengan SOP v1.4 Terkendali, Gate D1, FEFO & Mock Recall <= 2 jam'],
+    ['SPPL', 'SPPL / Pengelolaan Lingkungan Pabrik Pakan', 'DLH Kab. Nabire', 'Persiapan', '', '', '2027-09-30', 'Theo', legalUrl, 'Dokumen lingkungan lokasi Wonorejo & rencana relokasi Wanggar'],
+    ['HALAL_KELAYAKAN', 'Surat Keterangan Kelayakan Usaha & Biosecurity ASF', 'Dinas Peternakan Nabire', 'Persiapan', '', '', '2027-06-30', 'Theo', legalUrl, 'Terhubung dengan log biosecurity armada & kandang PoC Wonorejo'],
+  ];
+  const regStmt = db.prepare(`
+    INSERT OR IGNORE INTO regulatory_compliance (
+      reg_code, title, authority, status, registration_no, issued_date, expiry_date, pic_name, gdrive_file_url, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const r of regDefaults) regStmt.run(...r);
+
+  const calDefaults = [
+    ['CAL-SCALE-150', 'Timbangan Platform Digital 150 kg (Karung)', 'Timbangan', '2026-11-01', '2027-02-01', '±0.2 kg', '0.05 kg', 'Valid', 'Gabriel', 'CAL-2026-01', 'Dipakai untuk timbang sak 25 kg & 50 kg (pencegahan selisih timbangan vs nominal)'],
+    ['CAL-SCALE-5', 'Timbangan Mikro Digital 5 kg (Premix & TDU)', 'Timbangan', '2026-11-01', '2027-02-01', '±1 g', '0.5 g', 'Valid', 'Dion', 'CAL-2026-02', 'Wajib untuk takaran Mineral-10, Pigmix, Lignobond & sampel TDU'],
+    ['CAL-MOIST-01', 'Seed & Pellet Moisture Meter', 'Moisture Meter', '2026-11-10', '2027-02-10', '±0.5% KA', '0.2% KA', 'Valid', 'Gabriel', 'CAL-2026-03', 'Kalibrasi acuan kadar air jagung <=14%, adonan 26-30%, pelet kering 10-11%'],
+    ['CAL-THERMO-01', 'Termometer Air Panas & Ruang Pengering', 'Termometer', '2026-11-10', '2027-05-10', '±1.0°C', '0.3°C', 'Valid', 'Pit', 'CAL-2026-04', 'Verifikasi SOP Air Panas 85-95°C pada pengadukan basah Lignobond'],
+  ];
+  const calStmt = db.prepare(`
+    INSERT OR IGNORE INTO equipment_calibrations (
+      equipment_code, equipment_name, equipment_type, last_calibrated_date, next_due_date,
+      tolerance_spec, measured_error, status, calibrated_by, certificate_ref, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const c of calDefaults) calStmt.run(...c);
+
+  const partDefaults = [
+    ['PART-DIE-180B', 'Flat Die 4 mm Mesin Pelet LET180B', 'AGR-LET180B', 'Die', 2, 2, 'pcs', 1450000, 'Maksindo Cakung', '2026-11-01', 'Stok cadangan wajib; periksa keausan lubang tiap 50 jam'],
+    ['PART-ROL-180B', 'Set Roller 4-Unit + Bearing LET180B', 'AGR-LET180B', 'Roller', 1, 2, 'set', 1200000, 'Maksindo Cakung', '2026-10-20', 'Kritis — perlu cadangan mencegah downtime seperti insiden 30 Nov'],
+    ['PART-ROL-160B', 'Set Roller 3-Unit LET160B', 'AGR-LET160B', 'Roller', 2, 2, 'set', 950000, 'Maksindo Cakung', '2026-11-05', 'Untuk Mesin Pelet #2 & #3'],
+    ['PART-HMR-BLADE', 'Pisau Hammer Mill HMR90 (24 pcs/set)', 'AGR-HMR90', 'Hammer', 2, 1, 'set', 650000, 'Maksindo Cakung', '2026-11-01', 'Penepungan jagung & dedak'],
+    ['PART-SCR-3MM', 'Saringan / Screen Mesh 3 mm & 4 mm', 'AGR-HMR90', 'Screen', 3, 2, 'pcs', 275000, 'Maksindo Cakung', '2026-11-01', 'Periksa robekan tiap shift pada checklist LOTO'],
+    ['PART-VBELT-B', 'V-Belt B-Series (Mixer & Pelet)', 'AGR-MVT100', 'V-Belt', 4, 3, 'pcs', 85000, 'Toko Teknik Nabire', '2026-11-12', 'Stok lokal Nabire'],
+  ];
+  const partStmt = db.prepare(`
+    INSERT OR IGNORE INTO critical_spareparts (
+      part_code, part_name, machine_code, category, current_qty, min_stock_qty, unit, unit_price_rp, supplier, last_restock_date, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const p of partDefaults) partStmt.run(...p);
 }
 
 function ensureNewTablesPopulated(db) {
@@ -1129,11 +1176,12 @@ function ensureNewTablesPopulated(db) {
   }
   seedDynamicSchemasAndHr(db);
   seedBusinessFrameworkAndAutomations(db);
+  seedW1OperationalRegistries(db);
   ensureDefaultStesRevisions(db);
   // Ensure connector config keys exist on upgraded DBs
   const extraConfigs = [
     ['gdrive_folder_id', DEFAULT_GDRIVE_FOLDER_ID, 'Google Drive Folder ID (03_Pabrik_Pakan)', 'integrasi'],
-    ['gdrive_root_folder_id', DEFAULT_GDRIVE_ROOT_FOLDER_ID, 'Google Drive Root Folder ID (23 Subfolder Induk)', 'integrasi'],
+    ['gdrive_root_folder_id', DEFAULT_GDRIVE_ROOT_FOLDER_ID, 'Google Drive Root Folder ID (16 Folder Aktif + Arsip)', 'integrasi'],
     ['gsheets_kalkulator_id', DEFAULT_KALKULATOR_SHEET_ID, 'Google Sheet ID Kalkulator_Bahan_Pakan_KPG_v3', 'integrasi'],
     ['gsheets_sales_id', DEFAULT_SALES_SHEET_ID, 'Google Sheet ID Laporan penjualan Pakan', 'integrasi'],
     ['gsheets_4w1h_id', DEFAULT_4W1H_SHEET_ID, 'Google Sheet ID 4W1H Serah Terima', 'integrasi'],
@@ -1178,7 +1226,7 @@ function ensureNewTablesPopulated(db) {
     }
   }
 
-  // Ensure the 4 synced v1.1 technical specification deliverables appear under 03_Pabrik_Pakan in gdrive_files
+  // Ensure the 4 synced v1.1 technical specification deliverables appear under 22_Aplikasi in gdrive_files
   db.prepare(
     "DELETE FROM gdrive_files WHERE category = 'Dokumen Teknis URS/ARS'"
   ).run();
@@ -1189,7 +1237,7 @@ function ensureNewTablesPopulated(db) {
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       82346,
       'https://drive.google.com/file/d/1qf4JTzK9hz1lGvWWng1UMUsrWffraB25/view',
-      '03_Pabrik_Pakan',
+      '22_Aplikasi',
       '2026-12-10T13:22:20Z',
     ],
     [
@@ -1198,7 +1246,7 @@ function ensureNewTablesPopulated(db) {
       'application/pdf',
       864745,
       'https://drive.google.com/file/d/1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9/view',
-      '03_Pabrik_Pakan',
+      '22_Aplikasi',
       '2026-12-10T13:22:22Z',
     ],
     [
@@ -1207,7 +1255,7 @@ function ensureNewTablesPopulated(db) {
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       262040,
       'https://drive.google.com/file/d/1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5/view',
-      '03_Pabrik_Pakan',
+      '22_Aplikasi',
       '2026-12-10T13:22:24Z',
     ],
     [
@@ -1216,20 +1264,21 @@ function ensureNewTablesPopulated(db) {
       'text/markdown',
       67743,
       'https://drive.google.com/file/d/1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q/view',
-      '03_Pabrik_Pakan',
+      '22_Aplikasi',
       '2026-12-10T13:22:26Z',
     ],
   ];
   const upsertSpecFile = db.prepare(`
     INSERT INTO gdrive_files (file_id, name, mime_type, size_bytes, modified_time, web_url, category, subfolder_code, relative_path, domain_bisnis)
-    VALUES (?, ?, ?, ?, ?, ?, 'Dokumen Teknis URS/ARS', ?, ?, 'Rekayasa & Spesifikasi Sistem')
+    VALUES (?, ?, ?, ?, ?, ?, 'Dokumen Teknis URS/ARS', ?, ?, 'Pengembangan Aplikasi ERP')
     ON CONFLICT(file_id) DO UPDATE SET
       name = excluded.name,
       size_bytes = excluded.size_bytes,
       web_url = excluded.web_url,
       modified_time = excluded.modified_time,
       subfolder_code = excluded.subfolder_code,
-      relative_path = excluded.relative_path
+      relative_path = excluded.relative_path,
+      domain_bisnis = excluded.domain_bisnis
   `);
   for (const tf of techSpecDriveFiles) {
     upsertSpecFile.run(tf[0], tf[1], tf[2], tf[3], tf[6], tf[4], tf[5], `${tf[5]}/${tf[1]}`);

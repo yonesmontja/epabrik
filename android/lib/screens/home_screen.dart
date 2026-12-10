@@ -202,6 +202,61 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
         ),
+        if (store.pendingQueue.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: MartenTheme.warnBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: MartenTheme.amber.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.outbox_rounded, color: MartenTheme.warn, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${store.pendingQueue.length} Antrean Offline Belum Terkirim',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: MartenTheme.warn),
+                      ),
+                      const Text(
+                        'Data aman di perangkat · Sinkron idempoten otomatis saat server terjangkau.',
+                        style: TextStyle(fontSize: 11, color: MartenTheme.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MartenTheme.amber,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    minimumSize: Size.zero,
+                  ),
+                  onPressed: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    final ok = await store.syncWithServer();
+                    messenger.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? 'Antrean offline berhasil dikirim ke server!'
+                              : 'Server belum terjangkau — ${store.pendingQueue.length} antrean tetap tersimpan aman.',
+                        ),
+                        backgroundColor: ok ? MartenTheme.ok : MartenTheme.amber,
+                      ),
+                    );
+                  },
+                  child: const Text('Kirim', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 14),
 
         // 2x2 KPI Grid

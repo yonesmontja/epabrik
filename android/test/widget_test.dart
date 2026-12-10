@@ -153,5 +153,90 @@ void main() {
     await store.deleteProductionBatch(0);
     expect(store.batches.length, initialLen - 1);
   });
+
+  test('MartenStore.evaluateWeightVariance flags >3% mismatch and passes <=3%', () {
+    final ok = MartenStore.evaluateWeightVariance(outputSak25: 4, weighedKg: 102.0);
+    expect(ok.nominalKg, 100.0);
+    expect(ok.diffPct, 2.0);
+    expect(ok.warning, isFalse);
+
+    final warn = MartenStore.evaluateWeightVariance(outputSak25: 4, weighedKg: 108.5);
+    expect(warn.nominalKg, 100.0);
+    expect(warn.diffKg, 8.5);
+    expect(warn.diffPct, 8.5);
+    expect(warn.warning, isTrue);
+  });
+
+  test('PendingSyncOp preserves clientOpId, opType, and retryCount through JSON round-trip', () {
+    const op = PendingSyncOp(
+      id: 'mob-123',
+      clientOpId: 'mob-123',
+      opType: 'production',
+      method: 'POST',
+      path: '/api/production',
+      payload: {'client_op_id': 'mob-123', 'variant': 'Grower'},
+      label: 'Batch Test',
+      createdAt: '2026-12-10T10:00:00Z',
+      retryCount: 2,
+      lastError: 'timeout',
+    );
+    final restored = PendingSyncOp.fromJson(op.toJson());
+    expect(restored.clientOpId, 'mob-123');
+    expect(restored.opType, 'production');
+    expect(restored.retryCount, 2);
+    expect(restored.lastError, 'timeout');
+  });
+
+  test('Gate D1 receipt only increments local stock on LULUS and enqueues W1 offline ops with clientOpId', () async {
+    final store = MartenStore();
+    final jagungBefore = store.stocks.firstWhere((s) => s.code == 'JAGUNG').currentKg;
+
+    await store.addStockReceipt(
+      materialCode: 'JAGUNG',
+      weightKg: 500,
+      supplier: 'Pemasok Karantina',
+      qcGateStatus: 'KARANTINA',
+      moisturePct: 16.2,
+      lotCode: 'LOT-JG-01',
+    );
+    expect(store.stocks.firstWhere((s) => s.code == 'JAGUNG').currentKg, jagungBefore);
+
+    await store.addStockReceipt(
+      materialCode: 'JAGUNG',
+      weightKg: 300,
+      supplier: 'Pemasok Lulus',
+      qcGateStatus: 'LULUS',
+      moisturePct: 12.1,
+    );
+    expect(store.stocks.firstWhere((s) => s.code == 'JAGUNG').currentKg, jagungBefore + 300);
+
+    await store.addPreprocessLog(
+      processType: 'Pengeringan Jagung',
+      materialCode: 'JAGUNG',
+      wetWeightKg: 200,
+      dryWeightKg: 180,
+      moistureStartPct: 18.0,
+      moistureEndPct: 15.2,
+    );
+    await store.addLotoChecklist(
+      shift: 'Shift 1',
+      machineCode: 'AGR-LET180B',
+      lotoVerified: true,
+      magnetCleaned: true,
+      screenIntact: true,
+      apdComplete: true,
+      singlePelletRuleOk: true,
+      emergencyStopTested: true,
+    );
+    await store.addTduSoakTest(pelletType: 'Tepung Ikan + Lignobond', soakMinutes: 14.5);
+
+    expect(store.pendingQueue.length, 5);
+    expect(store.pendingQueue[0].opType, 'receipt');
+    expect(store.pendingQueue[0].clientOpId, isNotEmpty);
+    expect(store.pendingQueue[2].opType, 'preprocess');
+    expect(store.pendingQueue[3].opType, 'loto');
+    expect(store.pendingQueue[4].path, '/api/tdu-pellet/soak');
+    expect(store.preprocessLogs.first['alarm_flag'], 1);
+  });
 }
 

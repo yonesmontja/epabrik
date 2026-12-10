@@ -213,8 +213,8 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
             <span className="kpi-label">Cakupan Sumber GDrive</span>
             <FolderSync size={18} />
           </div>
-          <div className="kpi-value">23 Folder</div>
-          <div className="kpi-meta">Proyek Marten - Pakan Babi KPG (1.304 file)</div>
+          <div className="kpi-value">16 Aktif</div>
+          <div className="kpi-meta">Proyek Marten (+ 99_Arsip_Non_ePabrik diisolasi)</div>
         </div>
       </div>
 

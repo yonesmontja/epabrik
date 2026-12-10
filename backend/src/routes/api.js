@@ -26,7 +26,10 @@ const {
   computeMachineAndPowerSummary,
   computeDashboard,
   generateWhatsAppReport,
+  syncFinishedGoodsLot,
+  getFefoLots,
 } = require('../services/analyticsService');
+const { registerW1Routes } = require('./w1Routes');
 const {
   refreshDriveFolder,
   refreshRootDriveFolder,
@@ -341,6 +344,18 @@ function createApiRouter() {
     const batchCode =
       body.batch_code || `MRT-${prodDate.replace(/-/g, '')}-${String(countOnDate + 1).padStart(2, '0')}`;
 
+    const releaseAllowed = new Set(['RELEASED', 'HOLD', 'REWORK', 'REJECTED']);
+    const defaultRelease = String(evalRes.qc_status || '').includes('DITOLAK') ? 'HOLD' : 'RELEASED';
+    const qcReleaseStatus =
+      body.qc_release_status && releaseAllowed.has(String(body.qc_release_status).toUpperCase())
+        ? String(body.qc_release_status).toUpperCase()
+        : defaultRelease;
+    const rawLotCodesJson = Array.isArray(body.raw_lot_codes)
+      ? JSON.stringify(body.raw_lot_codes.filter(Boolean))
+      : typeof body.raw_lot_codes_json === 'string'
+      ? body.raw_lot_codes_json
+      : '[]';
+
     const info = db
       .prepare(`
         INSERT INTO production_logs (
@@ -349,8 +364,10 @@ function createApiRouter() {
           total_input_kg, output_sak25, output_sak50, weighed_kg, effective_kg, yield_pct,
           inhouse_sak25, sold_sak25, sample_sak25,
           moisture_dough_pct, moisture_dry_pct, qc_status, water_temp_c, water_liters, conditioning_min,
-          formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          formula_max_diff, formula_compliant, flag, valid_batch, operator_name, notes,
+          fines_pct, pdi_pct, parent_batch_id, qc_release_status,
+          retained_sample_location, retained_until_date, raw_lot_codes_json, weight_variance_pct, client_op_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         batchCode,
@@ -384,19 +401,36 @@ function createApiRouter() {
         evalRes.flag,
         evalRes.valid_batch,
         body.operator_name || req.user?.full_name || 'Gabriel',
-        body.notes || ''
+        body.notes || '',
+        body.fines_pct !== undefined && body.fines_pct !== '' ? Number(body.fines_pct) : null,
+        body.pdi_pct !== undefined && body.pdi_pct !== '' ? Number(body.pdi_pct) : null,
+        body.parent_batch_id ? Number(body.parent_batch_id) : null,
+        qcReleaseStatus,
+        String(body.retained_sample_location || '').trim(),
+        body.retained_until_date || expiryDate,
+        rawLotCodesJson,
+        evalRes.weight_variance_pct,
+        String(body.client_op_id || '').trim()
       );
 
     const created = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(info.lastInsertRowid);
+    const finishedLot = syncFinishedGoodsLot(db, created);
+    const weightVariance = {
+      nominal_kg: evalRes.nominal_kg,
+      weighed_kg: created.weighed_kg,
+      diff_kg: evalRes.weight_variance_kg,
+      diff_pct: evalRes.weight_variance_pct,
+      warning: evalRes.weight_variance_warning,
+    };
     recordAudit(db, req, {
       action: 'CREATE_PRODUCTION',
       entity: 'production_logs',
       entity_id: created.batch_code,
-      details: `Batch ${created.batch_code} (${variant}, ${created.effective_kg} kg, Yield ${created.yield_pct}%, QC ${created.qc_status}).`,
+      details: `Batch ${created.batch_code} (${variant}, ${created.effective_kg} kg, Yield ${created.yield_pct}%, QC ${created.qc_status}, Rilis ${created.qc_release_status}).`,
     });
     // Non-blocking 2-way auto-push to Google Sheets if Apps Script Bridge is configured
     pushToGoogleSheets(db, { type: 'production', payload: created }).catch(() => {});
-    res.status(201).json({ log: created });
+    res.status(201).json({ log: created, finished_lot: finishedLot, weight_variance: weightVariance });
   });
 
   router.patch('/production/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'), (req, res) => {
@@ -464,6 +498,19 @@ function createApiRouter() {
         ? Number(body.water_liters)
         : round(evalRes.total_input_kg * 0.16, 1);
 
+    const finesPct = body.fines_pct !== undefined && body.fines_pct !== '' ? Number(body.fines_pct) : existing.fines_pct;
+    const pdiPct = body.pdi_pct !== undefined && body.pdi_pct !== '' ? Number(body.pdi_pct) : existing.pdi_pct;
+    const releaseAllowed = new Set(['RELEASED', 'HOLD', 'REWORK', 'REJECTED']);
+    const qcReleaseStatus =
+      body.qc_release_status && releaseAllowed.has(String(body.qc_release_status).toUpperCase())
+        ? String(body.qc_release_status).toUpperCase()
+        : existing.qc_release_status || 'RELEASED';
+    const retainedLoc =
+      body.retained_sample_location !== undefined
+        ? String(body.retained_sample_location).trim()
+        : existing.retained_sample_location || '';
+    const retainedUntil = body.retained_until_date || existing.retained_until_date || expiryDate;
+
     db.prepare(`
       UPDATE production_logs
       SET prod_date = ?, expiry_date = ?, session = ?, variant = ?,
@@ -471,7 +518,9 @@ function createApiRouter() {
           total_input_kg = ?, output_sak25 = ?, output_sak50 = ?, weighed_kg = ?, effective_kg = ?, yield_pct = ?,
           inhouse_sak25 = ?, sold_sak25 = ?, sample_sak25 = ?,
           moisture_dough_pct = ?, moisture_dry_pct = ?, qc_status = ?, water_liters = ?,
-          formula_max_diff = ?, formula_compliant = ?, flag = ?, valid_batch = ?, operator_name = ?, notes = ?
+          formula_max_diff = ?, formula_compliant = ?, flag = ?, valid_batch = ?, operator_name = ?, notes = ?,
+          fines_pct = ?, pdi_pct = ?, qc_release_status = ?, retained_sample_location = ?, retained_until_date = ?,
+          weight_variance_pct = ?
       WHERE id = ?
     `).run(
       prodDate,
@@ -503,29 +552,45 @@ function createApiRouter() {
       evalRes.valid_batch,
       body.operator_name ?? existing.operator_name,
       body.notes !== undefined ? body.notes : existing.notes,
+      finesPct,
+      pdiPct,
+      qcReleaseStatus,
+      retainedLoc,
+      retainedUntil,
+      evalRes.weight_variance_pct,
       id
     );
 
     const updated = db.prepare('SELECT * FROM production_logs WHERE id = ?').get(id);
+    const finishedLot = syncFinishedGoodsLot(db, updated);
+    const weightVariance = {
+      nominal_kg: evalRes.nominal_kg,
+      weighed_kg: updated.weighed_kg,
+      diff_kg: evalRes.weight_variance_kg,
+      diff_pct: evalRes.weight_variance_pct,
+      warning: evalRes.weight_variance_warning,
+    };
     recordAudit(db, req, {
       action: 'VERIFY_EDIT_PRODUCTION',
       entity: 'production_logs',
       entity_id: updated.batch_code,
       details: `Verifikasi/Edit oleh ${req.user?.full_name}: ${updated.batch_code} (${updated.variant}, Input ${updated.total_input_kg} kg → Hasil ${updated.effective_kg} kg, Yield ${updated.yield_pct}%).`,
     });
-    res.json({ log: updated });
+    res.json({ log: updated, finished_lot: finishedLot, weight_variance: weightVariance });
   });
 
   router.delete('/production/:id', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
-    const info = db.prepare('DELETE FROM production_logs WHERE id = ?').run(id);
-    if (!info.changes) return res.status(404).json({ error: 'Log produksi tidak ditemukan.' });
+    const existing = db.prepare('SELECT id, batch_code FROM production_logs WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Log produksi tidak ditemukan.' });
+    db.prepare('DELETE FROM production_logs WHERE id = ?').run(id);
+    db.prepare('DELETE FROM finished_goods_lots WHERE batch_code = ?').run(existing.batch_code);
     recordAudit(db, req, {
       action: 'DELETE_PRODUCTION',
       entity: 'production_logs',
       entity_id: id,
-      details: `Menghapus log produksi #${id}.`,
+      details: `Menghapus log produksi #${id} (${existing.batch_code}).`,
     });
     res.json({ deleted: true });
   });
@@ -722,11 +787,28 @@ function createApiRouter() {
     const receiptDate = body.receipt_date || new Date().toISOString().slice(0, 10);
     const sacks50 = body.sacks_50kg !== undefined && body.sacks_50kg !== '' ? Number(body.sacks_50kg) : round(weightKg / 50, 2);
     const pricePerKg = body.price_per_kg !== undefined && body.price_per_kg !== '' ? Number(body.price_per_kg) : mat.price_per_kg;
+    const gateAllowed = new Set(['LULUS', 'KARANTINA', 'TOLAK_RETUR']);
+    const qcGateStatus =
+      body.qc_gate_status && gateAllowed.has(String(body.qc_gate_status).toUpperCase())
+        ? String(body.qc_gate_status).toUpperCase()
+        : 'LULUS';
+    const docNo = body.doc_number || `RCV-${receiptDate.replace(/-/g, '')}`;
+    const lotCode = String(body.lot_code || `LOT-${materialCode.slice(0, 4)}-${receiptDate.replace(/-/g, '')}`).trim();
+    const visualOk = body.visual_ok === false || body.visual_ok === 0 ? 0 : 1;
+    const odorOk = body.odor_ok === false || body.odor_ok === 0 ? 0 : 1;
+    const moisturePct = body.moisture_pct !== undefined && body.moisture_pct !== '' ? Number(body.moisture_pct) : null;
+    const coaNumber = String(body.coa_number || '').trim();
+    const aflatoxinTest = String(body.aflatoxin_rapid_test || 'Negatif').trim();
+    const photoAssetId = body.photo_asset_id ? Number(body.photo_asset_id) : null;
+    const inspectedBy = String(body.inspected_by || req.user?.full_name || 'Gabriel').trim();
 
     const info = db
       .prepare(`
-        INSERT INTO stock_receipts (receipt_date, material_code, sacks_50kg, weight_kg, price_per_kg, supplier, doc_number, notes, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO stock_receipts (
+          receipt_date, material_code, sacks_50kg, weight_kg, price_per_kg, supplier, doc_number, notes, created_by,
+          lot_code, visual_ok, odor_ok, moisture_pct, coa_number, aflatoxin_rapid_test, photo_asset_id,
+          qc_gate_status, inspected_by, client_op_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         receiptDate,
@@ -735,20 +817,56 @@ function createApiRouter() {
         weightKg,
         pricePerKg,
         body.supplier || '',
-        body.doc_number || `RCV-${receiptDate.replace(/-/g, '')}`,
+        docNo,
         body.notes || '',
-        body.created_by || req.user?.full_name || 'Gabriel'
+        body.created_by || req.user?.full_name || 'Gabriel',
+        lotCode,
+        visualOk,
+        odorOk,
+        moisturePct,
+        coaNumber,
+        aflatoxinTest,
+        photoAssetId,
+        qcGateStatus,
+        inspectedBy,
+        String(body.client_op_id || '').trim()
       );
+
+    let ncrDraft = null;
+    if (qcGateStatus === 'TOLAK_RETUR' && body.auto_create_ncr) {
+      const ncrNo = `NCR-D1-${receiptDate.replace(/-/g, '')}-${String(info.lastInsertRowid).padStart(3, '0')}`;
+      const ncrInfo = db
+        .prepare(`
+          INSERT INTO qms_ncr_capa (
+            ncr_number, report_date, source_type, batch_code, machine_code, severity,
+            description, root_cause, disposition, capa_action, pic_name, due_date, status, created_by
+          ) VALUES (?, ?, 'Penerimaan Bahan (Gate D1)', ?, '', 'Tinggi', ?, ?, 'Retur Pemasok', ?, 'Theo', ?, 'Terbuka', ?)
+        `)
+        .run(
+          ncrNo,
+          receiptDate,
+          lotCode,
+          `Penolakan Gate D1 bahan ${materialCode} (${weightKg} kg) dari ${body.supplier || 'Pemasok'}: Visual=${visualOk ? 'OK' : 'Gagal'}, Bau=${odorOk ? 'OK' : 'Apek'}, KA=${moisturePct ?? '—'}%, Aflatoksin=${aflatoxinTest}.`,
+          body.notes || 'Bahan baku tidak memenuhi spesifikasi masuk Gate D1 (SOP-MTU-01).',
+          `Retur lot ${lotCode} ke pemasok & evaluasi vendor di 04_Supply_Chain.`,
+          addDays(receiptDate, 7),
+          inspectedBy
+        );
+      db.prepare('UPDATE stock_receipts SET ncr_id = ? WHERE id = ?').run(ncrInfo.lastInsertRowid, info.lastInsertRowid);
+      ncrDraft = db.prepare('SELECT * FROM qms_ncr_capa WHERE id = ?').get(ncrInfo.lastInsertRowid);
+    }
 
     const created = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(info.lastInsertRowid);
     recordAudit(db, req, {
       action: 'CREATE_RECEIPT',
       entity: 'stock_receipts',
       entity_id: created.doc_number,
-      details: `Penerimaan ${materialCode} +${weightKg} kg (${body.supplier || 'Pemasok lokal'}).`,
+      details: `Penerimaan ${materialCode} +${weightKg} kg (${body.supplier || 'Pemasok lokal'}) · Lot ${created.lot_code} · Gate D1: ${created.qc_gate_status}.`,
     });
-    pushToGoogleSheets(db, { type: 'receipt', payload: created }).catch(() => {});
-    res.status(201).json({ receipt: created, inventory: computeInventory(db) });
+    if (qcGateStatus === 'LULUS') {
+      pushToGoogleSheets(db, { type: 'receipt', payload: created }).catch(() => {});
+    }
+    res.status(201).json({ receipt: created, ncr_draft: ncrDraft, inventory: computeInventory(db) });
   });
 
   router.patch('/inventory/receipts/:id', requireRoles('manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor', 'keuangan'), (req, res) => {
@@ -762,10 +880,16 @@ function createApiRouter() {
     if (weightKg <= 0) return res.status(400).json({ error: 'Berat (kg) harus > 0.' });
     const sacks50 = b.sacks_50kg !== undefined && b.sacks_50kg !== '' ? Number(b.sacks_50kg) : round(weightKg / 50, 2);
     const pricePerKg = b.price_per_kg !== undefined && b.price_per_kg !== '' ? Number(b.price_per_kg) : existing.price_per_kg;
+    const gateAllowed = new Set(['LULUS', 'KARANTINA', 'TOLAK_RETUR']);
+    const qcGateStatus =
+      b.qc_gate_status && gateAllowed.has(String(b.qc_gate_status).toUpperCase())
+        ? String(b.qc_gate_status).toUpperCase()
+        : existing.qc_gate_status || 'LULUS';
     db.prepare(`
       UPDATE stock_receipts
       SET receipt_date = ?, material_code = ?, sacks_50kg = ?, weight_kg = ?, price_per_kg = ?,
-          supplier = ?, doc_number = ?, notes = ?
+          supplier = ?, doc_number = ?, notes = ?, lot_code = ?, visual_ok = ?, odor_ok = ?,
+          moisture_pct = ?, coa_number = ?, aflatoxin_rapid_test = ?, qc_gate_status = ?, inspected_by = ?
       WHERE id = ?
     `).run(
       b.receipt_date || existing.receipt_date,
@@ -776,6 +900,14 @@ function createApiRouter() {
       b.supplier ?? existing.supplier,
       b.doc_number ?? existing.doc_number,
       b.notes ?? existing.notes,
+      b.lot_code !== undefined ? String(b.lot_code).trim() : existing.lot_code || '',
+      b.visual_ok !== undefined ? (b.visual_ok ? 1 : 0) : existing.visual_ok ?? 1,
+      b.odor_ok !== undefined ? (b.odor_ok ? 1 : 0) : existing.odor_ok ?? 1,
+      b.moisture_pct !== undefined && b.moisture_pct !== '' ? Number(b.moisture_pct) : existing.moisture_pct,
+      b.coa_number !== undefined ? String(b.coa_number).trim() : existing.coa_number || '',
+      b.aflatoxin_rapid_test !== undefined ? String(b.aflatoxin_rapid_test).trim() : existing.aflatoxin_rapid_test || 'Negatif',
+      qcGateStatus,
+      b.inspected_by ?? existing.inspected_by ?? req.user?.full_name ?? '',
       id
     );
     const updated = db.prepare('SELECT * FROM stock_receipts WHERE id = ?').get(id);
@@ -783,7 +915,7 @@ function createApiRouter() {
       action: 'EDIT_RECEIPT',
       entity: 'stock_receipts',
       entity_id: updated.doc_number || id,
-      details: `Edit penerimaan stok oleh ${req.user?.full_name}: ${updated.material_code} ${updated.weight_kg} kg.`,
+      details: `Edit penerimaan stok oleh ${req.user?.full_name}: ${updated.material_code} ${updated.weight_kg} kg (Gate D1: ${updated.qc_gate_status}).`,
     });
     res.json({ receipt: updated, inventory: computeInventory(db) });
   });
@@ -854,7 +986,8 @@ function createApiRouter() {
     const db = getDb();
     const summary = computeSalesSummary(db);
     const customers = db.prepare('SELECT * FROM customers WHERE active = 1 ORDER BY tier ASC, name ASC').all();
-    res.json({ ...summary, customers });
+    const availableLots = getFefoLots(db, { status: 'RELEASED', onlyAvailable: true });
+    res.json({ ...summary, customers, available_lots: availableLots });
   });
 
   router.post('/sales', requireAuth, (req, res) => {
@@ -870,6 +1003,36 @@ function createApiRouter() {
     const sak50 = Number(body.sak_50kg || 0);
     const price25 = Number(body.price_25kg ?? 270000);
     const price50 = Number(body.price_50kg ?? 530000);
+    const variant = body.variant || 'Grower';
+
+    // WO-08 & WO-12: Validate batch_code (block HOLD/REWORK/REJECTED) & resolve AUTO_FEFO
+    let batchCode = String(body.batch_code || '').trim();
+    let lotExpiryDate = '';
+    const isFeedSale = (txType === 'Order' || txType === 'Order Distributor' || txType === 'Marketing' || txType === 'Sampel') && (sak25 > 0 || sak50 > 0);
+    if (isFeedSale && batchCode === 'AUTO_FEFO') {
+      const fefoLots = getFefoLots(db, { status: 'RELEASED', onlyAvailable: true, variant });
+      const fallbackLots = fefoLots.length ? fefoLots : getFefoLots(db, { status: 'RELEASED', onlyAvailable: true });
+      if (fallbackLots.length > 0) {
+        batchCode = fallbackLots[0].batch_code;
+        lotExpiryDate = fallbackLots[0].expiry_date || '';
+      } else {
+        batchCode = '';
+      }
+    }
+    if (batchCode) {
+      const batchRow = db
+        .prepare('SELECT * FROM production_logs WHERE batch_code = ? ORDER BY id DESC LIMIT 1')
+        .get(batchCode);
+      if (batchRow) {
+        const relStatus = String(batchRow.qc_release_status || 'RELEASED').toUpperCase();
+        if (relStatus !== 'RELEASED') {
+          return res.status(409).json({
+            error: `Batch ${batchCode} terkunci berstatus ${relStatus} dan tidak boleh dijual/dirilis sebelum lolos QC.`,
+          });
+        }
+        lotExpiryDate = batchRow.expiry_date || '';
+      }
+    }
 
     let totalAmount = Number(body.total_amount || 0);
     let debit = 0;
@@ -893,15 +1056,15 @@ function createApiRouter() {
         INSERT INTO sales_transactions (
           tx_date, customer_id, customer_name, tx_type, variant,
           sak_25kg, sak_50kg, price_25kg, price_50kg, total_amount,
-          debit, credit, payment_status, pic_name, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          debit, credit, payment_status, pic_name, notes, batch_code, lot_expiry_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         txDate,
         body.customer_id ? Number(body.customer_id) : null,
         customerName,
         txType,
-        body.variant || 'Grower',
+        variant,
         sak25,
         sak50,
         price25,
@@ -911,15 +1074,24 @@ function createApiRouter() {
         credit,
         body.payment_status || (txType === 'Marketing' ? 'Sampel' : 'Lunas'),
         body.pic_name || req.user?.full_name || 'Jidon',
-        body.notes || ''
+        body.notes || '',
+        batchCode,
+        lotExpiryDate
       );
+
+    if (batchCode) {
+      const batchRow = db
+        .prepare('SELECT * FROM production_logs WHERE batch_code = ? ORDER BY id DESC LIMIT 1')
+        .get(batchCode);
+      if (batchRow) syncFinishedGoodsLot(db, batchRow);
+    }
 
     const created = db.prepare('SELECT * FROM sales_transactions WHERE id = ?').get(info.lastInsertRowid);
     recordAudit(db, req, {
       action: 'CREATE_SALE',
       entity: 'sales_transactions',
       entity_id: created.id,
-      details: `${txType} — ${customerName} (Rp ${totalAmount.toLocaleString('id-ID')}).`,
+      details: `${txType} — ${customerName} (Rp ${totalAmount.toLocaleString('id-ID')})${batchCode ? ` · Lot ${batchCode}` : ''}.`,
     });
     pushToGoogleSheets(db, { type: 'sale', payload: created }).catch(() => {});
     res.status(201).json({ transaction: created });
@@ -3492,9 +3664,9 @@ function createApiRouter() {
   router.get('/docs/spesifikasi-awal', (_req, res) => {
     const manifestPath = path.join(SPECS_DIR, 'gdrive_manifest.json');
     let manifest = {
-      folder_id: '1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R',
-      folder_name: '03_Pabrik_Pakan',
-      folder_url: 'https://drive.google.com/drive/folders/1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R',
+      folder_id: '1lB3x1-Qbm4OAB4hbJYI5HGZR4YART1ZL',
+      folder_name: '22_Aplikasi',
+      folder_url: 'https://drive.google.com/drive/folders/1lB3x1-Qbm4OAB4hbJYI5HGZR4YART1ZL',
       files: [],
     };
     if (fs.existsSync(manifestPath)) {
@@ -3540,6 +3712,9 @@ function createApiRouter() {
     }
     res.download(fullPath, safeName);
   });
+
+  // Register Prioritas 0, 1, & 2 W1 operational routes (TDU Pelet, QC Release/Rework, Lab, FEFO/Recall, Regulasi, Pra-Olah, Kalibrasi/Part/LOTO/ASF, Offline Batch Sync)
+  registerW1Routes(router);
 
   return router;
 }

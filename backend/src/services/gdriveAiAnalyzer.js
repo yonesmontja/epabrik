@@ -4,6 +4,7 @@ const {
   computeMachineAndPowerSummary,
   getConfigMap,
 } = require('./analyticsService');
+const { isArchivedDrivePath } = require('./googleConnector');
 
 const TAXONOMY_RULES = [
   {
@@ -149,10 +150,15 @@ async function analyzeGoogleDriveFolder(db, { apiKey = '', provider = 'gemini' }
 
   const taxonomy = [...clusters, uncategorized].filter((c) => c.file_count > 0);
 
-  // 2. Detect Version Sprawl & Identify Canonical Source of Truth
+  // 2. Detect Version Sprawl & Identify Canonical Source of Truth (excluding _Arsip & 99_Arsip_Non_ePabrik)
   const stemGroups = new Map();
+  let archivedSkipped = 0;
   for (const f of files) {
     if (String(f.mime_type).includes('folder')) continue;
+    if (isArchivedDrivePath(f)) {
+      archivedSkipped += 1;
+      continue;
+    }
     const stem = normalizeStem(f.name);
     if (!stem || stem.length < 4) continue;
     if (!stemGroups.has(stem)) stemGroups.set(stem, []);
@@ -181,7 +187,7 @@ async function analyzeGoogleDriveFolder(db, { apiKey = '', provider = 'gemini' }
           modified_time: x.modified_time,
           web_url: x.web_url,
         })),
-        recommendation: `Tetapkan "${sorted[0].name}" sebagai Single Source of Truth dan pindahkan ${sorted.length - 1} versi lama ke subfolder 99_Arsip_Lama agar tim tidak salah buka.`,
+        recommendation: `Tetapkan "${sorted[0].name}" sebagai Single Source of Truth dan pindahkan ${sorted.length - 1} versi lama ke subfolder _Arsip agar tim tidak salah buka.`,
       });
     }
   }
@@ -197,13 +203,13 @@ async function analyzeGoogleDriveFolder(db, { apiKey = '', provider = 'gemini' }
       pillar_stes: 'Teknologi',
       title: `Konsolidasi ${versionSprawl.length} Kelompok File Multi-Versi (Cegah Salah Pakai Formula/Log)`,
       impact: 'Mengurangi risiko kesalahan input tim lapangan & menekan biaya akses informasi (Access Cost — Joel Mokyr).',
-      evidence: `Ditemukan ${versionSprawl.length} kelompok file dengan banyak versi (terbanyak: "${versionSprawl[0].canonical_file.name}" memiliki ${versionSprawl[0].total_versions} versi).`,
+      evidence: `Ditemukan ${versionSprawl.length} kelompok file aktif dengan banyak versi (${archivedSkipped} file arsip di _Arsip / 99_Arsip_Non_ePabrik sudah dikecualikan; terbanyak: "${versionSprawl[0].canonical_file.name}" memiliki ${versionSprawl[0].total_versions} versi).`,
       suggested_task: {
         phase: 'A. Serah Terima',
-        what_task: `Rapikan folder GDrive 03_Pabrik_Pakan: pindahkan ${versionSprawl.reduce((s, v) => s + v.archive_candidates.length, 0)} file versi lama ke 99_Arsip_Lama`,
+        what_task: `Rapikan folder aktif GDrive: pindahkan ${versionSprawl.reduce((s, v) => s + v.archive_candidates.length, 0)} file versi lama ke subfolder _Arsip masing-masing`,
         who_pj: 'Theo',
         who_executor: 'Theo & Dion',
-        where_loc: 'Google Drive 03_Pabrik_Pakan',
+        where_loc: 'Google Drive 16 Folder Aktif',
         why_reason: 'Menjamin hanya 1 file sumber kebenaran per proses (Single Source of Truth).',
       },
     });
@@ -369,6 +375,7 @@ Ringkas dalam 3-4 kalimat tajam berbahasa Indonesia (berdasarkan kerangka Useful
     engine,
     analyzed_at: new Date().toISOString(),
     total_files: files.length,
+    archived_skipped: archivedSkipped,
     mime_stats: mimeStats,
     executive_summary: executiveSummary,
     taxonomy,
@@ -376,7 +383,7 @@ Ringkas dalam 3-4 kalimat tajam berbahasa Indonesia (berdasarkan kerangka Useful
     recommendations,
     organization_blueprint: {
       naming_standard: 'YYYYMMDD_[STES/Modul]_[NamaDokumen]_vX.ext',
-      canonical_rule: 'Hanya 1 file aktif di folder utama; seluruh versi lama dipindahkan ke 99_Arsip_Lama.',
+      canonical_rule: 'Hanya 1 file aktif di root 16 folder operasional; versi lama masuk subfolder _Arsip & non-pabrik masuk 99_Arsip_Non_ePabrik.',
       evidence_rule: 'Foto/video dari WhatsApp grup otomatis masuk Galeri Media ePabrik & dikaitkan dengan tanggal/batch.',
     },
   };

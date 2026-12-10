@@ -170,6 +170,195 @@ class _OperationsScreenState extends State<OperationsScreen> {
     );
   }
 
+  void _openLotoSheet() {
+    String shift = 'Shift 1';
+    String machineCode = 'AGR-LET180B';
+    bool lotoVerified = true;
+    bool magnetCleaned = true;
+    bool screenIntact = true;
+    bool apdComplete = true;
+    bool singlePelletRuleOk = true;
+    bool emergencyStopTested = true;
+    final noteCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: MartenTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.health_and_safety_rounded, color: MartenTheme.forest),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Checklist LOTO & Safety Shift (WO-10)', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+                    ),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: shift,
+                        decoration: const InputDecoration(labelText: 'Shift'),
+                        items: const [
+                          DropdownMenuItem(value: 'Shift 1', child: Text('Shift 1 (Pagi)')),
+                          DropdownMenuItem(value: 'Shift 2', child: Text('Shift 2 (Siang)')),
+                        ],
+                        onChanged: (v) => setModalState(() => shift = v ?? 'Shift 1'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: machineCode,
+                        decoration: const InputDecoration(labelText: 'Mesin'),
+                        items: const [
+                          DropdownMenuItem(value: 'AGR-LET180B', child: Text('LET180B')),
+                          DropdownMenuItem(value: 'AGR-LET160B', child: Text('LET160B')),
+                          DropdownMenuItem(value: 'AGR-MVT100', child: Text('MVT100')),
+                        ],
+                        onChanged: (v) => setModalState(() => machineCode = v ?? 'AGR-LET180B'),
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(dense: true, title: const Text('LOTO Terverifikasi'), value: lotoVerified, onChanged: (v) => setModalState(() => lotoVerified = v)),
+                SwitchListTile(dense: true, title: const Text('Magnet & Hopper Bersih'), value: magnetCleaned, onChanged: (v) => setModalState(() => magnetCleaned = v)),
+                SwitchListTile(dense: true, title: const Text('Saringan & Die Utuh'), value: screenIntact, onChanged: (v) => setModalState(() => screenIntact = v)),
+                SwitchListTile(dense: true, title: const Text('APD Operator Lengkap'), value: apdComplete, onChanged: (v) => setModalState(() => apdComplete = v)),
+                SwitchListTile(dense: true, title: const Text('Aturan 1 Mesin Pelet (PLN 7,7 kVA)'), value: singlePelletRuleOk, onChanged: (v) => setModalState(() => singlePelletRuleOk = v)),
+                SwitchListTile(dense: true, title: const Text('Tombol Emergency Stop Diuji'), value: emergencyStopTested, onChanged: (v) => setModalState(() => emergencyStopTested = v)),
+                TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Catatan K3 Shift')),
+                const SizedBox(height: 12),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest, padding: const EdgeInsets.symmetric(vertical: 13)),
+                  onPressed: () async {
+                    await widget.store.addLotoChecklist(
+                      shift: shift,
+                      machineCode: machineCode,
+                      lotoVerified: lotoVerified,
+                      magnetCleaned: magnetCleaned,
+                      screenIntact: screenIntact,
+                      apdComplete: apdComplete,
+                      singlePelletRuleOk: singlePelletRuleOk,
+                      emergencyStopTested: emergencyStopTested,
+                      notes: noteCtrl.text,
+                    );
+                    if (!ctx.mounted) return;
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Checklist LOTO Shift tersimpan (offline-ready).'), backgroundColor: MartenTheme.forest),
+                    );
+                  },
+                  child: const Text('Simpan Checklist LOTO'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTduSoakSheet() {
+    String pelletType = 'Tepung Ikan + Lignobond';
+    final minCtrl = TextEditingController(text: '14.5');
+    final noteCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: MartenTheme.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final mins = double.tryParse(minCtrl.text) ?? 0;
+          final failed = mins > 0 && mins < 5.0;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.science_rounded, color: MartenTheme.forest),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Uji Rendam TDU Pelet (P0)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    ),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: pelletType,
+                  decoration: const InputDecoration(labelText: 'Tipe Pelet'),
+                  items: const [
+                    DropdownMenuItem(value: 'Tepung Ikan + Lignobond', child: Text('Tepung Ikan + Lignobond')),
+                    DropdownMenuItem(value: 'Pelet Tanpa Perekat', child: Text('Pelet Tanpa Perekat')),
+                    DropdownMenuItem(value: 'Pelet Komersial Pabrikan', child: Text('Pelet Komersial Pabrikan')),
+                  ],
+                  onChanged: (v) => setModalState(() => pelletType = v ?? 'Tepung Ikan + Lignobond'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: minCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Waktu Hancur di Air (menit)'),
+                  onChanged: (_) => setModalState(() {}),
+                ),
+                if (failed) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(color: MartenTheme.dangerBg, borderRadius: BorderRadius.circular(10)),
+                    child: const Text(
+                      '⚠ GAGAL (<5 menit): Uji ditandai GAGAL dan dikecualikan dari rata-rata stabilitas air.',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: MartenTheme.danger),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: 'Catatan Pengamatan')),
+                const SizedBox(height: 14),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest, padding: const EdgeInsets.symmetric(vertical: 13)),
+                  onPressed: () async {
+                    final val = double.tryParse(minCtrl.text) ?? 0;
+                    if (val <= 0) return;
+                    await widget.store.addTduSoakTest(
+                      pelletType: pelletType,
+                      soakMinutes: val,
+                      notes: noteCtrl.text,
+                    );
+                    if (!ctx.mounted) return;
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Uji Rendam TDU ($val mnt) dicatat!'), backgroundColor: MartenTheme.forest),
+                    );
+                  },
+                  child: const Text('Simpan Uji Rendam TDU'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
@@ -333,6 +522,50 @@ class _OperationsScreenState extends State<OperationsScreen> {
                             ),
                           ],
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      decoration: MartenTheme.glassCardDecoration(),
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Inspeksi Cepat K3 & Uji Pelet (Offline-First)',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'LOTO Shift tercatat: ${store.lotoChecklists.length} · Uji Rendam TDU: ${store.tduSoakLogs.length}',
+                            style: const TextStyle(fontSize: 11.5, color: MartenTheme.inkMuted),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+                                  onPressed: _openLotoSheet,
+                                  icon: const Icon(Icons.health_and_safety_rounded, size: 16),
+                                  label: const Text('LOTO Shift', style: TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: MartenTheme.forest,
+                                    side: const BorderSide(color: MartenTheme.border),
+                                  ),
+                                  onPressed: _openTduSoakSheet,
+                                  icon: const Icon(Icons.science_rounded, size: 16),
+                                  label: const Text('TDU Rendam', style: TextStyle(fontSize: 12)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),

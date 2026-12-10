@@ -237,7 +237,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
               </h2>
             </div>
             <div className="mono" style={{ fontSize: 12, color: 'rgba(255,255,255,0.78)' }}>
-              Root ID: {status.root_folder?.id || status.connected_folder.id} · {status.root_folder?.subfolder_count || 23} subfolder · {status.files.length.toLocaleString('id-ID')} file terindeks
+              Root ID: {status.root_folder?.id || status.connected_folder.id} · 16 folder aktif (+ 99_Arsip_Non_ePabrik) · {status.files.length.toLocaleString('id-ID')} file terindeks
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
               <span className="badge badge-ok">
@@ -256,7 +256,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                 className="btn btn-outline btn-sm"
                 style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', borderColor: 'rgba(255,255,255,0.28)' }}
               >
-                <ExternalLink size={14} /> Buka Folder Induk 23 Subfolder
+                <ExternalLink size={14} /> Buka Folder Induk (16 Aktif + Arsip)
               </a>
             </div>
           </div>
@@ -278,7 +278,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
               disabled={refreshingRoot}
               style={{ background: 'rgba(255,255,255,0.22)', color: '#ffffff', borderColor: 'rgba(255,255,255,0.45)' }}
             >
-              <RefreshCw size={14} /> {refreshingRoot ? 'Memindai 23 Folder...' : 'Pindai 23 Subfolder Induk'}
+              <RefreshCw size={14} /> {refreshingRoot ? 'Memindai 16 Folder...' : 'Pindai 16 Folder Aktif'}
             </button>
             <button
               className="btn btn-outline btn-sm"

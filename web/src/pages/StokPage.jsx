@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { PackagePlus, Calculator, AlertCircle, CheckCircle2, Edit3, Trash2 } from 'lucide-react';
+import { PackagePlus, Calculator, AlertCircle, CheckCircle2, Edit3, Trash2, GitBranch, Package } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
+import TraceabilityModal from '../components/TraceabilityModal';
 
 export default function StokPage({ currentUser, onNotify }) {
   const confirm = useConfirm();
   const [refVariant, setRefVariant] = useState('Starter');
   const [inv, setInv] = useState(null);
+  const [fefoLots, setFefoLots] = useState([]);
+  const [traceBatchCode, setTraceBatchCode] = useState('');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [editingReceiptId, setEditingReceiptId] = useState(null);
 
@@ -28,6 +31,14 @@ export default function StokPage({ currentUser, onNotify }) {
     price_per_kg: 6000,
     supplier: 'Albert / Labene (Jagung)',
     doc_number: '',
+    lot_code: '',
+    visual_ok: true,
+    odor_ok: true,
+    moisture_pct: 12.5,
+    coa_number: '',
+    aflatoxin_rapid_test: 'Negatif',
+    qc_gate_status: 'LULUS',
+    auto_create_ncr: true,
     notes: '',
   };
 
@@ -36,8 +47,12 @@ export default function StokPage({ currentUser, onNotify }) {
 
   async function load(v = refVariant) {
     try {
-      const res = await apiRequest(`/inventory?variant=${encodeURIComponent(v)}`);
+      const [res, lotsRes] = await Promise.all([
+        apiRequest(`/inventory?variant=${encodeURIComponent(v)}`),
+        apiRequest('/finished-goods/lots'),
+      ]);
       setInv(res);
+      setFefoLots(lotsRes.lots || []);
     } catch (err) {
       onNotify?.(err.message, true);
     }
@@ -77,6 +92,14 @@ export default function StokPage({ currentUser, onNotify }) {
       price_per_kg: r.price_per_kg ?? 0,
       supplier: r.supplier || '',
       doc_number: r.doc_number || '',
+      lot_code: r.lot_code || '',
+      visual_ok: r.visual_ok !== 0,
+      odor_ok: r.odor_ok !== 0,
+      moisture_pct: r.moisture_pct ?? '',
+      coa_number: r.coa_number || '',
+      aflatoxin_rapid_test: r.aflatoxin_rapid_test || 'Negatif',
+      qc_gate_status: r.qc_gate_status || 'LULUS',
+      auto_create_ncr: false,
       notes: r.notes || '',
     });
     setShowReceiptModal(true);
@@ -87,10 +110,11 @@ export default function StokPage({ currentUser, onNotify }) {
     try {
       if (editingReceiptId) {
         await apiRequest(`/inventory/receipts/${editingReceiptId}`, { method: 'PATCH', body: receiptForm });
-        onNotify?.(`Penerimaan ${receiptForm.material_code} (${receiptForm.weight_kg} kg) diperbarui!`);
+        onNotify?.(`Penerimaan ${receiptForm.material_code} (${receiptForm.weight_kg} kg · Gate D1: ${receiptForm.qc_gate_status}) diperbarui!`);
       } else {
-        await apiRequest('/inventory/receipts', { method: 'POST', body: receiptForm });
-        onNotify?.(`Penerimaan ${receiptForm.weight_kg} kg ${receiptForm.material_code} berhasil dicatat!`);
+        const res = await apiRequest('/inventory/receipts', { method: 'POST', body: receiptForm });
+        const ncrMsg = res.ncr_draft ? ` · Draf NCR ${res.ncr_draft.ncr_number} otomatis dibuat!` : '';
+        onNotify?.(`Penerimaan ${receiptForm.weight_kg} kg ${receiptForm.material_code} dicatat (Gate D1: ${receiptForm.qc_gate_status})${ncrMsg}`);
       }
       setShowReceiptModal(false);
       setEditingReceiptId(null);
@@ -316,7 +340,21 @@ export default function StokPage({ currentUser, onNotify }) {
                     <td className="text-right mono" style={{ fontWeight: 700 }}>{formatNum(r.weight_kg, 0)} kg</td>
                     <td>
                       <div style={{ fontWeight: 600, fontSize: 12.5 }}>{r.supplier || '—'}</div>
-                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{r.doc_number}</div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {r.lot_code || r.doc_number}
+                      </div>
+                      <span
+                        className={`badge ${
+                          (r.qc_gate_status || 'LULUS') === 'LULUS'
+                            ? 'badge-ok'
+                            : r.qc_gate_status === 'KARANTINA'
+                            ? 'badge-warn'
+                            : 'badge-danger'
+                        }`}
+                        style={{ marginTop: 3, fontSize: 10.5 }}
+                      >
+                        D1: {r.qc_gate_status || 'LULUS'}
+                      </span>
                     </td>
                     <td style={{ textAlign: 'right' }}>
                       <RowActionMenu
@@ -347,13 +385,83 @@ export default function StokPage({ currentUser, onNotify }) {
         </div>
       </div>
 
-      {/* Add / Edit Receipt Modal */}
+      {/* WO-12: Finished Goods Warehouse FEFO Ledger */}
+      <div className="card">
+        <div className="card-header">
+          <div>
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Package size={17} color="var(--brand-forest)" />
+              Gudang Barang Jadi — Urutan FEFO (First Expired, First Out · WO-12)
+            </h3>
+            <p className="card-desc">
+              Lot pakan jadi diurutkan otomatis berdasarkan tanggal kadaluarsa terdekat (+90 hari). Batch berstatus HOLD/REWORK/REJECTED terkunci dari penjualan.
+            </p>
+          </div>
+          <span className="badge badge-info mono">{fefoLots.length} Lot Tercatat</span>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Kode Lot / Batch</th>
+                <th>Varian</th>
+                <th>Prod → Exp (FEFO)</th>
+                <th className="text-right">Awal (sak25)</th>
+                <th className="text-right">Terjual</th>
+                <th className="text-right">Sisa Gudang</th>
+                <th>Rilis QC</th>
+                <th>Lacak</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fefoLots.map((l) => (
+                <tr key={l.id}>
+                  <td className="mono"><strong>{l.batch_code}</strong></td>
+                  <td>{l.variant}</td>
+                  <td className="mono" style={{ fontSize: 12 }}>
+                    {l.prod_date} → <strong>{l.expiry_date}</strong>
+                    <div style={{ fontSize: 11, color: l.days_to_expiry <= 14 ? 'var(--status-danger)' : 'var(--ink-muted)' }}>
+                      {l.days_to_expiry} hr ({l.fefo_priority})
+                    </div>
+                  </td>
+                  <td className="text-right mono">{formatNum(l.initial_sak25, 1)}</td>
+                  <td className="text-right mono">{formatNum(l.sold_sak25, 1)}</td>
+                  <td className="text-right mono" style={{ fontWeight: 700 }}>{formatNum(l.remaining_sak25, 1)} sak</td>
+                  <td>
+                    <span className={`badge ${l.qc_release_status === 'RELEASED' ? 'badge-ok' : 'badge-danger'}`}>
+                      {l.qc_release_status}
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setTraceBatchCode(l.batch_code)}
+                    >
+                      <GitBranch size={12} /> Lacak
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {fefoLots.length === 0 && (
+                <tr>
+                  <td colSpan={8} style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>
+                    Belum ada lot pakan jadi di gudang. Lot akan tercatat otomatis saat batch produksi baru disimpan.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Receipt Modal (with WO-06 Gate D1 QC) */}
       {showReceiptModal && (
         <div className="modal-backdrop" onClick={() => { setShowReceiptModal(false); setEditingReceiptId(null); }}>
           <form className="modal-card" onClick={(e) => e.stopPropagation()} onSubmit={handleReceiptSubmit}>
             <div className="modal-header">
               <h3 className="card-title">
-                {editingReceiptId ? 'Edit & Verifikasi Penerimaan Bahan Baku' : 'Catat Penerimaan Bahan Baku Masuk'}
+                {editingReceiptId ? 'Edit & Verifikasi Penerimaan Bahan Baku (Gate D1)' : 'Catat Penerimaan Bahan Baku & Inspeksi Gate D1'}
               </h3>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setShowReceiptModal(false); setEditingReceiptId(null); }}>✕</button>
             </div>
@@ -398,7 +506,61 @@ export default function StokPage({ currentUser, onNotify }) {
                   <input value={receiptForm.doc_number} onChange={(e) => setReceiptForm({ ...receiptForm, doc_number: e.target.value })} placeholder="PL/SBY/..." />
                 </div>
               </div>
-              <div className="field">
+
+              {/* Gate D1 QC Section */}
+              <div className="sub-box-card" style={{ marginTop: 10 }}>
+                <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 8 }}>
+                  Inspeksi Mutu Masuk — Gate D1 (Hanya status LULUS yang menambah stok siap pakai)
+                </div>
+                <div className="form-grid-3" style={{ gap: 8 }}>
+                  <div className="field">
+                    <label>Status Gate D1</label>
+                    <select value={receiptForm.qc_gate_status} onChange={(e) => setReceiptForm({ ...receiptForm, qc_gate_status: e.target.value })}>
+                      <option value="LULUS">LULUS (Masuk Stok)</option>
+                      <option value="KARANTINA">KARANTINA (Tahan)</option>
+                      <option value="TOLAK_RETUR">TOLAK / RETUR</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Kode Lot Bahan</label>
+                    <input value={receiptForm.lot_code} onChange={(e) => setReceiptForm({ ...receiptForm, lot_code: e.target.value })} placeholder="Otomatis jika kosong" />
+                  </div>
+                  <div className="field">
+                    <label>Kadar Air Masuk (%)</label>
+                    <input type="number" step="0.1" value={receiptForm.moisture_pct} onChange={(e) => setReceiptForm({ ...receiptForm, moisture_pct: e.target.value })} />
+                  </div>
+                  <div className="field">
+                    <label>No. COA Pemasok</label>
+                    <input value={receiptForm.coa_number} onChange={(e) => setReceiptForm({ ...receiptForm, coa_number: e.target.value })} placeholder="COA-..." />
+                  </div>
+                  <div className="field">
+                    <label>Rapid Test Aflatoksin</label>
+                    <select value={receiptForm.aflatoxin_rapid_test} onChange={(e) => setReceiptForm({ ...receiptForm, aflatoxin_rapid_test: e.target.value })}>
+                      <option value="Negatif">Negatif (Aman)</option>
+                      <option value="Batas Rendah">Batas Rendah (&lt;20 ppb)</option>
+                      <option value="Positif">Positif (Tolak/Karantina)</option>
+                    </select>
+                  </div>
+                  <div className="field" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, fontSize: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <input type="checkbox" checked={receiptForm.visual_ok} onChange={(e) => setReceiptForm({ ...receiptForm, visual_ok: e.target.checked })} />
+                      Visual OK (Tidak berjamur/kutu)
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <input type="checkbox" checked={receiptForm.odor_ok} onChange={(e) => setReceiptForm({ ...receiptForm, odor_ok: e.target.checked })} />
+                      Bau Normal (Tidak apek)
+                    </label>
+                  </div>
+                </div>
+                {receiptForm.qc_gate_status === 'TOLAK_RETUR' && !editingReceiptId && (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, color: 'var(--status-danger)', fontWeight: 600 }}>
+                    <input type="checkbox" checked={receiptForm.auto_create_ncr} onChange={(e) => setReceiptForm({ ...receiptForm, auto_create_ncr: e.target.checked })} />
+                    Otomatis buat draf tiket NCR/CAPA pemasok di modul QMS
+                  </label>
+                )}
+              </div>
+
+              <div className="field" style={{ marginTop: 8 }}>
                 <label>Catatan</label>
                 <input value={receiptForm.notes} onChange={(e) => setReceiptForm({ ...receiptForm, notes: e.target.value })} />
               </div>
@@ -409,6 +571,14 @@ export default function StokPage({ currentUser, onNotify }) {
             </div>
           </form>
         </div>
+      )}
+
+      {traceBatchCode && (
+        <TraceabilityModal
+          batchCode={traceBatchCode}
+          onClose={() => setTraceBatchCode('')}
+          onNotify={onNotify}
+        />
       )}
     </>
   );

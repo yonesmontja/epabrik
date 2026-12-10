@@ -10,11 +10,16 @@ import {
   Save,
   X,
   CheckSquare,
+  GitBranch,
+  RotateCcw,
+  ShieldAlert,
 } from 'lucide-react';
 import { apiRequest, formatNum } from '../api/client';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
+import TraceabilityModal from '../components/TraceabilityModal';
+import PreprocessPanel from '../components/PreprocessPanel';
 
 const EMPTY_FORM = {
   prod_date: new Date().toISOString().slice(0, 10),
@@ -37,6 +42,10 @@ const EMPTY_FORM = {
   water_temp_c: 90,
   water_liters: 11.2,
   conditioning_min: 18,
+  fines_pct: '',
+  pdi_pct: '',
+  qc_release_status: 'RELEASED',
+  retained_sample_location: '',
   operator_name: 'Gabriel',
   notes: '',
 };
@@ -58,11 +67,14 @@ function escapeCsvCell(val) {
 
 export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser, onNotify }) {
   const confirm = useConfirm();
+  const [subTab, setSubTab] = useState('logs');
   const [data, setData] = useState({ stats: null, logs: [] });
   const [filterVariant, setFilterVariant] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
   const [editingRow, setEditingRow] = useState(null);
   const [printBatch, setPrintBatch] = useState(null);
+  const [traceBatchCode, setTraceBatchCode] = useState('');
+  const [weightVarianceConfirmed, setWeightVarianceConfirmed] = useState(false);
   const [form, setForm] = useState({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
   const [saving, setSaving] = useState(false);
 
@@ -231,6 +243,7 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   useEffect(() => {
     if (prefillBatch) {
       setEditingRow(null);
+      setWeightVarianceConfirmed(false);
       setForm({
         ...EMPTY_FORM,
         ...prefillBatch,
@@ -242,14 +255,20 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
     }
   }, [prefillBatch]);
 
+  useEffect(() => {
+    setWeightVarianceConfirmed(false);
+  }, [form.output_sak25, form.output_sak50, form.weighed_kg]);
+
   function openNewModal() {
     setEditingRow(null);
+    setWeightVarianceConfirmed(false);
     setForm({ ...EMPTY_FORM, operator_name: currentUser?.full_name || 'Gabriel' });
     setShowModal(true);
   }
 
   function openEditModal(row) {
     setEditingRow(row);
+    setWeightVarianceConfirmed(false);
     setForm({
       prod_date: row.prod_date || EMPTY_FORM.prod_date,
       session: row.session || 'Pagi',
@@ -271,6 +290,10 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
       water_temp_c: row.water_temp_c ?? 90,
       water_liters: row.water_liters ?? 11.2,
       conditioning_min: row.conditioning_min ?? 18,
+      fines_pct: row.fines_pct ?? '',
+      pdi_pct: row.pdi_pct ?? '',
+      qc_release_status: row.qc_release_status || 'RELEASED',
+      retained_sample_location: row.retained_sample_location || '',
       operator_name: row.operator_name || currentUser?.full_name || 'Gabriel',
       notes: row.notes || '',
     });
@@ -285,24 +308,37 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
     Number(form.pigmix_kg || 0) +
     Number(form.lignobond_kg || 0);
 
-  const liveEffectiveKg =
-    form.weighed_kg !== '' && form.weighed_kg !== null
-      ? Number(form.weighed_kg)
-      : Number(form.output_sak25 || 0) * 25 + Number(form.output_sak50 || 0) * 50;
+  const liveNominalKg = Number(form.output_sak25 || 0) * 25 + Number(form.output_sak50 || 0) * 50;
+  const hasWeighedInput = form.weighed_kg !== '' && form.weighed_kg !== null && Number(form.weighed_kg) > 0;
+  const liveEffectiveKg = hasWeighedInput ? Number(form.weighed_kg) : liveNominalKg;
+  const liveWeightDiffKg =
+    hasWeighedInput && liveNominalKg > 0 ? Math.abs(Number(form.weighed_kg) - liveNominalKg) : 0;
+  const liveWeightDiffPct =
+    hasWeighedInput && liveNominalKg > 0 ? Number(((liveWeightDiffKg / liveNominalKg) * 100).toFixed(2)) : 0;
+  const liveWeightWarning = hasWeighedInput && liveNominalKg > 0 && liveWeightDiffPct > 3;
 
   const liveYieldPct = liveInputKg > 0 ? ((liveEffectiveKg / liveInputKg) * 100).toFixed(1) : '0.0';
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (liveWeightWarning && !weightVarianceConfirmed) {
+      onNotify?.('Centang konfirmasi selisih berat >3% terlebih dahulu sebelum menyimpan.', true);
+      return;
+    }
     setSaving(true);
     try {
+      const payload = {
+        ...form,
+        fines_pct: form.fines_pct === '' ? null : Number(form.fines_pct),
+        pdi_pct: form.pdi_pct === '' ? null : Number(form.pdi_pct),
+      };
       if (editingRow) {
-        const res = await apiRequest(`/production/${editingRow.id}`, { method: 'PATCH', body: form });
+        const res = await apiRequest(`/production/${editingRow.id}`, { method: 'PATCH', body: payload });
         onNotify?.(
           `Batch ${res.log.batch_code} diverifikasi & diperbarui! Yield ${res.log.yield_pct}% · QC: ${res.log.qc_status}`
         );
       } else {
-        const res = await apiRequest('/production', { method: 'POST', body: form });
+        const res = await apiRequest('/production', { method: 'POST', body: payload });
         onNotify?.(`Batch ${res.log.batch_code} tersimpan! Yield ${res.log.yield_pct}% · QC: ${res.log.qc_status}`);
       }
       setShowModal(false);
@@ -312,6 +348,43 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
       onNotify?.(err.message, true);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleQuickRelease(row, nextStatus) {
+    try {
+      const res = await apiRequest(`/production/${row.id}/release`, {
+        method: 'PATCH',
+        body: { qc_release_status: nextStatus },
+      });
+      onNotify?.(`Status rilis QC batch ${row.batch_code} diubah menjadi ${res.log?.qc_release_status || nextStatus}.`);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleCreateRework(row) {
+    const ok = await confirm({
+      title: 'Buat Batch Rework?',
+      highlight: row.batch_code,
+      message: `Batch baru dengan status REWORK akan dibuat dan ditautkan sebagai keturunan (parent_batch_id) dari ${row.batch_code} untuk menjaga jejak traceability.`,
+      variant: 'warning',
+      confirmLabel: 'Ya, Buat Batch Rework',
+    });
+    if (!ok) return;
+    try {
+      const res = await apiRequest(`/production/${row.id}/rework`, {
+        method: 'POST',
+        body: {
+          operator_name: currentUser?.full_name || 'Gabriel',
+          notes: `Rework dari batch ${row.batch_code}`,
+        },
+      });
+      onNotify?.(`Batch rework ${res.log?.batch_code || ''} berhasil dibuat dari ${row.batch_code}.`);
+      load();
+    } catch (err) {
+      onNotify?.(err.message, true);
     }
   }
 
@@ -362,6 +435,26 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
         </div>
       )}
 
+      <div className="tabs" style={{ marginBottom: 4 }}>
+        <button
+          type="button"
+          className={`tab-btn ${subTab === 'logs' ? 'active' : ''}`}
+          onClick={() => setSubTab('logs')}
+        >
+          Log Produksi &amp; QC Batch
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${subTab === 'preprocess' ? 'active' : ''}`}
+          onClick={() => setSubTab('preprocess')}
+        >
+          Pra-Olah Bahan (Pengeringan &amp; EM4)
+        </button>
+      </div>
+
+      {subTab === 'preprocess' ? (
+        <PreprocessPanel onNotify={onNotify} />
+      ) : (
       <div className="card">
         <div className="card-header">
           <div>
@@ -531,6 +624,11 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                     <td className="text-right mono">
                       <strong>{formatNum(row.effective_kg, 1)} kg</strong>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.output_sak25} sak 25kg</div>
+                      {Number(row.weight_variance_warning) === 1 || row.weight_variance_warning === true ? (
+                        <div style={{ fontSize: 10.5, color: 'var(--status-warn)', fontWeight: 700 }}>
+                          ⚠ Selisih {row.weight_variance_pct}%
+                        </div>
+                      ) : null}
                     </td>
                     <td className="text-right mono">
                       <span className={`badge ${row.yield_pct >= 98 && row.yield_pct <= 100.5 ? 'badge-ok' : 'badge-warn'}`}>
@@ -540,20 +638,42 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                     <td className="text-right mono">
                       <div>Kering: <strong>{row.moisture_dry_pct ?? '-'}%</strong></div>
                       <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>Adonan: {row.moisture_dough_pct ?? '-'}%</div>
+                      {(row.fines_pct !== null && row.fines_pct !== undefined) || (row.pdi_pct !== null && row.pdi_pct !== undefined) ? (
+                        <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                          {row.fines_pct != null ? `Fines ${row.fines_pct}%` : ''}
+                          {row.fines_pct != null && row.pdi_pct != null ? ' · ' : ''}
+                          {row.pdi_pct != null ? `PDI ${row.pdi_pct}%` : ''}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                        <span
-                          className={`badge ${
-                            String(row.qc_status).includes('DITOLAK')
-                              ? 'badge-danger'
-                              : String(row.qc_status).includes('JEMUR')
-                              ? 'badge-warn'
-                              : 'badge-ok'
-                          }`}
-                        >
-                          {row.qc_status}
-                        </span>
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          <span
+                            className={`badge ${
+                              String(row.qc_status).includes('DITOLAK')
+                                ? 'badge-danger'
+                                : String(row.qc_status).includes('JEMUR')
+                                ? 'badge-warn'
+                                : 'badge-ok'
+                            }`}
+                          >
+                            {row.qc_status}
+                          </span>
+                          {row.qc_release_status && row.qc_release_status !== 'RELEASED' && (
+                            <span
+                              className={`badge ${
+                                row.qc_release_status === 'REJECTED'
+                                  ? 'badge-danger'
+                                  : row.qc_release_status === 'HOLD'
+                                  ? 'badge-warn'
+                                  : 'badge-info'
+                              }`}
+                            >
+                              {row.qc_release_status}
+                            </span>
+                          )}
+                        </div>
                         {row.formula_compliant ? (
                           <span style={{ fontSize: 11, color: 'var(--status-ok)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                             <CheckCircle2 size={12} /> Patuh (±{row.formula_max_diff})
@@ -580,9 +700,33 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                             onClick: () => openEditModal(row),
                           },
                           {
+                            label: 'Lacak Lot / Mock Recall',
+                            icon: GitBranch,
+                            onClick: () => setTraceBatchCode(row.batch_code),
+                          },
+                          {
                             label: 'Cetak Label Karung',
                             icon: Printer,
                             onClick: () => setPrintBatch(row),
+                          },
+                          {
+                            label: 'Tahan QC (HOLD)',
+                            icon: ShieldAlert,
+                            divider: true,
+                            hidden: !canVerifyEdit || row.qc_release_status === 'HOLD',
+                            onClick: () => handleQuickRelease(row, 'HOLD'),
+                          },
+                          {
+                            label: 'Rilis QC (RELEASED)',
+                            icon: CheckCircle2,
+                            hidden: !canVerifyEdit || !row.qc_release_status || row.qc_release_status === 'RELEASED',
+                            onClick: () => handleQuickRelease(row, 'RELEASED'),
+                          },
+                          {
+                            label: 'Buat Batch Rework',
+                            icon: RotateCcw,
+                            hidden: !canVerifyEdit,
+                            onClick: () => handleCreateRework(row),
                           },
                           {
                             label: 'Hapus Batch',
@@ -603,9 +747,18 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
           </table>
         </div>
       </div>
+      )}
 
       {printBatch && (
         <PrintDocumentsModal mode="label" record={printBatch} onClose={() => setPrintBatch(null)} />
+      )}
+
+      {traceBatchCode && (
+        <TraceabilityModal
+          batchCode={traceBatchCode}
+          onClose={() => setTraceBatchCode('')}
+          onNotify={onNotify}
+        />
       )}
 
       {/* Bulk Save / Verify Selected Batches Modal */}
@@ -780,6 +933,27 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                 <div className="field"><label>Inhouse Babi KPG (sak 25kg)</label><input type="number" step="0.5" value={form.inhouse_sak25} onChange={(e) => setForm({ ...form, inhouse_sak25: e.target.value })} /></div>
               </div>
 
+              {liveWeightWarning && (
+                <div className="alert-banner warn" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+                    <AlertTriangle size={16} />
+                    <span>
+                      Peringatan Weighed Guard (&gt;3%): Berat timbangan ({Number(form.weighed_kg).toFixed(1)} kg) berbeda{' '}
+                      <strong>{liveWeightDiffKg.toFixed(1)} kg ({liveWeightDiffPct}%)</strong> dari nominal sak ({liveNominalKg.toFixed(1)} kg).
+                    </span>
+                  </div>
+                  <label className="bulk-check-option" style={{ margin: 0 }}>
+                    <input
+                      type="checkbox"
+                      className="table-checkbox"
+                      checked={weightVarianceConfirmed}
+                      onChange={(e) => setWeightVarianceConfirmed(e.target.checked)}
+                    />
+                    <span>Saya telah memverifikasi jumlah sak &amp; timbangan fisik — selisih &gt;3% ini bukan salah ketik.</span>
+                  </label>
+                </div>
+              )}
+
               <div className="form-grid-3">
                 <div className="field"><label>Air Panas (L / °C)</label><input type="number" step="0.1" value={form.water_liters} onChange={(e) => setForm({ ...form, water_liters: e.target.value })} /></div>
                 <div className="field"><label>Kadar Air Adonan (%)</label><input type="number" step="0.1" value={form.moisture_dough_pct} onChange={(e) => setForm({ ...form, moisture_dough_pct: e.target.value })} /></div>
@@ -789,7 +963,31 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
                 </div>
               </div>
 
-              <div className="form-grid">
+              <div className="form-grid-3">
+                <div className="field">
+                  <label>Fines / Remah (%) — maks 5%</label>
+                  <input type="number" step="0.1" value={form.fines_pct} onChange={(e) => setForm({ ...form, fines_pct: e.target.value })} placeholder="Opsional, mis. 2.4" />
+                </div>
+                <div className="field">
+                  <label>PDI / Durability (%) — min 90%</label>
+                  <input type="number" step="0.1" value={form.pdi_pct} onChange={(e) => setForm({ ...form, pdi_pct: e.target.value })} placeholder="Opsional, mis. 93.5" />
+                </div>
+                <div className="field">
+                  <label>Status Rilis QC (WO-08)</label>
+                  <select value={form.qc_release_status} onChange={(e) => setForm({ ...form, qc_release_status: e.target.value })}>
+                    <option value="RELEASED">RELEASED (Siap Jual FEFO)</option>
+                    <option value="HOLD">HOLD (Karantina QC)</option>
+                    <option value="REWORK">REWORK (Cetak Ulang)</option>
+                    <option value="REJECTED">REJECTED (Ditolak)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="form-grid-3">
+                <div className="field">
+                  <label>Lokasi Retained Sample (300g)</label>
+                  <input value={form.retained_sample_location} onChange={(e) => setForm({ ...form, retained_sample_location: e.target.value })} placeholder="Mis. Rak Sample B2" />
+                </div>
                 <div className="field">
                   <label>Operator</label>
                   <input value={form.operator_name} onChange={(e) => setForm({ ...form, operator_name: e.target.value })} />
@@ -803,7 +1001,13 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
 
             <div className="modal-footer">
               <button type="button" className="btn btn-outline" onClick={() => setShowModal(false)}>Batal</button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Menyimpan...' : 'Simpan Log Produksi'}</button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={saving || (liveWeightWarning && !weightVarianceConfirmed)}
+              >
+                {saving ? 'Menyimpan...' : 'Simpan Log Produksi'}
+              </button>
             </div>
           </form>
         </div>

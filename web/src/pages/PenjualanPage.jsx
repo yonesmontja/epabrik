@@ -25,6 +25,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
     customer_name: '',
     tx_type: 'Order',
     variant: 'Grower',
+    batch_code: 'AUTO_FEFO',
     sak_25kg: 1,
     sak_50kg: 0,
     price_25kg: 270000,
@@ -78,6 +79,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
       customer_name: row.customer_name || '',
       tx_type: row.tx_type || 'Order',
       variant: row.variant || 'Grower',
+      batch_code: row.batch_code || '',
       sak_25kg: row.sak_25kg ?? 0,
       sak_50kg: row.sak_50kg ?? 0,
       price_25kg: row.price_25kg ?? 270000,
@@ -271,7 +273,14 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                 {sales.ledger.map((row) => (
                   <tr key={row.id}>
                     <td className="mono">{row.tx_date}</td>
-                    <td><strong>{row.customer_name}</strong></td>
+                    <td>
+                      <strong>{row.customer_name}</strong>
+                      {row.batch_code && (
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--brand-forest)', fontWeight: 700 }}>
+                          Lot: {row.batch_code}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span className={`badge ${row.tx_type.includes('Order') ? 'badge-ok' : row.tx_type === 'Marketing' ? 'badge-info' : 'badge-warn'}`}>
                         {row.tx_type}
@@ -494,12 +503,29 @@ export default function PenjualanPage({ currentUser, onNotify }) {
               </div>
 
               {(saleForm.tx_type.includes('Order') || saleForm.tx_type === 'Marketing') ? (
-                <div className="form-grid">
-                  <div className="field"><label>Jumlah Sak 25 kg</label><input type="number" step="0.5" value={saleForm.sak_25kg} onChange={(e) => setSaleForm({ ...saleForm, sak_25kg: e.target.value })} /></div>
-                  <div className="field"><label>Harga / Sak 25 kg (Rp)</label><input type="number" value={saleForm.price_25kg} onChange={(e) => setSaleForm({ ...saleForm, price_25kg: e.target.value })} /></div>
-                  <div className="field"><label>Jumlah Sak 50 kg</label><input type="number" step="0.5" value={saleForm.sak_50kg} onChange={(e) => setSaleForm({ ...saleForm, sak_50kg: e.target.value })} /></div>
-                  <div className="field"><label>Harga / Sak 50 kg (Rp)</label><input type="number" value={saleForm.price_50kg} onChange={(e) => setSaleForm({ ...saleForm, price_50kg: e.target.value })} /></div>
-                </div>
+                <>
+                  <div className="field" style={{ marginBottom: 10 }}>
+                    <label>Kode Lot / Batch Pakan (FEFO — Wajib untuk Penelusuran Recall)</label>
+                    <select
+                      value={saleForm.batch_code || 'AUTO_FEFO'}
+                      onChange={(e) => setSaleForm({ ...saleForm, batch_code: e.target.value })}
+                    >
+                      <option value="AUTO_FEFO">Otomatis Pilih Lot FEFO Tertua (RELEASED)</option>
+                      {(sales?.available_lots || []).map((l) => (
+                        <option key={l.batch_code} value={l.batch_code}>
+                          {l.batch_code} · {l.variant} · Sisa {l.remaining_sak25} sak25 (Exp {l.expiry_date})
+                        </option>
+                      ))}
+                      <option value="">Tanpa Lot (Transaksi Non-Stok)</option>
+                    </select>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field"><label>Jumlah Sak 25 kg</label><input type="number" step="0.5" value={saleForm.sak_25kg} onChange={(e) => setSaleForm({ ...saleForm, sak_25kg: e.target.value })} /></div>
+                    <div className="field"><label>Harga / Sak 25 kg (Rp)</label><input type="number" value={saleForm.price_25kg} onChange={(e) => setSaleForm({ ...saleForm, price_25kg: e.target.value })} /></div>
+                    <div className="field"><label>Jumlah Sak 50 kg</label><input type="number" step="0.5" value={saleForm.sak_50kg} onChange={(e) => setSaleForm({ ...saleForm, sak_50kg: e.target.value })} /></div>
+                    <div className="field"><label>Harga / Sak 50 kg (Rp)</label><input type="number" value={saleForm.price_50kg} onChange={(e) => setSaleForm({ ...saleForm, price_50kg: e.target.value })} /></div>
+                  </div>
+                </>
               ) : (
                 <div className="field">
                   <label>Nominal Biaya Keluar (Rp)</label>

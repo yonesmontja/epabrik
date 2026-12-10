@@ -18,6 +18,7 @@ import {
 import { apiRequest, formatRp } from '../api/client';
 import RowActionMenu from '../components/RowActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
+import MaintenanceCompliancePanel from '../components/MaintenanceCompliancePanel';
 
 const SOP_STEPS = [
   {
@@ -376,6 +377,12 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
           <button className={`tab-btn ${tab === 'k3' ? 'active' : ''}`} onClick={() => setTab('k3')}>
             Insiden K3 ({data.incidents.length})
           </button>
+          <button className={`tab-btn ${tab === 'cal_parts' ? 'active' : ''}`} onClick={() => setTab('cal_parts')}>
+            Kalibrasi &amp; Sparepart
+          </button>
+          <button className={`tab-btn ${tab === 'loto_bio' ? 'active' : ''}`} onClick={() => setTab('loto_bio')}>
+            LOTO Shift &amp; Biosecurity ASF
+          </button>
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
@@ -387,6 +394,14 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
           </button>
         </div>
       </div>
+
+      {tab === 'cal_parts' && (
+        <MaintenanceCompliancePanel mode="cal_parts" user={currentUser} onNotify={onNotify} />
+      )}
+
+      {tab === 'loto_bio' && (
+        <MaintenanceCompliancePanel mode="loto_bio" user={currentUser} onNotify={onNotify} />
+      )}
 
       {tab === 'pm' && (
         <div className="card">

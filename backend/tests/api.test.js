@@ -629,10 +629,11 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.1-arm64\.apk/);
   });
 
-  it('GET /api/framework serves complete 23-subfolder MARTEN business framework (2027, QMS v1.4, PoC, Risks, Vendors, OAP)', async () => {
+  it('GET /api/framework serves complete 16-active + 1-archive MARTEN business framework (2027, QMS v1.4, PoC, Risks, Vendors, OAP)', async () => {
     const res = await request('GET', '/api/framework');
     assert.equal(res.status, 200);
-    assert.equal(res.data.folder_ecosystem.length, 23);
+    assert.equal(res.data.folder_ecosystem.length, 17);
+    assert.equal(res.data.folder_ecosystem.filter((f) => !f.archived).length, 16);
     assert.ok(res.data.root_gdrive.total_indexed_files >= 1300);
     assert.equal(res.data.projection_2027.summary.base_total_sak, 26500);
     assert.equal(res.data.projection_2027.summary.stretch_total_sak, 38000);
@@ -907,7 +908,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const docs = await request('GET', '/api/docs/spesifikasi-awal');
     assert.equal(docs.status, 200);
     assert.equal(docs.data.files.length, 4);
-    assert.equal(docs.data.folder_name, '03_Pabrik_Pakan');
+    assert.equal(docs.data.folder_name, '22_Aplikasi');
     for (const f of docs.data.files) {
       assert.equal(f.available_local, true);
       assert.ok(f.gdrive_url.startsWith('https://drive.google.com/'));
@@ -917,6 +918,603 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(dl.status, 200);
     const buf = await dl.arrayBuffer();
     assert.ok(buf.byteLength > 20000);
+  });
+
+  // #32 — P0: 16 Active Folders & Archive Exclusion from Version Sprawl
+  it('P0: Excludes _Arsip and 99_Arsip_Non_ePabrik files from GDrive version sprawl detection', async () => {
+    const { getDb } = require('../src/db/database');
+    const { isArchivedDrivePath } = require('../src/services/googleConnector');
+    const db = getDb();
+
+    assert.equal(isArchivedDrivePath({ subfolder_code: '99_Arsip_Non_ePabrik', name: 'Draft_v1.xlsx' }), true);
+    assert.equal(isArchivedDrivePath({ subfolder_code: '01_Formulasi', relative_path: '01_Formulasi/_Arsip/Old_v2.xlsx', name: 'Old_v2.xlsx' }), true);
+    assert.equal(isArchivedDrivePath({ subfolder_code: '22_Aplikasi', relative_path: '22_Aplikasi/URS_v1.1.pdf', name: 'URS_v1.1.pdf' }), false);
+
+    db.prepare(`
+      INSERT OR REPLACE INTO gdrive_files (file_id, name, mime_type, size_bytes, modified_time, web_url, category, subfolder_code, relative_path, domain_bisnis)
+      VALUES
+        ('test-arch-1', 'ArchivedUniqueDoc_v1.xlsx', 'application/vnd.ms-excel', 100, '2026-01-01', 'https://drive.google.com/file/d/test-arch-1/view', 'Arsip', '99_Arsip_Non_ePabrik', '99_Arsip_Non_ePabrik/ArchivedUniqueDoc_v1.xlsx', 'Arsip'),
+        ('test-arch-2', 'ArchivedUniqueDoc_v2.xlsx', 'application/vnd.ms-excel', 100, '2026-02-01', 'https://drive.google.com/file/d/test-arch-2/view', 'Arsip', '01_Formulasi', '01_Formulasi/_Arsip/ArchivedUniqueDoc_v2.xlsx', 'Sains & Formulasi')
+    `).run();
+
+    const ai = await request('POST', '/api/ai/gdrive-analyze', {}, theoToken);
+    assert.equal(ai.status, 200);
+    assert.ok(ai.data.archived_skipped >= 2);
+    const hasArchivedSprawl = (ai.data.version_sprawl || []).some((g) => /archiveduniquedoc/i.test(g.group_name));
+    assert.equal(hasArchivedSprawl, false);
+  });
+
+  // #33 — P0: TDU Pelet (Rendam, Pilihan 3 Palung, Intake Harian)
+  it('P0: TDU Pelet CRUD computes soak stability (<5m excluded from avg), 3-trough winner, and % body weight intake', async () => {
+    const soakPass = await request(
+      'POST',
+      '/api/tdu-pellet/soak',
+      {
+        test_date: '2026-12-09',
+        batch_code: 'MRT-TDU-01',
+        brand: 'MARTEN',
+        variant: 'Grower',
+        treatment: 'Lignobond 0.1%',
+        pellets_tested: 10,
+        intact_5m: 10,
+        intact_10m: 9,
+        intact_15m: 8,
+        intact_30m: 4,
+      },
+      theoToken
+    );
+    assert.equal(soakPass.status, 201);
+    assert.equal(soakPass.data.test.soak_stability_minutes, 15);
+    assert.equal(soakPass.data.test.passed, 1);
+
+    const soakFail = await request(
+      'POST',
+      '/api/tdu-pellet/soak',
+      {
+        test_date: '2026-12-09',
+        batch_code: 'MRT-TDU-02',
+        brand: 'MARTEN',
+        variant: 'Grower',
+        treatment: 'Lem tapioka',
+        pellets_tested: 10,
+        intact_5m: 3,
+        intact_10m: 0,
+        intact_15m: 0,
+        intact_30m: 0,
+      },
+      theoToken
+    );
+    assert.equal(soakFail.status, 201);
+    assert.equal(soakFail.data.test.soak_stability_minutes, 0);
+    assert.equal(soakFail.data.test.passed, 0);
+    // Average for MARTEN must exclude the failed (<5m) test, remaining 15.0 min
+    assert.equal(soakFail.data.summary.soak.marten_avg_minutes, 15);
+
+    const pref = await request(
+      'POST',
+      '/api/tdu-pellet/preference',
+      {
+        test_date: '2026-12-09',
+        pen_code: 'K3',
+        pig_count: 6,
+        variant: 'Grower',
+        trough_a_label: 'MARTEN Kontrol',
+        trough_b_label: 'CP Grower',
+        trough_c_label: 'MARTEN + Tetes 2%',
+        offered_kg_each: 2.0,
+        leftover_a_kg: 0.6,
+        leftover_b_kg: 0.9,
+        leftover_c_kg: 0.2,
+      },
+      theoToken
+    );
+    assert.equal(pref.status, 201);
+    assert.equal(pref.data.test.consumed_c_kg, 1.8);
+    assert.equal(pref.data.test.pct_c, 90);
+    assert.equal(pref.data.test.winner_trough, 'C');
+
+    const intake = await request(
+      'POST',
+      '/api/tdu-pellet/intake',
+      {
+        record_date: '2026-12-09',
+        batch_code: 'MRT-TDU-01',
+        treatment: 'Lignobond 0.1%',
+        variant: 'Grower',
+        pen_or_crate: 'C4-01',
+        pig_count: 4,
+        avg_weight_kg: 40,
+        offered_kg: 8.0,
+        leftover_kg: 1.6,
+        day_number: 3,
+      },
+      theoToken
+    );
+    assert.equal(intake.status, 201);
+    assert.equal(intake.data.log.net_intake_kg, 6.4);
+    assert.equal(intake.data.log.intake_per_pig_kg, 1.6);
+    assert.equal(intake.data.log.pct_body_weight, 4);
+
+    const getAll = await request('GET', '/api/tdu-pellet');
+    assert.equal(getAll.status, 200);
+    assert.ok(getAll.data.soak_tests.length >= 2);
+    assert.ok(getAll.data.preference_tests.length >= 1);
+    assert.ok(getAll.data.intake_logs.length >= 1);
+  });
+
+  // #34 — P0: Weighed Guard (>3% deviation between weighed_kg and nominal sacks)
+  it('P0: POST /api/production flags weight_variance.warning when |weighed_kg - nominal_kg| > 3%', async () => {
+    const warnRes = await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-12-10',
+        batch_code: 'MRT-WG-WARN',
+        session: 'Pagi',
+        variant: 'Grower',
+        jagung_kg: 56.69,
+        dedak_kg: 14.71,
+        tepung_ikan_kg: 27,
+        mineral10_kg: 1,
+        pigmix_kg: 0.5,
+        lignobond_kg: 0.1,
+        output_sak25: 4, // nominal = 100 kg
+        weighed_kg: 112, // +12% deviation (>3%)
+        moisture_dry_pct: 10.6,
+      },
+      theoToken
+    );
+    assert.equal(warnRes.status, 201);
+    assert.equal(warnRes.data.weight_variance.warning, true);
+    assert.equal(warnRes.data.weight_variance.diff_pct, 12);
+
+    const okRes = await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-12-10',
+        batch_code: 'MRT-WG-OK',
+        session: 'Siang',
+        variant: 'Grower',
+        jagung_kg: 56.69,
+        dedak_kg: 14.71,
+        tepung_ikan_kg: 27,
+        mineral10_kg: 1,
+        pigmix_kg: 0.5,
+        lignobond_kg: 0.1,
+        output_sak25: 4, // nominal = 100 kg
+        weighed_kg: 99, // 1% deviation (<=3%)
+        moisture_dry_pct: 10.6,
+      },
+      theoToken
+    );
+    assert.equal(okRes.status, 201);
+    assert.equal(okRes.data.weight_variance.warning, false);
+    assert.equal(okRes.data.weight_variance.diff_pct, 1);
+  });
+
+  // #35 — P1 (WO-06): Gate D1 Raw Material Inspection & Auto-NCR Draft
+  it('P1 (WO-06): Only qc_gate_status=LULUS adds usable inventory; TOLAK_RETUR auto-creates supplier NCR draft', async () => {
+    const beforeInv = (await request('GET', '/api/inventory')).data.items.find((x) => x.code === 'JAGUNG').current_kg;
+
+    const quarantine = await request(
+      'POST',
+      '/api/inventory/receipts',
+      {
+        receipt_date: '2026-12-10',
+        material_code: 'JAGUNG',
+        weight_kg: 250,
+        supplier: 'Petani Uji Karantina',
+        lot_code: 'LOT-JAG-QUAR-01',
+        moisture_pct: 16.5,
+        qc_gate_status: 'KARANTINA',
+      },
+      theoToken
+    );
+    assert.equal(quarantine.status, 201);
+    const afterQuar = quarantine.data.inventory.items.find((x) => x.code === 'JAGUNG').current_kg;
+    assert.equal(afterQuar, beforeInv);
+
+    const rejected = await request(
+      'POST',
+      '/api/inventory/receipts',
+      {
+        receipt_date: '2026-12-10',
+        material_code: 'JAGUNG',
+        weight_kg: 300,
+        supplier: 'Pemasok Berjamur',
+        lot_code: 'LOT-JAG-REJ-01',
+        visual_ok: false,
+        odor_ok: false,
+        moisture_pct: 19.2,
+        aflatoxin_rapid_test: 'Positif',
+        qc_gate_status: 'TOLAK_RETUR',
+        auto_create_ncr: true,
+      },
+      theoToken
+    );
+    assert.equal(rejected.status, 201);
+    assert.ok(rejected.data.ncr_draft && rejected.data.ncr_draft.ncr_number.startsWith('NCR-D1-'));
+    const afterRej = rejected.data.inventory.items.find((x) => x.code === 'JAGUNG').current_kg;
+    assert.equal(afterRej, beforeInv);
+
+    const passed = await request(
+      'POST',
+      '/api/inventory/receipts',
+      {
+        receipt_date: '2026-12-10',
+        material_code: 'JAGUNG',
+        weight_kg: 150,
+        supplier: 'Petani Lagari',
+        lot_code: 'LOT-JAG-PASS-01',
+        moisture_pct: 12.8,
+        coa_number: 'COA-2026-99',
+        qc_gate_status: 'LULUS',
+      },
+      theoToken
+    );
+    assert.equal(passed.status, 201);
+    const afterPass = passed.data.inventory.items.find((x) => x.code === 'JAGUNG').current_kg;
+    assert.equal(afterPass, Number((beforeInv + 150).toFixed(1)));
+  });
+
+  // #36 — P1 (WO-08): QC Hold/Rework Locks Sales (409) & Rework Child Batch Lineage
+  it('P1 (WO-08): HOLD batch blocks sales with 409 Conflict and POST /production/:id/rework creates linked child batch', async () => {
+    const batchRes = await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-12-10',
+        batch_code: 'MRT-HOLD-01',
+        variant: 'Grower',
+        jagung_kg: 56.69,
+        dedak_kg: 14.71,
+        tepung_ikan_kg: 27,
+        mineral10_kg: 1,
+        pigmix_kg: 0.5,
+        lignobond_kg: 0.1,
+        output_sak25: 4,
+        moisture_dry_pct: 11.0,
+        raw_lot_codes: ['LOT-JAG-PASS-01'],
+      },
+      theoToken
+    );
+    const batchId = batchRes.data.log.id;
+
+    const holdRes = await request(
+      'PATCH',
+      `/api/production/${batchId}/release`,
+      { qc_release_status: 'HOLD', fines_pct: 7.5, pdi_pct: 84.0, retained_sample_location: 'Rak B-02' },
+      theoToken
+    );
+    assert.equal(holdRes.status, 200);
+    assert.equal(holdRes.data.log.qc_release_status, 'HOLD');
+    assert.equal(holdRes.data.log.fines_pct, 7.5);
+
+    const blockedSale = await request(
+      'POST',
+      '/api/sales',
+      {
+        tx_date: '2026-12-10',
+        customer_name: 'Peternak Uji Blokir',
+        tx_type: 'Order',
+        variant: 'Grower',
+        sak_25kg: 2,
+        batch_code: 'MRT-HOLD-01',
+      },
+      theoToken
+    );
+    assert.equal(blockedSale.status, 409);
+
+    const reworkRes = await request(
+      'POST',
+      `/api/production/${batchId}/rework`,
+      { batch_code: 'MRT-HOLD-01-RW1', output_sak25: 3.8, fines_pct: 2.1, pdi_pct: 94.5 },
+      theoToken
+    );
+    assert.equal(reworkRes.status, 201);
+    assert.equal(reworkRes.data.rework_batch.parent_batch_id, batchId);
+    assert.equal(reworkRes.data.rework_batch.qc_release_status, 'RELEASED');
+  });
+
+  // #37 — P1 (WO-08): External Lab Proximate & SNI Compliance Check
+  it('P1 (WO-08): External lab results evaluate SNI compliance (aflatoxin <=50 ppb, mixer CV <10%)', async () => {
+    const failLab = await request(
+      'POST',
+      '/api/lab-tests',
+      {
+        test_date: '2026-12-10',
+        batch_code: 'MRT-HOLD-01',
+        lab_name: 'Lab Uji Mutu Pakan',
+        variant: 'Grower',
+        cp_pct: 17.4,
+        cf_pct: 6.2,
+        moisture_pct: 10.9,
+        aflatoxin_ppb: 62, // > 50 ppb violation
+        mixer_cv_pct: 11.4, // >= 10% violation
+      },
+      theoToken
+    );
+    assert.equal(failLab.status, 201);
+    assert.equal(failLab.data.result.sni_compliant, 0);
+    assert.ok(failLab.data.evaluation.issues.length >= 2);
+
+    const okLab = await request(
+      'POST',
+      '/api/lab-tests',
+      {
+        test_date: '2026-12-10',
+        batch_code: 'MRT-HOLD-01-RW1',
+        lab_name: 'Lab Uji Mutu Pakan',
+        variant: 'Grower',
+        cp_pct: 17.5,
+        cf_pct: 5.8,
+        moisture_pct: 10.5,
+        aflatoxin_ppb: 12,
+        mixer_cv_pct: 6.4,
+        pdi_pct: 94.5,
+      },
+      theoToken
+    );
+    assert.equal(okLab.status, 201);
+    assert.equal(okLab.data.result.sni_compliant, 1);
+  });
+
+  // #38 — P1 (WO-12): FEFO Finished Goods Ordering & Lot Stock Deduction on Sales
+  it('P1 (WO-12): GET /api/finished-goods/lots orders strictly FEFO and sales deduct remaining_sak25', async () => {
+    await request(
+      'POST',
+      '/api/production',
+      {
+        prod_date: '2026-10-01',
+        batch_code: 'MRT-FEFO-OLD',
+        variant: 'Grower',
+        jagung_kg: 56.69,
+        dedak_kg: 14.71,
+        tepung_ikan_kg: 27,
+        mineral10_kg: 1,
+        pigmix_kg: 0.5,
+        lignobond_kg: 0.1,
+        output_sak25: 10,
+        moisture_dry_pct: 10.4,
+        raw_lot_codes: ['LOT-JAG-PASS-01'],
+      },
+      theoToken
+    );
+
+    const lotsRes = await request('GET', '/api/finished-goods/lots?status=RELEASED&onlyAvailable=1');
+    assert.equal(lotsRes.status, 200);
+    assert.ok(lotsRes.data.lots.length >= 1);
+    // Verify strictly ascending expiry_date order (FEFO)
+    for (let i = 1; i < lotsRes.data.lots.length; i++) {
+      assert.ok(lotsRes.data.lots[i - 1].expiry_date <= lotsRes.data.lots[i].expiry_date);
+    }
+
+    const saleRes = await request(
+      'POST',
+      '/api/sales',
+      {
+        tx_date: '2026-12-10',
+        customer_name: 'Bapak Yosep Nabire',
+        tx_type: 'Order',
+        variant: 'Grower',
+        sak_25kg: 3,
+        batch_code: 'MRT-FEFO-OLD',
+      },
+      theoToken
+    );
+    assert.equal(saleRes.status, 201);
+    assert.equal(saleRes.data.transaction.batch_code, 'MRT-FEFO-OLD');
+
+    const lotsAfter = await request('GET', '/api/finished-goods/lots?status=RELEASED');
+    const oldLot = lotsAfter.data.lots.find((l) => l.batch_code === 'MRT-FEFO-OLD');
+    assert.equal(oldLot.remaining_sak25, 7);
+    assert.equal(oldLot.sold_sak25, 3);
+  });
+
+  // #39 — P1 (WO-12): End-to-End Traceability & Mock Recall Markdown Report
+  it('P1 (WO-12): GET /api/traceability/:batchCode returns upstream-to-downstream tree and Mock Recall report', async () => {
+    const trace = await request('GET', '/api/traceability/MRT-FEFO-OLD');
+    assert.equal(trace.status, 200);
+    assert.equal(trace.data.batch.batch_code, 'MRT-FEFO-OLD');
+    assert.ok(trace.data.upstream.raw_material_receipts.some((r) => r.lot_code === 'LOT-JAG-PASS-01'));
+    assert.ok(trace.data.downstream.affected_customers.some((c) => /Yosep Nabire/i.test(c.customer_name)));
+    assert.equal(trace.data.downstream.total_distributed_sak25, 3);
+
+    const md = await request('GET', '/api/traceability/MRT-FEFO-OLD/recall-report?format=md');
+    assert.equal(md.status, 200);
+    assert.match(String(md.data), /LAPORAN MOCK RECALL/);
+    assert.match(String(md.data), /MRT-FEFO-OLD/);
+    assert.match(String(md.data), /Yosep Nabire/);
+  });
+
+  // #40 — P1 (WO-13): Regulatory Tracker & 60-Day Expiry Alert in AUTO-04
+  it('P1 (WO-13): Regulatory compliance CRUD and AUTO-04 watchdog alert <=60 days before expiry', async () => {
+    const listRes = await request('GET', '/api/regulatory');
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.data.items.length >= 6);
+    assert.match(listRes.data.legal_folder_url, /1bWuh6ulOfLHYypM5q4OspdOtZpPTXn-0/);
+
+    const soonDate = new Date(Date.now() + 20 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const created = await request(
+      'POST',
+      '/api/regulatory',
+      {
+        reg_code: 'UJI_EXP_60D',
+        title: 'Izin Uji Kadaluarsa 20 Hari',
+        authority: 'Kementan',
+        status: 'Aktif',
+        expiry_date: soonDate,
+      },
+      theoToken
+    );
+    assert.equal(created.status, 201);
+
+    const runAuto4 = await request('POST', '/api/automations/qms_qc_pm_watchdog/run', {}, theoToken);
+    assert.equal(runAuto4.status, 200);
+    assert.ok(runAuto4.data.details.regulatory_expiring >= 1);
+  });
+
+  // #41 — P2 (WO-07): Preprocess Logs (Corn Drying Moisture >14% Alarm & EM4)
+  it('P2 (WO-07): POST /api/preprocess flags moisture >14% alarm and links into batch traceability', async () => {
+    const alarmRes = await request(
+      'POST',
+      '/api/preprocess',
+      {
+        log_date: '2026-12-10',
+        process_type: 'Pengeringan Jagung',
+        batch_code: 'MRT-FEFO-OLD',
+        material_code: 'JAGUNG',
+        wet_weight_kg: 220,
+        dry_weight_kg: 195,
+        moisture_start_pct: 22.0,
+        moisture_end_pct: 15.2,
+        duration_hours: 6,
+      },
+      pitToken
+    );
+    assert.equal(alarmRes.status, 201);
+    assert.equal(alarmRes.data.log.alarm_flag, 1);
+
+    const trace = await request('GET', '/api/traceability/MRT-FEFO-OLD');
+    assert.ok(trace.data.upstream.preprocess_logs.length >= 1);
+  });
+
+  // #42 — P2 (WO-10): Equipment Calibrations & Critical Spareparts Reorder Alert
+  it('P2 (WO-10): Calibrations & Critical Spareparts CRUD flag low-stock spareparts automatically', async () => {
+    const calRes = await request('GET', '/api/calibrations');
+    assert.equal(calRes.status, 200);
+    assert.ok(calRes.data.items.length >= 4);
+
+    const spRes = await request('GET', '/api/spareparts');
+    assert.equal(spRes.status, 200);
+    assert.ok(spRes.data.items.length >= 6);
+    assert.ok(spRes.data.low_stock_count >= 1);
+
+    const newSp = await request(
+      'POST',
+      '/api/spareparts',
+      {
+        part_code: 'PART-TEST-BRG',
+        part_name: 'Bearing Roller Uji',
+        machine_code: 'AGR-LET180B',
+        category: 'Bearing',
+        current_qty: 1,
+        min_stock_qty: 3,
+      },
+      theoToken
+    );
+    assert.equal(newSp.status, 201);
+    assert.equal(newSp.data.item.needs_reorder, true);
+    assert.equal(newSp.data.item.stock_status, 'Pesan Ulang');
+  });
+
+  // #43 — P2 (WO-10): Shift Safety LOTO Checklists & Vehicle ASF Biosecurity Logs
+  it('P2 (WO-10): Shift LOTO safety checklists & vehicle ASF biosecurity logs enforce auth and audit trail', async () => {
+    const loto = await request(
+      'POST',
+      '/api/safety-checklists',
+      {
+        check_date: '2026-12-10',
+        shift: 'Shift 1',
+        machine_code: 'AGR-LET180B',
+        loto_verified: true,
+        magnet_cleaned: true,
+        screen_intact: true,
+        apd_complete: true,
+        single_pellet_rule_ok: true,
+        emergency_stop_tested: true,
+      },
+      pitToken
+    );
+    assert.equal(loto.status, 201);
+    assert.equal(loto.data.item.overall_status, 'AMAN');
+
+    const bio = await request(
+      'POST',
+      '/api/biosecurity',
+      {
+        visit_date: '2026-12-10',
+        vehicle_plate: 'PA 8123 KM',
+        driver_name: 'Budi',
+        origin_location: 'Lagari',
+        purpose: 'Pengiriman Bahan Baku',
+        disinfectant_sprayed: true,
+        footbath_used: true,
+      },
+      pitToken
+    );
+    assert.equal(bio.status, 201);
+    assert.equal(bio.data.item.cleared_to_enter, 1);
+  });
+
+  // #44 — P2 (WO-16): Idempotent Offline Batch Sync & Emergency Stop Enforcement
+  it('P2 (WO-16): POST /api/sync/offline-batch deduplicates client_op_id and blocks production during Emergency Stop', async () => {
+    const opPayload = {
+      operations: [
+        {
+          client_op_id: 'flutter-op-unique-001',
+          type: 'production',
+          payload: {
+            prod_date: '2026-12-10',
+            batch_code: 'MRT-OFFLINE-001',
+            variant: 'Grower',
+            jagung_kg: 56.69,
+            dedak_kg: 14.71,
+            tepung_ikan_kg: 27,
+            mineral10_kg: 1,
+            pigmix_kg: 0.5,
+            lignobond_kg: 0.1,
+            output_sak25: 4,
+            moisture_dry_pct: 10.7,
+          },
+        },
+        {
+          client_op_id: 'flutter-rcpt-unique-001',
+          type: 'receipt',
+          payload: {
+            receipt_date: '2026-12-10',
+            material_code: 'BEKATUL',
+            weight_kg: 100,
+            qc_gate_status: 'LULUS',
+          },
+        },
+      ],
+    };
+
+    const first = await request('POST', '/api/sync/offline-batch', opPayload, theoToken);
+    assert.equal(first.status, 200);
+    assert.equal(first.data.applied, 2);
+    assert.equal(first.data.duplicate_skipped, 0);
+
+    // Resend exact same operations — must be idempotently skipped!
+    const second = await request('POST', '/api/sync/offline-batch', opPayload, theoToken);
+    assert.equal(second.status, 200);
+    assert.equal(second.data.applied, 0);
+    assert.equal(second.data.duplicate_skipped, 2);
+
+    // Activate Emergency Stop -> new offline production batch must be blocked
+    await request('POST', '/api/emergency-stop', { active: true, reason: 'Uji blokir offline sync' }, pakEngToken);
+    const blocked = await request(
+      'POST',
+      '/api/sync/offline-batch',
+      {
+        operations: [
+          {
+            client_op_id: 'flutter-op-blocked-002',
+            type: 'production',
+            payload: { prod_date: '2026-12-10', batch_code: 'MRT-BLOCKED', output_sak25: 2 },
+          },
+        ],
+      },
+      theoToken
+    );
+    assert.equal(blocked.status, 200);
+    assert.equal(blocked.data.errors, 1);
+    assert.match(blocked.data.results[0].error, /EMERGENCY STOP/i);
+
+    // Clear Emergency Stop
+    await request('POST', '/api/emergency-stop', { active: false }, pakEngToken);
   });
 });
 

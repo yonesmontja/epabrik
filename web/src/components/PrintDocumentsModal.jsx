@@ -119,6 +119,11 @@ export default function PrintDocumentsModal({ mode = 'invoice', record, onClose 
                     <tr>
                       <td style={{ border: '1px solid #bbb', padding: 8 }}>
                         <strong>Pakan Pelet MARTEN ({record.variant || 'Grower'})</strong>
+                        {record.batch_code && (
+                          <div className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: '#173b2d', marginTop: 2 }}>
+                            Kode Lot / Batch (FEFO): {record.batch_code}{record.lot_expiry_date ? ` · Exp: ${record.lot_expiry_date}` : ''}
+                          </div>
+                        )}
                         <div style={{ fontSize: 11.5, color: '#555' }}>{record.notes || 'Pelet pakan ternak produksi Wonorejo, Nabire — Kadar air lolos QC ≤ 12%'}</div>
                       </td>
                       <td className="mono" style={{ border: '1px solid #bbb', padding: 8, textAlign: 'right' }}>{record.sak_25kg || 0}</td>
@@ -169,12 +174,13 @@ export default function PrintDocumentsModal({ mode = 'invoice', record, onClose 
 
                 <div className="label-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12, fontSize: 12.5 }}>
                   <div className="label-cell" style={{ border: '1px solid #ccc', borderRadius: 8, padding: '9px 11px' }}>
-                    <div style={{ fontSize: 10.5, color: '#555' }}>KODE BATCH PRODUKSI</div>
+                    <div style={{ fontSize: 10.5, color: '#555' }}>KODE BATCH / LOT PRODUKSI</div>
                     <div className="mono" style={{ fontSize: 15, fontWeight: 800, color: '#173b2d' }}>{record.batch_code}</div>
                   </div>
                   <div className="label-cell" style={{ border: '1px solid #ccc', borderRadius: 8, padding: '9px 11px' }}>
-                    <div style={{ fontSize: 10.5, color: '#555' }}>BERAT BERSIH KEMASAN</div>
-                    <div className="mono" style={{ fontSize: 15, fontWeight: 800 }}>25 KG / 50 KG</div>
+                    <div style={{ fontSize: 10.5, color: '#555' }}>BERAT BERSIH &amp; NO. NPP KEMENTAN</div>
+                    <div className="mono" style={{ fontSize: 13.5, fontWeight: 800 }}>25 KG / 50 KG</div>
+                    <div className="mono" style={{ fontSize: 10.5, color: '#555' }}>NPP: {record.npp_number || 'Proses Registrasi Kementan'}</div>
                   </div>
                   <div className="label-cell" style={{ border: '1px solid #ccc', borderRadius: 8, padding: '9px 11px' }}>
                     <div style={{ fontSize: 10.5, color: '#555' }}>TANGGAL PRODUKSI</div>
@@ -187,15 +193,15 @@ export default function PrintDocumentsModal({ mode = 'invoice', record, onClose 
                 </div>
 
                 <div style={{ marginTop: 12, padding: 10, borderRadius: 8, background: '#f4f7f5', border: '1px solid #d2dfd7', fontSize: 12 }}>
-                  <div style={{ fontWeight: 800, marginBottom: 4 }}>Jaminan Mutu Nutrisi &amp; QC Kadar Air:</div>
+                  <div style={{ fontWeight: 800, marginBottom: 4 }}>Jaminan Mutu Proksimat (SNI) &amp; QC Kadar Air:</div>
                   <div className="mono">
-                    Protein Kasar (CP): <strong>{nutr.cp}</strong> · Energi (ME): <strong>{nutr.me}</strong> · Lysine: <strong>{nutr.lys}</strong>
+                    Protein Kasar (CP): <strong>{nutr.cp}</strong> · Energi (ME): <strong>{nutr.me}</strong> · Lysine: <strong>{nutr.lys}</strong> · Serat Kasar: <strong>≤ 8,0%</strong>
                   </div>
                   <div className="mono" style={{ marginTop: 3 }}>
-                    Kadar Air Kering: <strong>{record.moisture_dry_pct ?? '10.8'}%</strong> (Batas Aman ≤14%) · Status QC: <strong>{record.qc_status}</strong>
+                    Kadar Air Kering: <strong>{record.moisture_dry_pct ?? '10.8'}%</strong> (Maks 14%) · Fines: <strong>{record.fines_pct ?? '—'}%</strong> · Rilis QC: <strong>{record.qc_release_status || 'RELEASED'}</strong>
                   </div>
                   <div style={{ marginTop: 4, fontSize: 11, color: '#444' }}>
-                    Bahan: Jagung Kuning, Dedak Padi (Bekatul 92:8), Tepung Ikan, Mineral-10, Pigmix, Lignobond · Operator: {record.operator_name}. Simpan di tempat kering di atas palet.
+                    Bahan: Jagung Kuning, Dedak Padi (Bekatul 92:8), Tepung Ikan, Mineral-10, Pigmix, Lignobond · Operator: {record.operator_name}. Simpan di tempat kering di atas palet (FEFO).
                   </div>
                 </div>
               </div>

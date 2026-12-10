@@ -431,10 +431,20 @@ function evaluateProductionBatch(batch, formulaResult, config = {}) {
       ? Number(batch.weighed_kg)
       : null;
 
+  const nominalKg = round(outputSak25 * 25 + outputSak50 * 50, 2);
   const effectiveKg =
     weighedKg !== null
       ? round(weighedKg, 2)
-      : round(outputSak25 * 25 + outputSak50 * 50, 2);
+      : nominalKg;
+
+  let weightVarianceKg = 0;
+  let weightVariancePct = 0;
+  let weightVarianceWarning = false;
+  if (weighedKg !== null && nominalKg > 0) {
+    weightVarianceKg = round(weighedKg - nominalKg, 2);
+    weightVariancePct = round((Math.abs(weightVarianceKg) / nominalKg) * 100, 2);
+    weightVarianceWarning = weightVariancePct > 3.0;
+  }
 
   let yieldPct = null;
   let flag = '';
@@ -490,7 +500,11 @@ function evaluateProductionBatch(batch, formulaResult, config = {}) {
 
   return {
     total_input_kg: totalInput,
+    nominal_kg: nominalKg,
     effective_kg: effectiveKg,
+    weight_variance_kg: weightVarianceKg,
+    weight_variance_pct: weightVariancePct,
+    weight_variance_warning: weightVarianceWarning,
     yield_pct: yieldPct,
     flag,
     valid_batch: validBatch,

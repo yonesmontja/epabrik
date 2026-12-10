@@ -228,37 +228,66 @@ class PlnOutage {
 
 class PendingSyncOp {
   final String id;
+  final String clientOpId;
+  final String? opType; // 'production', 'receipt', 'preprocess', 'loto' for /api/sync/offline-batch
   final String method; // POST, PATCH, or DELETE
   final String path; // e.g. /api/production
   final Map<String, dynamic> payload;
   final String label;
   final String createdAt;
+  final int retryCount;
+  final String? lastError;
 
   const PendingSyncOp({
     required this.id,
+    String? clientOpId,
+    this.opType,
     required this.method,
     required this.path,
     required this.payload,
     required this.label,
     required this.createdAt,
-  });
+    this.retryCount = 0,
+    this.lastError,
+  }) : clientOpId = clientOpId ?? id;
+
+  PendingSyncOp copyWith({int? retryCount, String? lastError}) => PendingSyncOp(
+        id: id,
+        clientOpId: clientOpId,
+        opType: opType,
+        method: method,
+        path: path,
+        payload: payload,
+        label: label,
+        createdAt: createdAt,
+        retryCount: retryCount ?? this.retryCount,
+        lastError: lastError ?? this.lastError,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
+        'client_op_id': clientOpId,
+        if (opType != null) 'op_type': opType,
         'method': method,
         'path': path,
         'payload': payload,
         'label': label,
         'created_at': createdAt,
+        'retry_count': retryCount,
+        if (lastError != null) 'last_error': lastError,
       };
 
   factory PendingSyncOp.fromJson(Map<String, dynamic> j) => PendingSyncOp(
         id: j['id']?.toString() ?? '',
+        clientOpId: (j['client_op_id'] ?? j['id'])?.toString() ?? '',
+        opType: j['op_type']?.toString(),
         method: j['method']?.toString() ?? 'POST',
         path: j['path']?.toString() ?? '',
         payload: (j['payload'] as Map?)?.cast<String, dynamic>() ?? const {},
         label: j['label']?.toString() ?? 'Transaksi Offline',
         createdAt: j['created_at']?.toString() ?? '',
+        retryCount: (j['retry_count'] as num?)?.toInt() ?? 0,
+        lastError: j['last_error']?.toString(),
       );
 }
 
@@ -296,6 +325,28 @@ class MartenStore extends ChangeNotifier {
   List<Task4W1H> tasks = [];
   List<PlnOutage> outages = [];
   List<Map<String, String>> machineCatalog = [];
+  List<Map<String, dynamic>> preprocessLogs = [];
+  List<Map<String, dynamic>> lotoChecklists = [];
+  List<Map<String, dynamic>> tduSoakLogs = [];
+
+  static ({double nominalKg, double diffKg, double diffPct, bool warning}) evaluateWeightVariance({
+    required double outputSak25,
+    double outputSak50 = 0,
+    required double weighedKg,
+  }) {
+    final nominalKg = outputSak25 * 25.0 + outputSak50 * 50.0;
+    if (nominalKg <= 0 || weighedKg <= 0) {
+      return (nominalKg: nominalKg, diffKg: 0.0, diffPct: 0.0, warning: false);
+    }
+    final diffKg = (weighedKg - nominalKg).abs();
+    final diffPct = double.parse(((diffKg / nominalKg) * 100.0).toStringAsFixed(2));
+    return (
+      nominalKg: double.parse(nominalKg.toStringAsFixed(2)),
+      diffKg: double.parse(diffKg.toStringAsFixed(2)),
+      diffPct: diffPct,
+      warning: diffPct > 3.0,
+    );
+  }
 
   MartenStore() {
     _loadDefaultSeed();
@@ -513,12 +564,21 @@ class MartenStore extends ChangeNotifier {
     required String path,
     required Map<String, dynamic> payload,
     required String label,
+    String? opType,
+    String? clientOpId,
   }) {
+    final opId = clientOpId ?? 'mob-${DateTime.now().microsecondsSinceEpoch}-${pendingQueue.length}';
+    final enrichedPayload = <String, dynamic>{
+      ...payload,
+      if (opType != null) 'client_op_id': opId,
+    };
     final op = PendingSyncOp(
-      id: '${DateTime.now().microsecondsSinceEpoch}-${pendingQueue.length}',
+      id: opId,
+      clientOpId: opId,
+      opType: opType,
       method: method,
       path: path,
-      payload: payload,
+      payload: enrichedPayload,
       label: label,
       createdAt: DateTime.now().toIso8601String(),
     );
@@ -575,18 +635,85 @@ class MartenStore extends ChangeNotifier {
     await _ensureAuthenticated();
     final remaining = <PendingSyncOp>[];
     int sent = 0;
-    for (final op in pendingQueue) {
+
+    // 1. Batch-flush supported idempotent ops via POST /api/sync/offline-batch
+    final batchable = pendingQueue.where((op) => op.opType != null).toList();
+    final standalone = pendingQueue.where((op) => op.opType == null).toList();
+
+    if (batchable.isNotEmpty) {
+      bool batchHandled = false;
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$serverUrl/api/sync/offline-batch'),
+              headers: _authHeaders(),
+              body: jsonEncode({
+                'operations': batchable
+                    .map((op) => {
+                          'client_op_id': op.clientOpId,
+                          'type': op.opType,
+                          'payload': op.payload,
+                        })
+                    .toList(),
+              }),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          batchHandled = true;
+          final body = jsonDecode(res.body) as Map<String, dynamic>;
+          final results = (body['results'] as List? ?? const []).cast<Map<String, dynamic>>();
+          final resultByOpId = <String, Map<String, dynamic>>{
+            for (final r in results) (r['client_op_id'] ?? '').toString(): r,
+          };
+          for (final op in batchable) {
+            final r = resultByOpId[op.clientOpId];
+            final st = r?['status']?.toString() ?? '';
+            if (st == 'applied' || st == 'duplicate_skipped') {
+              sent++;
+            } else {
+              remaining.add(op.copyWith(
+                retryCount: op.retryCount + 1,
+                lastError: r?['error']?.toString() ?? 'Gagal sinkronisasi batch',
+              ));
+            }
+          }
+        }
+      } catch (_) {
+        batchHandled = false;
+      }
+
+      if (!batchHandled) {
+        // Fallback to single-op replay if batch endpoint unreachable
+        for (final op in batchable) {
+          try {
+            final ok = await _sendOpNow(op);
+            if (ok) {
+              sent++;
+            } else {
+              remaining.add(op.copyWith(retryCount: op.retryCount + 1, lastError: 'HTTP error'));
+            }
+          } catch (e) {
+            remaining.add(op.copyWith(retryCount: op.retryCount + 1, lastError: e.toString()));
+          }
+        }
+      }
+    }
+
+    // 2. Replay remaining single-op mutations
+    for (final op in standalone) {
       try {
         final ok = await _sendOpNow(op);
         if (ok) {
           sent++;
         } else {
-          remaining.add(op);
+          remaining.add(op.copyWith(retryCount: op.retryCount + 1, lastError: 'HTTP error'));
         }
-      } catch (_) {
-        remaining.add(op);
+      } catch (e) {
+        remaining.add(op.copyWith(retryCount: op.retryCount + 1, lastError: e.toString()));
       }
     }
+
     pendingQueue = remaining;
     await _persistQueue();
     notifyListeners();
@@ -598,15 +725,23 @@ class MartenStore extends ChangeNotifier {
     required String path,
     required Map<String, dynamic> payload,
     required String label,
+    String? opType,
   }) async {
+    final opId = 'mob-${DateTime.now().microsecondsSinceEpoch}-${pendingQueue.length}';
+    final enrichedPayload = <String, dynamic>{
+      ...payload,
+      if (opType != null) 'client_op_id': opId,
+    };
     if (isSynced) {
       try {
         await _ensureAuthenticated();
         final op = PendingSyncOp(
-          id: 'live',
+          id: opId,
+          clientOpId: opId,
+          opType: opType,
           method: method,
           path: path,
-          payload: payload,
+          payload: enrichedPayload,
           label: label,
           createdAt: DateTime.now().toIso8601String(),
         );
@@ -614,7 +749,14 @@ class MartenStore extends ChangeNotifier {
         if (ok) return;
       } catch (_) {}
     }
-    _enqueueOp(method: method, path: path, payload: payload, label: label);
+    _enqueueOp(
+      method: method,
+      path: path,
+      payload: enrichedPayload,
+      label: label,
+      opType: opType,
+      clientOpId: opId,
+    );
   }
 
   Future<String> triggerGoogleSheetsSyncViaServer() async {
@@ -821,6 +963,8 @@ class MartenStore extends ChangeNotifier {
     required double moistureDough,
     required double moistureDry,
     required String notes,
+    double? finesPct,
+    String qcReleaseStatus = 'RELEASED',
   }) async {
     if (emergencyStop) {
       return 'STOP PRODUKSI K3 sedang aktif! Cabut status darurat terlebih dahulu.';
@@ -877,10 +1021,18 @@ class MartenStore extends ChangeNotifier {
       return s;
     }).toList();
 
+    final payload = <String, dynamic>{
+      ...newBatch.toJson(),
+      'weighed_kg': weighedKg,
+      if (finesPct != null) 'fines_pct': finesPct,
+      'qc_release_status': qcReleaseStatus,
+    };
+
     await _sendOrQueue(
       method: 'POST',
       path: '/api/production',
-      payload: newBatch.toJson(),
+      opType: 'production',
+      payload: payload,
       label: 'Batch $code ($variant · ${effKg.toStringAsFixed(1)} kg)',
     );
 
@@ -892,24 +1044,144 @@ class MartenStore extends ChangeNotifier {
     required String materialCode,
     required double weightKg,
     required String supplier,
+    String qcGateStatus = 'LULUS',
+    double? moisturePct,
+    String lotCode = '',
+    String notes = '',
   }) async {
-    stocks = stocks.map((s) {
-      if (s.code == materialCode) {
-        return s.copyWith(currentKg: s.currentKg + weightKg);
-      }
-      return s;
-    }).toList();
+    final normalizedGate = qcGateStatus.toUpperCase();
+    // WO-06 Invariant: only LULUS increments active raw material stock
+    if (normalizedGate == 'LULUS') {
+      stocks = stocks.map((s) {
+        if (s.code == materialCode) {
+          return s.copyWith(currentKg: s.currentKg + weightKg);
+        }
+        return s;
+      }).toList();
+    }
+
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
     await _sendOrQueue(
       method: 'POST',
       path: '/api/inventory/receipts',
+      opType: 'receipt',
       payload: {
+        'receipt_date': dateStr,
         'material_code': materialCode,
         'weight_kg': weightKg,
         'supplier': supplier,
+        'qc_gate_status': normalizedGate,
+        if (moisturePct != null) 'moisture_pct': moisturePct,
+        if (lotCode.trim().isNotEmpty) 'lot_code': lotCode.trim(),
+        'notes': notes,
         'created_by': activeOperator,
       },
-      label: 'Stok Masuk $materialCode +${weightKg.toStringAsFixed(0)} kg',
+      label: 'Gate D1 ($normalizedGate) $materialCode ${weightKg.toStringAsFixed(0)} kg',
+    );
+    notifyListeners();
+  }
+
+  Future<void> addPreprocessLog({
+    required String processType,
+    required String materialCode,
+    required double wetWeightKg,
+    required double dryWeightKg,
+    double? moistureStartPct,
+    double? moistureEndPct,
+    String notes = '',
+  }) async {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final alarm = moistureEndPct != null && moistureEndPct > 14.0;
+    final entry = <String, dynamic>{
+      'log_date': dateStr,
+      'process_type': processType,
+      'material_code': materialCode,
+      'wet_weight_kg': wetWeightKg,
+      'dry_weight_kg': dryWeightKg,
+      if (moistureStartPct != null) 'moisture_start_pct': moistureStartPct,
+      if (moistureEndPct != null) 'moisture_end_pct': moistureEndPct,
+      'alarm_flag': alarm ? 1 : 0,
+      'operator_name': activeOperator,
+      'notes': notes,
+    };
+    preprocessLogs = [entry, ...preprocessLogs];
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/preprocess',
+      opType: 'preprocess',
+      payload: entry,
+      label: 'Pra-Olah $processType (${dryWeightKg.toStringAsFixed(0)} kg)',
+    );
+    notifyListeners();
+  }
+
+  Future<void> addLotoChecklist({
+    required String shift,
+    required String machineCode,
+    required bool lotoVerified,
+    required bool magnetCleaned,
+    required bool screenIntact,
+    required bool apdComplete,
+    required bool singlePelletRuleOk,
+    required bool emergencyStopTested,
+    String notes = '',
+  }) async {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final allSafe = lotoVerified &&
+        magnetCleaned &&
+        screenIntact &&
+        apdComplete &&
+        singlePelletRuleOk &&
+        emergencyStopTested;
+    final entry = <String, dynamic>{
+      'check_date': dateStr,
+      'shift': shift,
+      'machine_code': machineCode,
+      'loto_verified': lotoVerified,
+      'magnet_cleaned': magnetCleaned,
+      'screen_intact': screenIntact,
+      'apd_complete': apdComplete,
+      'single_pellet_rule_ok': singlePelletRuleOk,
+      'emergency_stop_tested': emergencyStopTested,
+      'overall_status': allSafe ? 'AMAN' : 'PERLU_TINDAKAN',
+      'checked_by': activeOperator,
+      'notes': notes,
+    };
+    lotoChecklists = [entry, ...lotoChecklists];
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/safety-checklists',
+      opType: 'loto',
+      payload: entry,
+      label: 'Checklist LOTO $shift ($machineCode · ${entry['overall_status']})',
+    );
+    notifyListeners();
+  }
+
+  Future<void> addTduSoakTest({
+    required String pelletType,
+    required double soakMinutes,
+    String notes = '',
+  }) async {
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final entry = <String, dynamic>{
+      'test_date': dateStr,
+      'pellet_type': pelletType,
+      'soak_minutes': soakMinutes,
+      'evaluator': activeOperator,
+      'notes': notes,
+    };
+    tduSoakLogs = [entry, ...tduSoakLogs];
+    await _sendOrQueue(
+      method: 'POST',
+      path: '/api/tdu-pellet/soak',
+      payload: entry,
+      label: 'TDU Rendam $pelletType (${soakMinutes.toStringAsFixed(1)} mnt)',
     );
     notifyListeners();
   }

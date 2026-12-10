@@ -11,10 +11,10 @@ const DEFAULT_AUTOMATION_JOBS = [
   {
     job_key: 'gdrive_knowledge_watcher',
     code: 'AUTO-01',
-    name: 'GDrive 23-Subfolder Knowledge Watcher & Version Auditor',
+    name: 'GDrive 16-Folder Knowledge Watcher & Version Auditor',
     description:
-      'Memindai seluruh 23 subfolder folder induk GDrive Proyek Marten (1.304+ dokumen), memperbarui indeks lokal, mendeteksi dokumen baru/revisi & version sprawl, lalu menyusun backlog pengembangan aplikasi otomatis.',
-    gdrive_sources: '01_Formulasi, 03_Pabrik_Pakan, 08_SDM_SOP, 22_Aplikasi, 23_Konsultasi (+18 subfolder lainnya)',
+      'Memindai seluruh 16 folder aktif GDrive Proyek Marten (1.300+ dokumen) sambil mengecualikan _Arsip & 99_Arsip_Non_ePabrik dari false positive version sprawl, lalu menyusun backlog pengembangan aplikasi otomatis.',
+    gdrive_sources: '01_Formulasi, 03_Pabrik_Pakan, 08_SDM_SOP, 22_Aplikasi, 23_Konsultasi (+11 folder aktif lainnya)',
     dev_impact:
       'Memastikan perubahan SOP, formulasi, roadmap ERP, dan riset internal di GDrive langsung terdeteksi sebagai sinyal pengembangan & update fitur ePabrik.',
     interval_minutes: 60,
@@ -162,7 +162,7 @@ async function runGdriveKnowledgeWatcher(db, { allowLive = false } = {}) {
         severity: 'Info',
         category: 'Pengembangan',
         title: `Pembaruan Dokumen Internal GDrive Terdeteksi (${scan.new_files} Baru, ${scan.updated_files} Diubah)`,
-        message: `Crawler 23 subfolder (${DEFAULT_GDRIVE_ROOT_FOLDER_ID}) memindai ${scan.total_scanned} item via ${scan.transport}. Contoh: ${sampleNames || 'Indeks diperbarui'}.`,
+        message: `Crawler 16 folder aktif (${DEFAULT_GDRIVE_ROOT_FOLDER_ID}) memindai ${scan.total_scanned} item via ${scan.transport}. Contoh: ${sampleNames || 'Indeks diperbarui'}.`,
         source_folder: 'Proyek Marten - Pakan Babi KPG',
         target_module: 'gdrive',
         action_payload: { new_files: scan.new_files, updated_files: scan.updated_files },
@@ -181,8 +181,8 @@ async function runGdriveKnowledgeWatcher(db, { allowLive = false } = {}) {
         fingerprint: `gdrive-sprawl-${sprawlCount}`,
         severity: 'Sedang',
         category: 'Tata Kelola Data',
-        title: `${sprawlCount} Kelompok File Multi-Versi Terdeteksi di 23 Subfolder GDrive`,
-        message: `Kelompok terbesar: "${topGroup.canonical_file?.name}" (${topGroup.total_versions} versi). Tetapkan file kanonik tunggal agar pengembangan & operasional tidak memakai versi usang.`,
+        title: `${sprawlCount} Kelompok File Multi-Versi Terdeteksi di 16 Folder Aktif GDrive`,
+        message: `Kelompok terbesar: "${topGroup.canonical_file?.name}" (${topGroup.total_versions} versi; file di _Arsip & 99_Arsip_Non_ePabrik sudah dikecualikan). Tetapkan file kanonik tunggal.`,
         source_folder: '01_Formulasi / 03_Pabrik_Pakan / 08_SDM_SOP',
         target_module: 'ai_wa',
         action_payload: { sprawl_groups: sprawlCount, top_canonical: topGroup.canonical_file?.name },
@@ -545,12 +545,99 @@ async function runQmsQcPmWatchdog(db) {
     }
   }
 
+  // 3. Audit Regulatory Compliance expiry <= 60 days (WO-13)
+  let regExpiring = 0;
+  const regRows = db.prepare('SELECT * FROM regulatory_compliance').all();
+  const todayMs = Date.now();
+  for (const reg of regRows) {
+    if (!reg.expiry_date) continue;
+    const expMs = Date.parse(`${reg.expiry_date}T00:00:00Z`);
+    if (Number.isNaN(expMs)) continue;
+    const daysLeft = Math.ceil((expMs - todayMs) / (24 * 60 * 60 * 1000));
+    if (daysLeft <= 60) {
+      regExpiring += 1;
+      const severity = daysLeft <= 0 ? 'Kritis' : daysLeft <= 30 ? 'Tinggi' : 'Sedang';
+      if (
+        upsertAutomationAlert(db, {
+          job_key: 'qms_qc_pm_watchdog',
+          fingerprint: `reg-expiry-${reg.reg_code}-${reg.expiry_date}`,
+          severity,
+          category: 'Regulasi & Legalitas',
+          title:
+            daysLeft <= 0
+              ? `Izin ${reg.reg_code} Telah Kadaluarsa (${reg.expiry_date})`
+              : `Izin ${reg.reg_code} Akan Berakhir dalam ${daysLeft} Hari (${reg.expiry_date})`,
+          message: `${reg.title} (${reg.authority}) berstatus "${reg.status}" dengan batas ${reg.expiry_date}. Perbarui dokumen di folder 08_SDM_SOP/Izin_dan_Legalitas.`,
+          source_folder: '08_SDM_SOP/Izin_dan_Legalitas',
+          target_module: 'kerangka',
+          action_payload: { reg_code: reg.reg_code, days_left: daysLeft, expiry_date: reg.expiry_date },
+        })
+      ) {
+        alertsCreated += 1;
+      }
+    }
+  }
+
+  // 4. Audit FEFO Finished Goods Lots expiring <= 14 days & HOLD batches
+  let fefoExpiring = 0;
+  const lotRows = db
+    .prepare("SELECT * FROM finished_goods_lots WHERE remaining_sak25 > 0 ORDER BY expiry_date ASC")
+    .all();
+  for (const lot of lotRows) {
+    if (lot.qc_release_status === 'HOLD') {
+      if (
+        upsertAutomationAlert(db, {
+          job_key: 'qms_qc_pm_watchdog',
+          fingerprint: `lot-hold-${lot.batch_code}`,
+          severity: 'Tinggi',
+          category: 'QC Hold & Rilis',
+          title: `Batch ${lot.batch_code} Berstatus HOLD (${lot.remaining_sak25} sak @25kg)`,
+          message: `Batch ${lot.batch_code} (${lot.variant}) ditahan di karantina dan terkunci dari penjualan. Segera tentukan disposisi (RELEASED / REWORK / REJECTED).`,
+          source_folder: '08_SDM_SOP',
+          target_module: 'produksi',
+          action_payload: { batch_code: lot.batch_code, status: 'HOLD' },
+        })
+      ) {
+        alertsCreated += 1;
+      }
+      continue;
+    }
+    const expMs = Date.parse(`${lot.expiry_date}T00:00:00Z`);
+    if (!Number.isNaN(expMs)) {
+      const daysLeft = Math.ceil((expMs - todayMs) / (24 * 60 * 60 * 1000));
+      if (daysLeft <= 14) {
+        fefoExpiring += 1;
+        if (
+          upsertAutomationAlert(db, {
+            job_key: 'qms_qc_pm_watchdog',
+            fingerprint: `lot-fefo-${lot.batch_code}`,
+            severity: daysLeft <= 0 ? 'Kritis' : 'Sedang',
+            category: 'FEFO Gudang Jadi',
+            title: `Lot FEFO ${lot.batch_code} Tersisa ${daysLeft} Hari Kadaluarsa (${lot.remaining_sak25} sak)`,
+            message: `Prioritaskan distribusi FEFO untuk ${lot.batch_code} (${lot.variant}, exp ${lot.expiry_date}).`,
+            source_folder: '03_Pabrik_Pakan',
+            target_module: 'stok',
+            action_payload: { batch_code: lot.batch_code, days_left: daysLeft },
+          })
+        ) {
+          alertsCreated += 1;
+        }
+      }
+    }
+  }
+
   return {
-    items_scanned: recentBatches.length + pmRows.length,
+    items_scanned: recentBatches.length + pmRows.length + regRows.length + lotRows.length,
     actions_taken: actionsTaken,
     alerts_created: alertsCreated,
-    summary: `Audit ${recentBatches.length} batch terakhir & ${pmRows.length} jadwal PM: ${anomaliesFound} anomali QC, ${overduePm} mesin mendekati/lewat servis, ${actionsTaken} aksi otomatis (NCR/PM).`,
-    details: { batches_checked: recentBatches.length, anomalies_found: anomaliesFound, overdue_pm: overduePm },
+    summary: `Audit ${recentBatches.length} batch, ${pmRows.length} PM, ${regRows.length} izin regulasi & ${lotRows.length} lot FEFO: ${anomaliesFound} anomali QC, ${overduePm} PM jatuh tempo, ${regExpiring} izin <=60 hr, ${fefoExpiring} lot FEFO <=14 hr.`,
+    details: {
+      batches_checked: recentBatches.length,
+      anomalies_found: anomaliesFound,
+      overdue_pm: overduePm,
+      regulatory_expiring: regExpiring,
+      fefo_expiring: fefoExpiring,
+    },
   };
 }
 

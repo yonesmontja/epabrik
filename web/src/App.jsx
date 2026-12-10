@@ -50,17 +50,17 @@ import ThemeWidget, {
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
-  { id: 'kerangka', label: 'Kerangka Bisnis & QMS', subtitle: '23 Folder GDrive, Bisnis 2027, Supply Chain, PoC & SOP v1.4', icon: FolderTree, group: 'Operasional Utama' },
+  { id: 'kerangka', label: 'Kerangka Bisnis & QMS', subtitle: '16 Folder Aktif GDrive, Bisnis 2027, Supply Chain, PoC, TDU & SOP v1.4', icon: FolderTree, group: 'Operasional Utama' },
   { id: 'automations', label: 'Otomasi Belakang Layar', subtitle: '5 Background Automations dari Subfolder Internal GDrive', icon: Bot, group: 'Operasional Utama' },
   { id: 'ai_wa', label: 'AI Hub (WA, Media & GDrive)', subtitle: 'WA Dinamis, Galeri Media & Analisis Folder GDrive', icon: Sparkles, group: 'Operasional Utama' },
   { id: 'formulasi', label: 'Formulasi & Mixing', subtitle: 'Solver ME v9.1 & SOP Air Panas', icon: FlaskConical, group: 'Operasional Utama' },
-  { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield & Kadar Air', icon: Factory, group: 'Operasional Utama' },
-  { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Stok, Cakupan Hari & Simulasi', icon: Boxes, group: 'Operasional Utama' },
-  { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
-  { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, PM Mesin, Katalog & SOP', icon: Wrench, group: 'Komersial & Tata Kelola' },
+  { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield, Pra-Olah & Traceability', icon: Factory, group: 'Operasional Utama' },
+  { id: 'stok', label: 'Gudang & Bahan Baku', subtitle: 'Gate D1 QC, Stok, FEFO & Simulasi', icon: Boxes, group: 'Operasional Utama' },
+  { id: 'penjualan', label: 'Penjualan, Kas & PR', subtitle: 'Buku Kas, Lot FEFO, Pelanggan & FORM_PR', icon: Wallet, group: 'Komersial & Tata Kelola' },
+  { id: 'mesin', label: 'Mesin, Katalog & K3', subtitle: 'PLN 7.7/23 kVA, Kalibrasi, Sparepart, LOTO & ASF', icon: Wrench, group: 'Komersial & Tata Kelola' },
   { id: 'sdm', label: 'Pemberdayaan SDM & TDU', subtitle: 'Staf (CRUD), Pemetaan Peran, Kalender, Gantt, Log Book & TDU', icon: Users, group: 'Komersial & Tata Kelola' },
   { id: 'tugas', label: 'Serah Terima 4W1H', subtitle: 'Tugas 4W1H, Audit Trail & Kontak', icon: ClipboardList, group: 'Komersial & Tata Kelola' },
-  { id: 'gdrive', label: 'Konektor GDrive (23 Folder)', subtitle: 'Proyek Marten (1.304 File) & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
+  { id: 'gdrive', label: 'Konektor GDrive (16 Folder)', subtitle: 'Proyek Marten (16 Folder Aktif + Arsip) & Sync 2-Arah Sheets', icon: Cloud, group: 'Komersial & Tata Kelola' },
   { id: 'stes', label: 'Dokumen STES', subtitle: 'Blueprint Disertasi SE & Useful Knowledge (Joel Mokyr)', icon: BookOpen, group: 'Riset & Dokumen STES' },
 ];
 
@@ -362,7 +362,7 @@ export default function App() {
             />
           )}
           {activePage === 'kerangka' && (
-            <KerangkaBisnisPage onNavigate={handleNavigate} onNotify={notify} />
+            <KerangkaBisnisPage user={auth.user} onNavigate={handleNavigate} onNotify={notify} />
           )}
           {activePage === 'automations' && (
             <AutomationsPage onNavigate={handleNavigate} onNotify={notify} />
