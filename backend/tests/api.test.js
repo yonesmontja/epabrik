@@ -913,7 +913,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       assert.ok(f.gdrive_url.startsWith('https://drive.google.com/'));
     }
 
-    const dl = await fetch(`${baseUrl}/api/docs/spesifikasi-awal/Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.xlsx`);
+    const dl = await fetch(`${baseUrl}/api/docs/spesifikasi-awal/Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx`);
     assert.equal(dl.status, 200);
     const buf = await dl.arrayBuffer();
     assert.ok(buf.byteLength > 20000);

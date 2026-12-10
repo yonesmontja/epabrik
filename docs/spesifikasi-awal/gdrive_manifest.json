@@ -2,43 +2,44 @@
   "folder_id": "1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R",
   "folder_name": "03_Pabrik_Pakan",
   "folder_url": "https://drive.google.com/drive/folders/1JbNJhKEt2zoOyHwqYkkXvLSeMrFzis0R",
-  "uploaded_at": "2026-12-10T07:46:42.336676Z",
+  "version": "1.1",
+  "uploaded_at": "2026-12-10T13:22:21.706016Z",
   "files": [
     {
-      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.xlsx",
+      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx",
       "format": "XLSX",
       "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "description": "Workbook Master 7 Sheet berformula + Matriks 190 Checklist v4 + Formula Ilmiah Dashboard & Backlog SE",
-      "size_bytes": 75306,
-      "gdrive_file_id": "1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy",
-      "gdrive_url": "https://drive.google.com/file/d/1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy/view"
+      "description": "Workbook Master 7 Sheet berformula (v1.1) + Matriks 190 Checklist v4 + Formula Ilmiah Dashboard & Backlog SE",
+      "size_bytes": 82346,
+      "gdrive_file_id": "1qf4JTzK9hz1lGvWWng1UMUsrWffraB25",
+      "gdrive_url": "https://drive.google.com/file/d/1qf4JTzK9hz1lGvWWng1UMUsrWffraB25/view"
     },
     {
-      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.pdf",
+      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.pdf",
       "format": "PDF",
       "mime_type": "application/pdf",
-      "description": "Dokumen Teknis A4 Eksekutif siap cetak dengan FBD tertanam, Formula Ilmiah Dashboard & Lembar Sign-Off",
-      "size_bytes": 864981,
-      "gdrive_file_id": "10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t",
-      "gdrive_url": "https://drive.google.com/file/d/10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t/view"
+      "description": "Dokumen Teknis A4 Eksekutif (v1.1) siap cetak dengan FBD tertanam, Formula Ilmiah Dashboard & Sign-Off Dion–Dimi–Pak Marten",
+      "size_bytes": 864745,
+      "gdrive_file_id": "1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9",
+      "gdrive_url": "https://drive.google.com/file/d/1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9/view"
     },
     {
-      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.docx",
+      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.docx",
       "format": "DOCX",
       "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      "description": "Dokumen Microsoft Word resmi siap sunting & tanda tangan manajemen dengan diagram FBD tertanam",
-      "size_bytes": 261928,
-      "gdrive_file_id": "1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl",
-      "gdrive_url": "https://drive.google.com/file/d/1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl/view"
+      "description": "Dokumen Microsoft Word resmi (v1.1) tersinkron dengan revisi user, Formula Ilmiah Dashboard & diagram FBD tertanam",
+      "size_bytes": 262040,
+      "gdrive_file_id": "1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5",
+      "gdrive_url": "https://drive.google.com/file/d/1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5/view"
     },
     {
-      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.md",
+      "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.md",
       "format": "MD",
       "mime_type": "text/markdown",
-      "description": "Dokumentasi Teknis Markdown version-controlled lengkap dengan diagram Mermaid, URS/ARS & Formula Ilmiah",
-      "size_bytes": 67553,
-      "gdrive_file_id": "1ihwcn86aYcqKUWaUujqSagvllOuRvqR8",
-      "gdrive_url": "https://drive.google.com/file/d/1ihwcn86aYcqKUWaUujqSagvllOuRvqR8/view"
+      "description": "Dokumentasi Teknis Markdown (v1.1) version-controlled lengkap dengan diagram Mermaid, URS/ARS & Formula Ilmiah",
+      "size_bytes": 67743,
+      "gdrive_file_id": "1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q",
+      "gdrive_url": "https://drive.google.com/file/d/1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q/view"
     }
   ]
 }

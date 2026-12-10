@@ -1178,43 +1178,46 @@ function ensureNewTablesPopulated(db) {
     }
   }
 
-  // Ensure the 4 synced technical specification deliverables appear under 03_Pabrik_Pakan in gdrive_files
+  // Ensure the 4 synced v1.1 technical specification deliverables appear under 03_Pabrik_Pakan in gdrive_files
+  db.prepare(
+    "DELETE FROM gdrive_files WHERE category = 'Dokumen Teknis URS/ARS'"
+  ).run();
   const techSpecDriveFiles = [
     [
-      '1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy',
-      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.xlsx',
+      '1qf4JTzK9hz1lGvWWng1UMUsrWffraB25',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      75306,
-      'https://drive.google.com/file/d/1YhemTL-Hj5cD-wqBvBFn5vPtIfalC1sy/view',
+      82346,
+      'https://drive.google.com/file/d/1qf4JTzK9hz1lGvWWng1UMUsrWffraB25/view',
       '03_Pabrik_Pakan',
-      '2026-12-10T07:46:40Z',
+      '2026-12-10T13:22:20Z',
     ],
     [
-      '10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t',
-      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.pdf',
+      '1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.pdf',
       'application/pdf',
-      864981,
-      'https://drive.google.com/file/d/10aS_m4D3bBg_-ysSWn0rPi_1H2RuXo5t/view',
+      864745,
+      'https://drive.google.com/file/d/1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9/view',
       '03_Pabrik_Pakan',
-      '2026-12-10T07:46:42Z',
+      '2026-12-10T13:22:22Z',
     ],
     [
-      '1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl',
-      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.docx',
+      '1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.docx',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      261928,
-      'https://drive.google.com/file/d/1R7B-IVkJvVqaSn-CPDtg32WDT4dQotfl/view',
+      262040,
+      'https://drive.google.com/file/d/1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5/view',
       '03_Pabrik_Pakan',
-      '2026-12-10T07:46:44Z',
+      '2026-12-10T13:22:24Z',
     ],
     [
-      '1ihwcn86aYcqKUWaUujqSagvllOuRvqR8',
-      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.0.md',
+      '1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q',
+      'Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.md',
       'text/markdown',
-      67034,
-      'https://drive.google.com/file/d/1ihwcn86aYcqKUWaUujqSagvllOuRvqR8/view',
+      67743,
+      'https://drive.google.com/file/d/1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q/view',
       '03_Pabrik_Pakan',
-      '2026-12-10T07:46:46Z',
+      '2026-12-10T13:22:26Z',
     ],
   ];
   const upsertSpecFile = db.prepare(`
