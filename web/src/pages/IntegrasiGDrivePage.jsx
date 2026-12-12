@@ -157,7 +157,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
     setRefreshingRoot(true);
     try {
       const res = await apiRequest('/integrations/gdrive/refresh-root', { method: 'POST', body: { allow_live: true } });
-      onNotify?.(`Scan 23 subfolder selesai: ${res.total_scanned} item terindeks (${res.new_files} baru, ${res.updated_files} diperbarui) via ${res.transport}`);
+      onNotify?.(`Scan 16 folder aktif (+ arsip) selesai: ${res.total_scanned} item terindeks (${res.new_files} baru, ${res.updated_files} diperbarui) via ${res.transport}`);
       loadStatus();
     } catch (err) {
       onNotify?.(err.message, true);
@@ -372,7 +372,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
         <div className="card">
           <div className="card-header">
             <div>
-              <h3 className="card-title">Daftar File Proyek Marten - Pakan Babi KPG (23 Subfolder)</h3>
+              <h3 className="card-title">Daftar File Proyek Marten - Pakan Babi KPG (16 Folder Aktif + Arsip)</h3>
               <p className="card-desc">Menampilkan {displayedFiles.length} dari {filteredFiles.length} file cocok. Filter per subfolder atau cari nama dokumen.</p>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -391,7 +391,7 @@ export default function IntegrasiGDrivePage({ onNotify, onOpenAiAnalyze }) {
                 style={{ padding: '7px 10px', border: '1px solid var(--border-strong)', borderRadius: 8, fontSize: 13 }}
               >
                 {subfolders.map((sf) => (
-                  <option key={sf} value={sf}>{sf === 'ALL' ? 'Semua 23 Subfolder' : sf}</option>
+                  <option key={sf} value={sf}>{sf === 'ALL' ? 'Semua Folder Aktif (+ Arsip)' : sf}</option>
                 ))}
               </select>
               <select

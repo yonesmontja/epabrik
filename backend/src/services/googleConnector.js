@@ -788,7 +788,7 @@ async function getConnectorStatus(db) {
     },
     root_folder: {
       id: rootFolderId,
-      name: 'Proyek Marten - Pakan Babi KPG (23 Subfolder Induk)',
+      name: 'Proyek Marten - Pakan Babi KPG (16 Folder Aktif + Arsip)',
       url: `https://drive.google.com/drive/folders/${rootFolderId}?usp=sharing`,
       subfolder_count: subfolderSummary.length,
       file_count: files.length,

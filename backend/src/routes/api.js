@@ -3504,11 +3504,85 @@ function createApiRouter() {
   });
 
   // ---------------------------------------------------------------------------
-  // BACKGROUND AUTOMATIONS ENGINE (5 Automations dari Subfolder Internal GDrive)
+  // BACKGROUND AUTOMATIONS ENGINE (Dinamis — AUTO-01 s.d. AUTO-N)
   // ---------------------------------------------------------------------------
   router.get('/automations', (_req, res) => {
     const db = getDb();
     res.json(getAutomationsDashboard(db));
+  });
+
+  router.post('/automations', requireAuth, (req, res) => {
+    const db = getDb();
+    ensureAutomationJobsSeeded(db);
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Nama otomasi wajib diisi.' });
+
+    const rawSlug = String(b.job_key || name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 40);
+    let jobKey = rawSlug || `custom_auto_${Date.now()}`;
+    let suffix = 2;
+    while (db.prepare('SELECT job_key FROM automation_jobs WHERE job_key = ?').get(jobKey)) {
+      jobKey = `${rawSlug}_${suffix++}`;
+    }
+
+    const totalExisting = db.prepare('SELECT COUNT(*) AS cnt FROM automation_jobs').get().cnt;
+    const code = String(b.code || `AUTO-${String(totalExisting + 1).padStart(2, '0')}`).trim().toUpperCase();
+    const interval = Math.max(5, Math.min(10080, Number(b.interval_minutes || 120)));
+    const nextRun = new Date(Date.now() + interval * 60 * 1000).toISOString();
+
+    db.prepare(`
+      INSERT INTO automation_jobs (
+        job_key, code, name, description, gdrive_sources, dev_impact,
+        interval_minutes, enabled, status, next_run_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'Siap', ?)
+    `).run(
+      jobKey,
+      code,
+      name,
+      String(b.description || 'Otomasi terjadwal kustom ePabrik MARTEN.').trim(),
+      String(b.gdrive_sources || 'Database ePabrik & GDrive 16 Folder Aktif').trim(),
+      String(b.dev_impact || 'Memantau operasional pabrik dan memberi sinyal otomatis di belakang layar.').trim(),
+      interval,
+      nextRun
+    );
+    const created = db.prepare('SELECT * FROM automation_jobs WHERE job_key = ?').get(jobKey);
+    recordAudit(db, req, {
+      action: 'CREATE_AUTOMATION',
+      entity: 'automation_jobs',
+      entity_id: jobKey,
+      details: `Menambahkan otomasi baru ${code}: ${name} (interval ${interval} menit).`,
+    });
+    res.status(201).json({ job: created });
+  });
+
+  router.delete('/automations/:jobKey', requireAuth, (req, res) => {
+    const db = getDb();
+    const jobKey = String(req.params.jobKey || '').trim();
+    const builtInKeys = new Set([
+      'gdrive_knowledge_watcher',
+      'sheets_drift_sync',
+      'smart_reorder_guard',
+      'qms_qc_pm_watchdog',
+      'sdm_stes_intelligence_pulse',
+      'doc_biweekly_sync',
+    ]);
+    if (builtInKeys.has(jobKey)) {
+      return res.status(400).json({ error: 'Otomasi inti bawaan tidak dapat dihapus (gunakan tombol Jeda jika ingin menonaktifkan).' });
+    }
+    const existing = db.prepare('SELECT * FROM automation_jobs WHERE job_key = ?').get(jobKey);
+    if (!existing) return res.status(404).json({ error: `Automation '${jobKey}' tidak ditemukan.` });
+    db.prepare('DELETE FROM automation_jobs WHERE job_key = ?').run(jobKey);
+    recordAudit(db, req, {
+      action: 'DELETE_AUTOMATION',
+      entity: 'automation_jobs',
+      entity_id: jobKey,
+      details: `Menghapus otomasi kustom ${existing.code}: ${existing.name}.`,
+    });
+    res.json({ deleted: true, job_key: jobKey });
   });
 
   router.patch('/automations/:jobKey', requireAuth, (req, res) => {
@@ -3519,7 +3593,7 @@ function createApiRouter() {
     if (!existing) return res.status(404).json({ error: `Automation '${jobKey}' tidak ditemukan.` });
     const b = req.body || {};
     const enabled = b.enabled !== undefined ? (b.enabled ? 1 : 0) : existing.enabled;
-    const interval = Math.max(5, Math.min(1440, Number(b.interval_minutes ?? existing.interval_minutes)));
+    const interval = Math.max(5, Math.min(10080, Number(b.interval_minutes ?? existing.interval_minutes)));
     const nextRun = new Date(Date.now() + interval * 60 * 1000).toISOString();
     db.prepare(`
       UPDATE automation_jobs

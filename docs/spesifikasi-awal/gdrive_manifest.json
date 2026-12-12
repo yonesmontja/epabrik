@@ -10,10 +10,10 @@
       "format": "XLSX",
       "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "description": "Workbook Master 7 Sheet berformula (v1.1) + Matriks 190 Checklist v4 + Formula Ilmiah Dashboard & Backlog SE",
-      "size_bytes": 83609,
+      "size_bytes": 83610,
       "gdrive_file_id": "1qf4JTzK9hz1lGvWWng1UMUsrWffraB25",
       "gdrive_url": "https://drive.google.com/file/d/1qf4JTzK9hz1lGvWWng1UMUsrWffraB25/view",
-      "last_synced_at": "2026-12-12T01:03:30.289Z"
+      "last_synced_at": "2026-12-12T09:55:23.803Z"
     },
     {
       "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.pdf",
@@ -23,17 +23,17 @@
       "size_bytes": 864745,
       "gdrive_file_id": "1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9",
       "gdrive_url": "https://drive.google.com/file/d/1pBdE0VN71msM_mgxj86GvWI4QB0z8rz9/view",
-      "last_synced_at": "2026-12-12T01:03:30.289Z"
+      "last_synced_at": "2026-12-12T09:55:23.803Z"
     },
     {
       "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.docx",
       "format": "DOCX",
       "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       "description": "Dokumen Microsoft Word resmi (v1.1) tersinkron dengan revisi user, Formula Ilmiah Dashboard & diagram FBD tertanam",
-      "size_bytes": 262253,
+      "size_bytes": 262252,
       "gdrive_file_id": "1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5",
       "gdrive_url": "https://drive.google.com/file/d/1QfdB4BxExPQDvOKcsTtHRB_EvyC9Hju5/view",
-      "last_synced_at": "2026-12-12T01:03:30.289Z"
+      "last_synced_at": "2026-12-12T09:55:23.803Z"
     },
     {
       "filename": "Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.md",
@@ -43,16 +43,16 @@
       "size_bytes": 69048,
       "gdrive_file_id": "1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q",
       "gdrive_url": "https://drive.google.com/file/d/1yHU3B0_5-nFfH8h-ruwlMxNMMM0pVQ3q/view",
-      "last_synced_at": "2026-12-12T01:03:30.289Z"
+      "last_synced_at": "2026-12-12T09:55:23.803Z"
     }
   ],
-  "last_synced_at": "2026-12-12T01:03:30.289Z",
-  "next_scheduled_sync_at": "2026-12-15T13:03:30.289Z",
+  "last_synced_at": "2026-12-12T09:55:23.803Z",
+  "next_scheduled_sync_at": "2026-12-15T21:55:23.803Z",
   "sync_schedule": "Minimal 2x seminggu (setiap 84 jam / 3,5 hari via AUTO-06)",
-  "sync_count": 11,
-  "last_trigger_source": "manual_ui",
-  "last_synced_by": "Dion",
-  "git_commit": "0bc6d54",
+  "sync_count": 15,
+  "last_trigger_source": "dynamic_automations_sync",
+  "last_synced_by": "Antigravity",
+  "git_commit": "edd11c2",
   "sqlite_table_count": 51,
   "python_binary_sync": true
 }

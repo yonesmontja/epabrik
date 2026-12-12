@@ -1630,6 +1630,42 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(delFb.status, 200);
     assert.equal(delFb.data.deleted, true);
   });
+
+  // #48 — Dynamic Automations Count & Custom Automation CRUD (AUTO-07+)
+  it('Supports adding/running/deleting custom automations and dynamically propagates total count across /automations & /framework', async () => {
+    const createAuto = await request(
+      'POST',
+      '/api/automations',
+      {
+        name: 'Pantau Harga Jagung Lokal Nabire Mingguan',
+        description: 'Mengecek perubahan harga beli jagung lokal setiap minggu.',
+        gdrive_sources: '04_Supply_Chain',
+        dev_impact: 'Menjaga stabilitas HPP formulasi pakan lokal.',
+        interval_minutes: 10080,
+      },
+      theoToken
+    );
+    assert.equal(createAuto.status, 201);
+    const jobKey = createAuto.data.job.job_key;
+    assert.equal(createAuto.data.job.code, 'AUTO-07');
+
+    const autoDash = await request('GET', '/api/automations');
+    assert.equal(autoDash.data.summary.total_jobs, 7);
+
+    const fw = await request('GET', '/api/framework');
+    assert.equal(fw.data.executive_summary.total_automations, 7);
+
+    const runCustom = await request('POST', `/api/automations/${jobKey}/run`, {}, theoToken);
+    assert.equal(runCustom.status, 200);
+    assert.equal(runCustom.data.ok, true);
+
+    const delCustom = await request('DELETE', `/api/automations/${jobKey}`, null, theoToken);
+    assert.equal(delCustom.status, 200);
+    assert.equal(delCustom.data.deleted, true);
+
+    const autoAfter = await request('GET', '/api/automations');
+    assert.equal(autoAfter.data.summary.total_jobs, 6);
+  });
 });
 
 

@@ -1,7 +1,7 @@
 # DOKUMEN AI-HANDOFF & KERANGKA DISERTASI S3 (LIVING MONOGRAPH)
 ## Transformasi Agroindustri Pakan Ternak Berbasis Aset Lokal dan Budaya Papua di Wilayah 3T: Integrasi Paradigma ASSET (Alam–Manusia–Budaya) + STES = Abad21 melalui Rekayasa Sistem Sosio-Teknis AI-Augmented (Studi Kasus Pabrik Pakan MARTEN, Nabire, Papua Tengah)
 
-> **Versi Sinkronisasi Live:** `v2.0.10` | **Git Commit:** `0bc6d54` | **Diperbarui:** `2026-12-12T01:03:28.459Z`
+> **Versi Sinkronisasi Live:** `v2.0.10` | **Git Commit:** `edd11c2` | **Diperbarui:** `2026-12-12T09:55:22.395Z`
 > **Jadwal Auto-Sync:** Minimal 2× seminggu (otomatis setiap 84 jam / 3,5 hari via AUTO-06 + tombol sync instan)
 > **Tujuan File Ini:** File Markdown ini dirancang sebagai **Single Portable Research Package** untuk dilemparkan/diunggah ke platform AI lain (**Claude.ai, Claude Code, Perplexity, DeepSeek, ChatGPT**) guna pendalaman literatur, kritik metodologis, penajaman hipotesis, dan penulisan bab disertasi — lalu hasilnya diumpan balik kembali ke aplikasi **ePabrik MARTEN** (Tab *Dokumen STES → Disertasi S3*).
 

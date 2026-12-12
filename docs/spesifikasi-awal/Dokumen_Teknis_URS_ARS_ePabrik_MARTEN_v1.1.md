@@ -409,7 +409,7 @@ Berikut adalah daftar paket pekerjaan (*Work Orders*) terstruktur dari User/Prod
 <!-- LIVE_AUTO_SYNC_START -->
 ## Lampiran Sinkronisasi Otomatis Terkini (Live Snapshot ePabrik)
 
-> **Diperbarui Otomatis:** `2026-12-12T01:03:28.459Z` | **Git Commit:** `0bc6d54` | **Versi Living STES:** `v2.0.10`
+> **Diperbarui Otomatis:** `2026-12-12T09:55:22.395Z` | **Git Commit:** `edd11c2` | **Versi Living STES:** `v2.0.10`
 > **Jadwal Auto-Sync:** Minimal 2× seminggu (setiap 84 jam / 3,5 hari via `AUTO-06`) atau kapan saja via tombol **Sinkron & Update Dokumen**.
 
 | Komponen Sistem | Kondisi Terkini (Live) |

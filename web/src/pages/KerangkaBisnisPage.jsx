@@ -195,12 +195,13 @@ export default function KerangkaBisnisPage({ user, onNotify, onNavigate }) {
   if (loading && !data) {
     return (
       <div className="card">
-        <div className="card-title">Memuat Kerangka Sistem Bisnis MARTEN (23 Subfolder GDrive)...</div>
+        <div className="card-title">Memuat Kerangka Sistem Bisnis MARTEN (16 Folder Aktif GDrive + Arsip)...</div>
       </div>
     );
   }
 
   const summary = data?.executive_summary || {};
+  const totalAutomations = summary.total_automations ?? 6;
   const sops = (data?.qms?.sops || []).filter((s) => {
     const matchGrp = sopGroup === 'ALL' || s.group_code === sopGroup;
     const q = sopSearch.trim().toLowerCase();
@@ -221,7 +222,7 @@ export default function KerangkaBisnisPage({ user, onNotify, onNavigate }) {
             <span className="kpi-label">Ekosistem GDrive Induk</span>
             <FolderTree size={18} />
           </div>
-          <div className="kpi-value">{summary.total_subfolders || 23} Folder</div>
+          <div className="kpi-value">{summary.total_subfolders || 17} Folder</div>
           <div className="kpi-meta">{(summary.total_indexed_files || 0).toLocaleString('id-ID')} dokumen terindeks penuh</div>
         </div>
         <div className="kpi-card">
@@ -281,12 +282,12 @@ export default function KerangkaBisnisPage({ user, onNotify, onNavigate }) {
                   <a href={data?.root_gdrive?.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>
                     Proyek Marten - Pakan Babi KPG <ExternalLink size={12} style={{ display: 'inline' }} />
                   </a>{' '}
-                  telah dipetakan ke modul ePabrik dan dipantau otomatis oleh 5 Background Automations.
+                  telah dipetakan ke modul ePabrik dan dipantau otomatis oleh <strong>{totalAutomations} Background Automations</strong>.
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button className="btn btn-amber btn-sm" onClick={() => onNavigate?.('automations')}>
-                  Buka Pusat Otomasi (5 Jobs)
+                  Buka Pusat Otomasi ({totalAutomations} Jobs)
                 </button>
                 <button className="btn btn-outline btn-sm" onClick={loadData}>
                   <RefreshCw size={14} /> Muat Ulang

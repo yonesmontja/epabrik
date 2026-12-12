@@ -51,7 +51,7 @@ import ThemeWidget, {
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
   { id: 'kerangka', label: 'Kerangka Bisnis & QMS', subtitle: '16 Folder Aktif GDrive, Bisnis 2027, Supply Chain, PoC, TDU & SOP v1.4', icon: FolderTree, group: 'Operasional Utama' },
-  { id: 'automations', label: 'Otomasi Belakang Layar', subtitle: '5 Background Automations dari Subfolder Internal GDrive', icon: Bot, group: 'Operasional Utama' },
+  { id: 'automations', label: 'Otomasi Belakang Layar', subtitle: 'Background Automations Terjadwal dari 16 Folder Aktif GDrive', icon: Bot, group: 'Operasional Utama' },
   { id: 'ai_wa', label: 'AI Hub (WA, Media & GDrive)', subtitle: 'WA Dinamis, Galeri Media & Analisis Folder GDrive', icon: Sparkles, group: 'Operasional Utama' },
   { id: 'formulasi', label: 'Formulasi & Mixing', subtitle: 'Solver ME v9.1 & SOP Air Panas', icon: FlaskConical, group: 'Operasional Utama' },
   { id: 'produksi', label: 'Log Produksi & QC', subtitle: 'Batch Karung, Yield, Pra-Olah & Traceability', icon: Factory, group: 'Operasional Utama' },
@@ -89,8 +89,20 @@ export default function App() {
   const [showPinModal, setShowPinModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
   const [emergencyStop, setEmergencyStop] = useState(false);
+  const [automationCount, setAutomationCount] = useState(null);
   const [prefillBatch, setPrefillBatch] = useState(null);
   const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!auth) return;
+    apiRequest('/automations')
+      .then((res) => {
+        if (typeof res?.summary?.total_jobs === 'number') {
+          setAutomationCount(res.summary.total_jobs);
+        }
+      })
+      .catch(() => {});
+  }, [auth]);
 
   function handleSetThemeWidgetHidden(next) {
     setThemeWidgetHidden(next);
@@ -306,7 +318,12 @@ export default function App() {
             </button>
             <div className="topbar-title-wrap">
               <h1 className="page-title">{currentNav.label}</h1>
-              <div className="page-subtitle">{currentNav.subtitle} · PT Kampung Papua Global (KPG)</div>
+              <div className="page-subtitle">
+                {activePage === 'automations' && automationCount !== null
+                  ? `${automationCount} Background Automations Terjadwal dari 16 Folder Aktif GDrive`
+                  : currentNav.subtitle}{' '}
+                · PT Kampung Papua Global (KPG)
+              </div>
             </div>
           </div>
 
@@ -365,7 +382,11 @@ export default function App() {
             <KerangkaBisnisPage user={auth.user} onNavigate={handleNavigate} onNotify={notify} />
           )}
           {activePage === 'automations' && (
-            <AutomationsPage onNavigate={handleNavigate} onNotify={notify} />
+            <AutomationsPage
+              onNavigate={handleNavigate}
+              onNotify={notify}
+              onCountChange={setAutomationCount}
+            />
           )}
           {activePage === 'ai_wa' && (
             <AiWhatsAppPage

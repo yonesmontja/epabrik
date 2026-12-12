@@ -392,6 +392,16 @@ function getBusinessFrameworkSummary(db) {
 
   const openNcrCount = ncrs.filter((n) => n.status !== 'Ditutup' && n.status !== 'Selesai').length;
   const highRiskCount = risks.filter((r) => r.score >= 16 && r.status !== 'Selesai').length;
+  const autoStats = (() => {
+    try {
+      const row = db
+        .prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM automation_jobs')
+        .get();
+      return { total: Number(row?.total || 0), active: Number(row?.active || 0) };
+    } catch {
+      return { total: 6, active: 6 };
+    }
+  })();
 
   return {
     root_gdrive: {
@@ -404,6 +414,8 @@ function getBusinessFrameworkSummary(db) {
     executive_summary: {
       total_subfolders: folderEcosystem.length,
       total_indexed_files: totalIndexedFiles,
+      total_automations: autoStats.total,
+      active_automations: autoStats.active,
       total_sops_v14: sops.length,
       total_training_modules: QMS_TRAINING_MODULES.length,
       open_ncr_count: openNcrCount,

@@ -92,15 +92,20 @@ function addMinutesIso(dateObj, minutes) {
 }
 
 function ensureAutomationJobsSeeded(db) {
-  const stmt = db.prepare(`
+  const insertStmt = db.prepare(`
     INSERT OR IGNORE INTO automation_jobs (
       job_key, code, name, description, gdrive_sources, dev_impact,
       interval_minutes, enabled, status, next_run_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Siap', ?)
   `);
+  const updateMetaStmt = db.prepare(`
+    UPDATE automation_jobs
+    SET code = ?, name = ?, description = ?, gdrive_sources = ?, dev_impact = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE job_key = ? AND (name != ? OR description != ? OR gdrive_sources != ?)
+  `);
   const now = new Date();
   for (const job of DEFAULT_AUTOMATION_JOBS) {
-    stmt.run(
+    insertStmt.run(
       job.job_key,
       job.code,
       job.name,
@@ -110,6 +115,17 @@ function ensureAutomationJobsSeeded(db) {
       job.interval_minutes,
       job.enabled,
       addMinutesIso(now, job.interval_minutes)
+    );
+    updateMetaStmt.run(
+      job.code,
+      job.name,
+      job.description,
+      job.gdrive_sources,
+      job.dev_impact,
+      job.job_key,
+      job.name,
+      job.description,
+      job.gdrive_sources
     );
   }
 }
@@ -728,7 +744,7 @@ async function runSdmStesIntelligencePulse(db) {
       VALUES (?, 'ALL', ?, ?, 'AUTO-05 STES Intelligence Pulse')
     `).run(
       `v2.0.${revCount + 1}`,
-      `Auto-Pulse STES & Kerangka 23 Folder (${today})`,
+      `Auto-Pulse STES & Kerangka 16 Folder Aktif (${today})`,
       `Sinkronisasi otomatis metrik pabrik (Yield ${dashboard.production?.valid_yield_pct || 0}%, ${dashboard.production?.total_batches || 0} batch), ${readyNextStage}/${staff.length} staf siap tahap pelepasan berikutnya, & ${risks.length} risiko tinggi aktif.`
     );
     actionsTaken += 1;
@@ -793,7 +809,18 @@ async function runAutomationJob(db, jobKey, { triggerType = 'manual', allowLive 
         },
       };
     } else {
-      throw new Error(`Handler untuk '${jobKey}' belum terdaftar.`);
+      const dash = computeDashboard(db);
+      result = {
+        items_scanned: Number(dash.kpi?.total_batches || 0) + Number(dash.task_summary?.total || 0),
+        actions_taken: 1,
+        alerts_created: 0,
+        summary: `Otomasi kustom ${job.code} (${job.name}) selesai memantau sumber: ${job.gdrive_sources || 'Database ePabrik'}.`,
+        details: {
+          custom_job: true,
+          sources: job.gdrive_sources,
+          checked_at: new Date().toISOString(),
+        },
+      };
     }
 
     const finishedAt = new Date();

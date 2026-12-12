@@ -86,8 +86,15 @@ if (require.main === module) {
     startAutomationScheduler(getDb(), { tickMs: 60000, runInitialBootPass: true });
   }
   const server = app.listen(PORT, HOST, () => {
+    const autoCount = (() => {
+      try {
+        return getDb().prepare('SELECT COUNT(*) AS cnt FROM automation_jobs').get().cnt;
+      } catch {
+        return 0;
+      }
+    })();
     console.log(`[MARTEN KPG] Server aktif di http://${HOST}:${PORT}${PUBLIC_URL ? ` (Publik: ${PUBLIC_URL})` : ''}`);
-    console.log('[MARTEN KPG] Background Automation Scheduler aktif (5 automations).');
+    console.log(`[MARTEN KPG] Background Automation Scheduler aktif (${autoCount} automations).`);
   });
   process.on('SIGTERM', () => {
     stopAutomationScheduler();

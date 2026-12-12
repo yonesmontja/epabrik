@@ -12,8 +12,21 @@ import {
   History,
   ArrowRight,
   Bell,
+  Plus,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { useConfirm } from '../components/ConfirmDialog';
+
+const BUILT_IN_KEYS = new Set([
+  'gdrive_knowledge_watcher',
+  'sheets_drift_sync',
+  'smart_reorder_guard',
+  'qms_qc_pm_watchdog',
+  'sdm_stes_intelligence_pulse',
+  'doc_biweekly_sync',
+]);
 
 function formatTime(iso) {
   if (!iso) return 'Belum pernah';
@@ -29,7 +42,8 @@ function formatTime(iso) {
   }
 }
 
-export default function AutomationsPage({ onNotify, onNavigate }) {
+export default function AutomationsPage({ onNotify, onNavigate, onCountChange }) {
+  const confirm = useConfirm();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [runningKey, setRunningKey] = useState('');
@@ -37,12 +51,24 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
   const [tab, setTab] = useState('jobs');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [allowLive, setAllowLive] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [savingNew, setSavingNew] = useState(false);
+  const [newForm, setNewForm] = useState({
+    name: '',
+    description: '',
+    gdrive_sources: 'Database ePabrik & GDrive 16 Folder Aktif',
+    dev_impact: '',
+    interval_minutes: 120,
+  });
 
   async function loadData() {
     setLoading(true);
     try {
       const res = await apiRequest('/automations');
       setData(res);
+      if (typeof res?.summary?.total_jobs === 'number') {
+        onCountChange?.(res.summary.total_jobs);
+      }
     } catch (err) {
       onNotify?.(err.message, true);
     } finally {
@@ -112,6 +138,47 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
     }
   }
 
+  async function handleCreateJob(e) {
+    e.preventDefault();
+    if (!newForm.name.trim()) return;
+    setSavingNew(true);
+    try {
+      const res = await apiRequest('/automations', { method: 'POST', body: newForm });
+      onNotify?.(`Otomasi baru ${res.job.code} ("${res.job.name}") berhasil ditambahkan! Seluruh indikator jumlah otomasi diperbarui otomatis.`);
+      setShowAddModal(false);
+      setNewForm({
+        name: '',
+        description: '',
+        gdrive_sources: 'Database ePabrik & GDrive 16 Folder Aktif',
+        dev_impact: '',
+        interval_minutes: 120,
+      });
+      await loadData();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setSavingNew(false);
+    }
+  }
+
+  async function handleDeleteJob(job) {
+    const ok = await confirm({
+      title: 'Hapus Otomasi Kustom?',
+      highlight: `${job.code} — ${job.name}`,
+      message: 'Otomasi kustom ini akan dihapus dari daftar penjadwalan latar belakang.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Otomasi',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/automations/${job.job_key}`, { method: 'DELETE' });
+      onNotify?.(`Otomasi ${job.code} dihapus.`);
+      await loadData();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
   async function handleAlertStatus(alertId, status) {
     try {
       await apiRequest(`/automations/alerts/${alertId}`, {
@@ -136,6 +203,7 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
   const summary = data?.summary || {};
   const scheduler = data?.scheduler || {};
   const jobs = data?.jobs || [];
+  const totalJobs = summary.total_jobs ?? jobs.length;
   const alerts = (data?.alerts || []).filter(
     (a) => severityFilter === 'ALL' || a.severity === severityFilter
   );
@@ -147,16 +215,17 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
       <div className="card" style={{ borderLeft: '4px solid var(--primary, #15803d)' }}>
         <div className="card-header" style={{ marginBottom: 8 }}>
           <div>
-            <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <Bot size={20} />
-              Pusat Otomasi Belakang Layar — 5 Background Automations MARTEN
+              Pusat Otomasi Belakang Layar — {totalJobs} Background Automations MARTEN
               <span className={`badge ${scheduler.running ? 'badge-ok' : 'badge-info'}`}>
                 {scheduler.running ? '● Scheduler Aktif (60s heartbeat)' : '● Siap / Mode Manual & CLI'}
               </span>
             </div>
             <div className="card-desc">
-              Bekerja otomatis di belakang layar memantau 23 subfolder Google Drive internal, menyinkronkan data operasional,
-              menjaga stok 32 hari, menerbitkan NCR/CAPA otomatis (SOP v1.4), serta memandu pengembangan aplikasi & kemandirian SDM OAP.
+              Bekerja otomatis di belakang layar memantau 16 folder aktif Google Drive internal (+ 99_Arsip_Non_ePabrik diisolasi),
+              menyinkronkan data operasional, menjaga stok 32 hari, menerbitkan NCR/CAPA otomatis (SOP v1.4), memandu kemandirian SDM OAP,
+              serta memperbarui Dokumen Teknis &amp; Disertasi S3 minimal 2× seminggu.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -169,11 +238,19 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
               Mode Live GDrive/Sheets
             </label>
             <button
+              id="btn-add-automation"
+              type="button"
+              className="btn btn-amber btn-sm"
+              onClick={() => setShowAddModal(true)}
+            >
+              <Plus size={14} /> Tambah Otomasi
+            </button>
+            <button
               className="btn btn-primary btn-sm"
               onClick={handleRunAll}
               disabled={runningAll}
             >
-              <Zap size={14} /> {runningAll ? 'Menjalankan 5 Automations...' : 'Jalankan Semua 5 Automations'}
+              <Zap size={14} /> {runningAll ? `Menjalankan ${totalJobs} Automations...` : `Jalankan Semua ${totalJobs} Automations`}
             </button>
             <button className="btn btn-outline btn-sm" onClick={loadData}>
               <RefreshCw size={14} /> Muat Ulang
@@ -189,7 +266,7 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
             <span className="kpi-label">Automations Aktif</span>
             <Bot size={18} />
           </div>
-          <div className="kpi-value">{summary.active_jobs || 0} / {summary.total_jobs || 5}</div>
+          <div className="kpi-value">{summary.active_jobs || 0} / {totalJobs}</div>
           <div className="kpi-meta">Terjadwal otomatis + CLI `npm run automations:run`</div>
         </div>
         <div className="kpi-card">
@@ -221,7 +298,7 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
       {/* Sub-Tabs */}
       <div className="tabs">
         <button className={`tab-btn ${tab === 'jobs' ? 'active' : ''}`} onClick={() => setTab('jobs')}>
-          <Bot size={15} /> 5 Background Automations ({jobs.length})
+          <Bot size={15} /> Background Automations ({totalJobs})
         </button>
         <button className={`tab-btn ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
           <AlertTriangle size={15} /> Inbox Temuan & Backlog ({summary.open_alerts || 0})
@@ -231,7 +308,7 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
         </button>
       </div>
 
-      {/* TAB 1: 5 BACKGROUND AUTOMATION CARDS */}
+      {/* TAB 1: DYNAMIC BACKGROUND AUTOMATION CARDS */}
       {tab === 'jobs' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {jobs.map((job) => (
@@ -273,6 +350,17 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
                     >
                       {job.enabled ? <><Pause size={13} /> Jeda</> : <><Play size={13} /> Aktifkan</>}
                     </button>
+                    {!BUILT_IN_KEYS.has(job.job_key) && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ color: 'var(--status-danger)' }}
+                        onClick={() => handleDeleteJob(job)}
+                        title="Hapus otomasi kustom"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                     <Clock size={13} />
@@ -288,6 +376,9 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
                       <option value={120}>Setiap 2 jam</option>
                       <option value={240}>Setiap 4 jam</option>
                       <option value={360}>Setiap 6 jam</option>
+                      <option value={1440}>Setiap 24 jam (Harian)</option>
+                      <option value={5040}>Setiap 3,5 hari (2×/Minggu)</option>
+                      <option value={10080}>Setiap 7 hari (Mingguan)</option>
                     </select>
                   </div>
                   <div style={{ fontSize: 11.5, opacity: 0.78 }}>
@@ -325,7 +416,9 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
           <div className="card-header">
             <div>
               <div className="card-title">Inbox Temuan, Draft Aksi & Backlog Pengembangan Otomatis</div>
-              <div className="card-desc">Dihasilkan otomatis oleh AUTO-01 s/d AUTO-05 dari sumber internal GDrive & database operasional.</div>
+              <div className="card-desc">
+                Dihasilkan otomatis oleh seluruh {totalJobs} Background Automations (AUTO-01 s/d {jobs[jobs.length - 1]?.code || `AUTO-${String(totalJobs).padStart(2, '0')}`}) dari sumber internal GDrive &amp; database operasional.
+              </div>
             </div>
             <select
               value={severityFilter}
@@ -342,7 +435,7 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
 
           {alerts.length === 0 ? (
             <div style={{ padding: 20, textAlign: 'center', opacity: 0.75 }}>
-              Belum ada temuan. Klik <strong>"Jalankan Semua 5 Automations"</strong> di atas untuk memindai seluruh 23 subfolder GDrive & database sekarang.
+              Belum ada temuan. Klik <strong>&quot;Jalankan Semua {totalJobs} Automations&quot;</strong> di atas untuk memindai seluruh 16 folder aktif GDrive &amp; database sekarang.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -455,6 +548,83 @@ export default function AutomationsPage({ onNotify, onNavigate }) {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* MODAL TAMBAH OTOMASI BARU */}
+      {showAddModal && (
+        <div className="modal-backdrop" onClick={() => setShowAddModal(false)}>
+          <form className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()} onSubmit={handleCreateJob}>
+            <div className="modal-header">
+              <div>
+                <h3 className="card-title">Tambah Background Automation Baru (AUTO-{String(totalJobs + 1).padStart(2, '0')})</h3>
+                <p className="card-desc">
+                  Otomasi baru langsung masuk penjadwalan otomatis dan seluruh angka indikator di aplikasi ikut terbarui.
+                </p>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAddModal(false)} aria-label="Tutup">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="field">
+                <label>Nama Otomasi *</label>
+                <input
+                  required
+                  placeholder="Mis. Pengingat Evaluasi FCR Mingguan & Harga Jagung Lokal"
+                  value={newForm.name}
+                  onChange={(e) => setNewForm({ ...newForm, name: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label>Deskripsi Tugas Latar Belakang</label>
+                <textarea
+                  rows={2}
+                  placeholder="Jelaskan apa yang dipantau secara otomatis..."
+                  value={newForm.description}
+                  onChange={(e) => setNewForm({ ...newForm, description: e.target.value })}
+                />
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Sumber Folder / Data</label>
+                  <input
+                    value={newForm.gdrive_sources}
+                    onChange={(e) => setNewForm({ ...newForm, gdrive_sources: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Interval Jadwal</label>
+                  <select
+                    value={newForm.interval_minutes}
+                    onChange={(e) => setNewForm({ ...newForm, interval_minutes: Number(e.target.value) })}
+                  >
+                    <option value={30}>Setiap 30 menit</option>
+                    <option value={60}>Setiap 60 menit</option>
+                    <option value={120}>Setiap 2 jam</option>
+                    <option value={240}>Setiap 4 jam</option>
+                    <option value={1440}>Setiap 24 jam (Harian)</option>
+                    <option value={5040}>Setiap 3,5 hari (2×/Minggu)</option>
+                    <option value={10080}>Setiap 7 hari (Mingguan)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>Dampak Penguatan Operasional / Aplikasi</label>
+                <input
+                  placeholder="Mis. Memastikan harga beli jagung & FCR kandang selalu terpantau..."
+                  value={newForm.dev_impact}
+                  onChange={(e) => setNewForm({ ...newForm, dev_impact: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setShowAddModal(false)}>Batal</button>
+              <button type="submit" className="btn btn-primary" disabled={savingNew}>
+                <Plus size={14} /> {savingNew ? 'Menyimpan...' : 'Simpan & Aktifkan Otomasi'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
