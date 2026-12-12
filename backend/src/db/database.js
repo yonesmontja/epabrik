@@ -885,6 +885,8 @@ function initSchema(db) {
   ensureColumn(db, 'hr_profiles', 'obs_decision_authority', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'hr_profiles', 'obs_proactive_report', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'hr_profiles', 'obs_peer_coaching', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'hr_profiles', 'skill_assessment_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  ensureColumn(db, 'hr_profiles', 'skill_relevance_json', "TEXT DEFAULT '{}'");
 
   ensureColumn(db, 'gdrive_files', 'subfolder_code', "TEXT DEFAULT '03_Pabrik_Pakan'");
   ensureColumn(db, 'gdrive_files', 'relative_path', "TEXT DEFAULT ''");
@@ -919,9 +921,22 @@ function initSchema(db) {
   ensureColumn(db, 'sales_transactions', 'lot_expiry_date', "TEXT DEFAULT ''");
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS research_feedback_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_platform TEXT NOT NULL DEFAULT 'Claude.ai',
+      target_chapter TEXT NOT NULL DEFAULT 'Bab II — Kerangka Teori (PBPM/PALM/STES)',
+      title TEXT NOT NULL,
+      content_md TEXT NOT NULL,
+      tags TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Terserap ke Living Doc',
+      submitted_by TEXT DEFAULT 'Peneliti Utama',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE INDEX IF NOT EXISTS idx_prod_client_op ON production_logs(client_op_id);
     CREATE INDEX IF NOT EXISTS idx_receipt_client_op ON stock_receipts(client_op_id);
     CREATE INDEX IF NOT EXISTS idx_sales_batch ON sales_transactions(batch_code);
+    CREATE INDEX IF NOT EXISTS idx_research_feedback_chapter ON research_feedback_logs(target_chapter);
   `);
 }
 

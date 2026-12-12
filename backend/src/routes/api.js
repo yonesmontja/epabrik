@@ -31,6 +31,13 @@ const {
 } = require('../services/analyticsService');
 const { registerW1Routes } = require('./w1Routes');
 const {
+  DISSERTATION_DIR,
+  SYNC_INTERVAL_HOURS,
+  buildDissertationContext,
+  syncTechnicalAndDissertationDocs,
+  getSyncMetaFromDb,
+} = require('../services/docSyncService');
+const {
   refreshDriveFolder,
   refreshRootDriveFolder,
   syncFromGoogleSheets,
@@ -2276,15 +2283,64 @@ function createApiRouter() {
     return { t, p, s, total, grade, passStatus };
   }
 
+  const HR_SKILL_KEYS = [
+    { key: 'skill_formulasi', avgKey: 'formulasi' },
+    { key: 'skill_sop_air_panas', avgKey: 'sop_air_panas' },
+    { key: 'skill_mesin', avgKey: 'mesin' },
+    { key: 'skill_k3_listrik', avgKey: 'k3_listrik' },
+    { key: 'skill_qc_yield', avgKey: 'qc_yield' },
+    { key: 'skill_manajemen', avgKey: 'manajemen' },
+  ];
+
+  function parseSkillRelevance(rawJson, globalEnabled = 1) {
+    let parsed = {};
+    if (typeof rawJson === 'string' && rawJson.trim()) {
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        parsed = {};
+      }
+    } else if (rawJson && typeof rawJson === 'object') {
+      parsed = rawJson;
+    }
+    const enabled = Number(globalEnabled ?? 1) !== 0;
+    const out = {};
+    for (const d of HR_SKILL_KEYS) {
+      if (!enabled) {
+        out[d.key] = false;
+      } else {
+        out[d.key] = parsed[d.key] === undefined ? true : Boolean(parsed[d.key]);
+      }
+    }
+    return out;
+  }
+
+  function enrichHrProfile(p) {
+    const enabled = Number(p.skill_assessment_enabled ?? 1) !== 0;
+    const relevance = parseSkillRelevance(p.skill_relevance_json, enabled ? 1 : 0);
+    const activeVals = enabled
+      ? HR_SKILL_KEYS.filter((d) => relevance[d.key]).map((d) => Number(p[d.key] || 0))
+      : [];
+    const avgSkill = activeVals.length
+      ? round(activeVals.reduce((s, v) => s + v, 0) / activeVals.length, 1)
+      : null;
+    return {
+      ...p,
+      functions: parseFunctionsJson(p.functions_json),
+      skill_assessment_enabled: enabled ? 1 : 0,
+      skill_relevance: relevance,
+      relevant_skill_count: activeVals.length,
+      has_relevant_skills: activeVals.length > 0,
+      avg_skill: avgSkill,
+    };
+  }
+
   router.get('/hr', (_req, res) => {
     const db = getDb();
-    const profiles = db.prepare('SELECT * FROM hr_profiles WHERE COALESCE(active, 1) = 1 ORDER BY id ASC').all().map((p) => {
-      const avgSkill = round(
-        (p.skill_formulasi + p.skill_sop_air_panas + p.skill_mesin + p.skill_k3_listrik + p.skill_qc_yield + p.skill_manajemen) / 6,
-        1
-      );
-      return { ...p, functions: parseFunctionsJson(p.functions_json), avg_skill: avgSkill };
-    });
+    const profiles = db
+      .prepare('SELECT * FROM hr_profiles WHERE COALESCE(active, 1) = 1 ORDER BY id ASC')
+      .all()
+      .map(enrichHrProfile);
     const roleMappings = db.prepare('SELECT * FROM hr_role_mappings ORDER BY id ASC').all();
     const calendar = db.prepare('SELECT * FROM hr_work_calendar ORDER BY event_date ASC, id ASC LIMIT 250').all();
     const gantt = db.prepare('SELECT * FROM hr_gantt_items ORDER BY start_date ASC, id ASC LIMIT 120').all();
@@ -2295,8 +2351,9 @@ function createApiRouter() {
 
     const totalTeam = profiles.length;
     const certifiedCount = profiles.filter((p) => p.certified_operator === 1).length;
-    const teamAvgSkill = totalTeam
-      ? round(profiles.reduce((s, p) => s + p.avg_skill, 0) / totalTeam, 1)
+    const assessedProfiles = profiles.filter((p) => p.avg_skill !== null);
+    const teamAvgSkill = assessedProfiles.length
+      ? round(assessedProfiles.reduce((s, p) => s + p.avg_skill, 0) / assessedProfiles.length, 1)
       : 0;
     const totalTrainingHours = round(trainings.reduce((s, t) => s + Number(t.duration_hours || 0), 0), 1);
     const tduPassCount = tdu.filter((x) => x.pass_status === 'Lulus').length;
@@ -2307,20 +2364,18 @@ function createApiRouter() {
       ? round(gantt.reduce((s, g) => s + Number(g.progress_pct || 0), 0) / gantt.length, 1)
       : 0;
 
-    const domainAverages = totalTeam
-      ? {
-          formulasi: round(profiles.reduce((s, p) => s + p.skill_formulasi, 0) / totalTeam, 1),
-          sop_air_panas: round(profiles.reduce((s, p) => s + p.skill_sop_air_panas, 0) / totalTeam, 1),
-          mesin: round(profiles.reduce((s, p) => s + p.skill_mesin, 0) / totalTeam, 1),
-          k3_listrik: round(profiles.reduce((s, p) => s + p.skill_k3_listrik, 0) / totalTeam, 1),
-          qc_yield: round(profiles.reduce((s, p) => s + p.skill_qc_yield, 0) / totalTeam, 1),
-          manajemen: round(profiles.reduce((s, p) => s + p.skill_manajemen, 0) / totalTeam, 1),
-        }
-      : {};
+    const domainAverages = {};
+    for (const d of HR_SKILL_KEYS) {
+      const relevantList = profiles.filter((p) => p.skill_assessment_enabled === 1 && p.skill_relevance?.[d.key]);
+      domainAverages[d.avgKey] = relevantList.length
+        ? round(relevantList.reduce((s, p) => s + Number(p[d.key] || 0), 0) / relevantList.length, 1)
+        : 0;
+    }
 
     res.json({
       kpi: {
         total_team: totalTeam,
+        assessed_team_count: assessedProfiles.length,
         certified_count: certifiedCount,
         certified_pct: totalTeam ? round((certifiedCount / totalTeam) * 100, 1) : 0,
         team_avg_skill: teamAvgSkill,
@@ -2378,13 +2433,17 @@ function createApiRouter() {
       ? b.functions.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
 
+    const assessmentEnabled = b.skill_assessment_enabled === undefined ? 1 : b.skill_assessment_enabled ? 1 : 0;
+    const relevanceObj = parseSkillRelevance(b.skill_relevance || b.skill_relevance_json, assessmentEnabled);
+
     db.prepare(`
       INSERT INTO hr_profiles (
         username, full_name, role_title, department, phone, join_date,
         functions_json, role_responsibilities, employment_stage, career_target,
         certified_operator, skill_formulasi, skill_sop_air_panas, skill_mesin,
-        skill_k3_listrik, skill_qc_yield, skill_manajemen, mentor_name, empowerment_notes, active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+        skill_k3_listrik, skill_qc_yield, skill_manajemen, mentor_name, empowerment_notes,
+        skill_assessment_enabled, skill_relevance_json, active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
     `).run(
       uname,
       String(b.full_name).trim(),
@@ -2404,7 +2463,9 @@ function createApiRouter() {
       clampSkill(b.skill_qc_yield, 60),
       clampSkill(b.skill_manajemen, 60),
       String(b.mentor_name || req.user?.full_name || 'Theo').trim(),
-      String(b.empowerment_notes || '').trim()
+      String(b.empowerment_notes || '').trim(),
+      assessmentEnabled,
+      JSON.stringify(relevanceObj)
     );
     const created = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
     recordAudit(db, req, {
@@ -2413,7 +2474,7 @@ function createApiRouter() {
       entity_id: uname,
       details: `Menambahkan staf SDM baru: ${created.full_name} (${created.role_title} — ${created.department}).`,
     });
-    res.status(201).json({ profile: { ...created, functions: functionsArr } });
+    res.status(201).json({ profile: enrichHrProfile(created) });
   });
 
   router.patch('/hr/profiles/:username', requireAuth, (req, res) => {
@@ -2438,6 +2499,17 @@ function createApiRouter() {
           )
         : existing.functions_json;
 
+    const nextAssessmentEnabled =
+      b.skill_assessment_enabled !== undefined
+        ? b.skill_assessment_enabled
+          ? 1
+          : 0
+        : Number(existing.skill_assessment_enabled ?? 1);
+    const nextRelevanceJson =
+      b.skill_relevance !== undefined || b.skill_relevance_json !== undefined
+        ? JSON.stringify(parseSkillRelevance(b.skill_relevance ?? b.skill_relevance_json, nextAssessmentEnabled))
+        : existing.skill_relevance_json || '{}';
+
     db.prepare(`
       UPDATE hr_profiles
       SET full_name = ?,
@@ -2458,6 +2530,8 @@ function createApiRouter() {
           skill_manajemen = ?,
           mentor_name = ?,
           empowerment_notes = ?,
+          skill_assessment_enabled = ?,
+          skill_relevance_json = ?,
           updated_at = CURRENT_TIMESTAMP
       WHERE username = ?
     `).run(
@@ -2479,6 +2553,8 @@ function createApiRouter() {
       clampSkill(b.skill_manajemen, existing.skill_manajemen),
       b.mentor_name ?? existing.mentor_name,
       b.empowerment_notes ?? existing.empowerment_notes,
+      nextAssessmentEnabled,
+      nextRelevanceJson,
       uname
     );
     const updated = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
@@ -2488,7 +2564,7 @@ function createApiRouter() {
       entity_id: uname,
       details: `Pembaruan data & kompetensi SDM ${updated.full_name} (${updated.role_title}).`,
     });
-    res.json({ profile: { ...updated, functions: parseFunctionsJson(updated.functions_json) } });
+    res.json({ profile: enrichHrProfile(updated) });
   });
 
   router.delete('/hr/profiles/:username', requireAuth, (req, res) => {
@@ -3600,25 +3676,20 @@ function createApiRouter() {
     const hrRows = db
       .prepare('SELECT * FROM hr_profiles ORDER BY id ASC')
       .all()
-      .map((p) => {
-        const s1 = Number(p.skill_formulasi || 0);
-        const s2 = Number(p.skill_sop_air_panas || 0);
-        const s3 = Number(p.skill_mesin || 0);
-        const s4 = Number(p.skill_k3_listrik || 0);
-        const s5 = Number(p.skill_qc_yield || 0);
-        const s6 = Number(p.skill_manajemen || 0);
+      .map((raw) => {
+        const p = enrichHrProfile(raw);
         return {
           full_name: p.full_name,
           department: p.department || 'Produksi & QC',
           autonomy_stage: p.autonomy_stage || 'Dampingi',
           employment_stage: p.employment_stage || 'Aktif',
-          skill_formulasi: s1,
-          skill_sop_air_panas: s2,
-          skill_mesin: s3,
-          skill_k3_listrik: s4,
-          skill_qc_yield: s5,
-          skill_manajemen: s6,
-          avg_competency: round((s1 + s2 + s3 + s4 + s5 + s6) / 6, 1),
+          skill_formulasi: p.skill_relevance.skill_formulasi ? Number(p.skill_formulasi || 0) : 0,
+          skill_sop_air_panas: p.skill_relevance.skill_sop_air_panas ? Number(p.skill_sop_air_panas || 0) : 0,
+          skill_mesin: p.skill_relevance.skill_mesin ? Number(p.skill_mesin || 0) : 0,
+          skill_k3_listrik: p.skill_relevance.skill_k3_listrik ? Number(p.skill_k3_listrik || 0) : 0,
+          skill_qc_yield: p.skill_relevance.skill_qc_yield ? Number(p.skill_qc_yield || 0) : 0,
+          skill_manajemen: p.skill_relevance.skill_manajemen ? Number(p.skill_manajemen || 0) : 0,
+          avg_competency: p.avg_skill ?? 0,
           bmk_avg: round((Number(p.bmk_bahasa || 0) + Number(p.bmk_matematika || 0) + Number(p.bmk_komputer || 0)) / 3, 1),
         };
       });
@@ -3662,6 +3733,7 @@ function createApiRouter() {
   const SPECS_DIR = path.resolve(__dirname, '..', '..', '..', 'docs', 'spesifikasi-awal');
 
   router.get('/docs/spesifikasi-awal', (_req, res) => {
+    const db = getDb();
     const manifestPath = path.join(SPECS_DIR, 'gdrive_manifest.json');
     let manifest = {
       folder_id: '1lB3x1-Qbm4OAB4hbJYI5HGZR4YART1ZL',
@@ -3677,6 +3749,7 @@ function createApiRouter() {
       }
     }
 
+    const dbSyncMeta = getSyncMetaFromDb(db);
     const enriched = (manifest.files || []).map((f) => {
       const fullPath = path.join(SPECS_DIR, path.basename(f.filename));
       const exists = fs.existsSync(fullPath);
@@ -3697,8 +3770,35 @@ function createApiRouter() {
       folder_name: manifest.folder_name,
       folder_url: manifest.folder_url,
       uploaded_at: manifest.uploaded_at || null,
+      last_synced_at: dbSyncMeta?.last_synced_at || manifest.last_synced_at || manifest.uploaded_at || null,
+      next_scheduled_sync_at: dbSyncMeta?.next_scheduled_sync_at || manifest.next_scheduled_sync_at || null,
+      sync_schedule:
+        dbSyncMeta?.sync_schedule ||
+        manifest.sync_schedule ||
+        `Minimal 2x seminggu (otomatis setiap ${SYNC_INTERVAL_HOURS} jam / 3,5 hari via AUTO-06)`,
+      sync_count: dbSyncMeta?.sync_count || manifest.sync_count || 0,
+      git_commit: dbSyncMeta?.git_commit || manifest.git_commit || null,
       files: enriched,
     });
+  });
+
+  router.post('/docs/spesifikasi-awal/sync', requireAuth, (req, res) => {
+    const db = getDb();
+    try {
+      const result = syncTechnicalAndDissertationDocs(db, {
+        triggerSource: 'manual_ui',
+        author: req.user?.full_name || 'Admin ePabrik',
+      });
+      recordAudit(db, req, {
+        action: 'SYNC_TECH_AND_DISSERTATION_DOCS',
+        entity: 'docs',
+        entity_id: 'spesifikasi-awal',
+        details: result.summary,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: `Gagal menyinkronkan dokumen: ${err.message}` });
+    }
   });
 
   router.get('/docs/spesifikasi-awal/:filename', (req, res) => {
@@ -3711,6 +3811,84 @@ function createApiRouter() {
       return res.status(404).json({ error: 'Berkas dokumen teknis tidak ditemukan di server.' });
     }
     res.download(fullPath, safeName);
+  });
+
+  // =========================================================================
+  // LIVING DISSERTATION S3 HUB (PBPM · PALM · ASSET+STES=Abad21 · MULTI-AI FEEDBACK)
+  // =========================================================================
+  router.get('/dissertation', (_req, res) => {
+    const db = getDb();
+    res.json(buildDissertationContext(db));
+  });
+
+  router.get('/dissertation/download/:filename', (req, res) => {
+    const db = getDb();
+    const safeName = path.basename(String(req.params.filename || ''));
+    if (!safeName || !/\.(docx|md)$/i.test(safeName)) {
+      return res.status(400).json({ error: 'Format file disertasi harus .docx atau .md.' });
+    }
+    let fullPath = path.join(DISSERTATION_DIR, safeName);
+    if (!fs.existsSync(fullPath)) {
+      // Auto-generate on first download if missing
+      syncTechnicalAndDissertationDocs(db, { triggerSource: 'on_demand_download', author: 'Sistem ePabrik' });
+    }
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: 'Berkas disertasi tidak ditemukan.' });
+    }
+    res.download(fullPath, safeName);
+  });
+
+  router.post('/dissertation/feedback', requireAuth, (req, res) => {
+    const db = getDb();
+    const b = req.body || {};
+    const title = String(b.title || '').trim();
+    const contentMd = String(b.content_md || '').trim();
+    if (!title || !contentMd) {
+      return res.status(400).json({ error: 'Judul kajian dan isi umpan balik (content_md) wajib diisi.' });
+    }
+    const sourcePlatform = String(b.source_platform || 'Claude.ai').trim();
+    const targetChapter = String(b.target_chapter || 'Bab II — Kerangka Teori (PBPM/PALM/STES)').trim();
+    const tags = String(b.tags || '').trim();
+    const submittedBy = req.user?.full_name || 'Peneliti Utama';
+
+    const info = db
+      .prepare(`
+        INSERT INTO research_feedback_logs (
+          source_platform, target_chapter, title, content_md, tags, status, submitted_by
+        ) VALUES (?, ?, ?, ?, ?, 'Terserap ke Living Doc', ?)
+      `)
+      .run(sourcePlatform, targetChapter, title, contentMd, tags, submittedBy);
+
+    const created = db.prepare('SELECT * FROM research_feedback_logs WHERE id = ?').get(info.lastInsertRowid);
+    let syncResult = null;
+    if (b.auto_sync !== false) {
+      syncResult = syncTechnicalAndDissertationDocs(db, {
+        triggerSource: 'research_feedback',
+        author: submittedBy,
+      });
+    }
+    recordAudit(db, req, {
+      action: 'ADD_DISSERTATION_FEEDBACK',
+      entity: 'research_feedback_logs',
+      entity_id: String(created.id),
+      details: `Menambahkan umpan balik kajian dari ${sourcePlatform} (${targetChapter}): ${title}`,
+    });
+    res.status(201).json({ feedback: created, sync: syncResult });
+  });
+
+  router.delete('/dissertation/feedback/:id', requireAuth, (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM research_feedback_logs WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Catatan kajian tidak ditemukan.' });
+    db.prepare('DELETE FROM research_feedback_logs WHERE id = ?').run(id);
+    recordAudit(db, req, {
+      action: 'DELETE_DISSERTATION_FEEDBACK',
+      entity: 'research_feedback_logs',
+      entity_id: String(id),
+      details: `Menghapus catatan kajian disertasi: ${existing.title}`,
+    });
+    res.json({ deleted: true, id });
   });
 
   // Register Prioritas 0, 1, & 2 W1 operational routes (TDU Pelet, QC Release/Rework, Lab, FEFO/Recall, Regulasi, Pra-Olah, Kalibrasi/Part/LOTO/ASF, Offline Batch Sync)

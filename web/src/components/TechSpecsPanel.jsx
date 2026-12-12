@@ -7,6 +7,8 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  RefreshCw,
+  Clock,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -24,16 +26,38 @@ const FORMAT_META = {
   MD: { icon: FileCode2, color: '#7c3aed', bg: '#f3e8ff', label: 'Markdown Teknis (.md)' },
 };
 
-export default function TechSpecsPanel() {
+export default function TechSpecsPanel({ onNotify }) {
   const [info, setInfo] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+
+  async function loadSpecs() {
+    try {
+      const res = await apiRequest('/docs/spesifikasi-awal');
+      setInfo(res);
+    } catch {
+      setInfo(null);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    apiRequest('/docs/spesifikasi-awal')
-      .then(setInfo)
-      .catch(() => setInfo(null))
-      .finally(() => setLoading(false));
+    loadSpecs();
   }, []);
+
+  async function handleSyncDocs() {
+    setSyncing(true);
+    try {
+      const res = await apiRequest('/docs/spesifikasi-awal/sync', { method: 'POST' });
+      onNotify?.(res.summary || 'Seluruh berkas dokumen teknis & disertasi berhasil disinkronkan!');
+      await loadSpecs();
+    } catch (err) {
+      onNotify?.(err.message || 'Gagal menyinkronkan dokumen teknis.', true);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -54,15 +78,42 @@ export default function TechSpecsPanel() {
           <p className="card-desc">
             4 berkas tersinkronisasi hasil <em>reverse engineering</em> ePabrik berbasis <strong>Checklist Manufaktur v4 (190 item)</strong> &amp; <strong>Functional Block Diagram (14 langkah)</strong> — tersedia untuk unduh langsung dari aplikasi maupun di subfolder Google Drive <strong>{info.folder_name}</strong>.
           </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            <span className="badge badge-ok">
+              <Clock size={11} /> Auto-Sync 2×/Minggu (AUTO-06)
+            </span>
+            {info.last_synced_at && (
+              <span className="mono">
+                Terakhir disinkronkan: {String(info.last_synced_at).replace('T', ' ').slice(0, 16)} UTC
+              </span>
+            )}
+            {info.next_scheduled_sync_at && (
+              <span className="mono">
+                · Jadwal berikutnya: {String(info.next_scheduled_sync_at).slice(0, 10)}
+              </span>
+            )}
+          </div>
         </div>
-        <a
-          className="btn btn-outline btn-sm"
-          href={info.folder_url}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <FolderOpen size={14} /> Buka Folder {info.folder_name}
-        </a>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            id="btn-sync-tech-docs"
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleSyncDocs}
+            disabled={syncing}
+          >
+            <RefreshCw size={14} className={syncing ? 'spin' : ''} />
+            {syncing ? 'Menyinkronkan...' : 'Sinkron & Update Dokumen'}
+          </button>
+          <a
+            className="btn btn-outline btn-sm"
+            href={info.folder_url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <FolderOpen size={14} /> Buka Folder {info.folder_name}
+          </a>
+        </div>
       </div>
 
       <div className="tech-specs-grid">

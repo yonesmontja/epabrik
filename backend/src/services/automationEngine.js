@@ -6,6 +6,7 @@ const {
 } = require('./googleConnector');
 const { analyzeGoogleDriveFolder } = require('./gdriveAiAnalyzer');
 const { CRITICAL_DATA_GAPS, calculateLandedCost } = require('./businessFrameworkService');
+const { syncTechnicalAndDissertationDocs } = require('./docSyncService');
 
 const DEFAULT_AUTOMATION_JOBS = [
   {
@@ -66,6 +67,18 @@ const DEFAULT_AUTOMATION_JOBS = [
     dev_impact:
       'Memperkuat arah pengembangan fitur aplikasi & pembinaan SDM OAP berbasis data aktual (tanpa asumsi) untuk publikasi STES & transisi mandiri.',
     interval_minutes: 240,
+    enabled: 1,
+  },
+  {
+    job_key: 'doc_biweekly_sync',
+    code: 'AUTO-06',
+    name: 'Living Documentation & Disertasi S3 Bi-Weekly Sync (2×/Minggu)',
+    description:
+      'Secara otomatis memperbarui & menyinkronkan seluruh Dokumen Teknis (URS/ARS .md/.docx/.xlsx) dan Naskah Disertasi S3 (PBPM · PALM · ASSET+STES=Abad21 .docx & AI-Handoff .md) dengan kondisi aplikasi terkini minimal 2× seminggu (setiap 84 jam).',
+    gdrive_sources: '22_Aplikasi, docs/spesifikasi-awal, docs/disertasi',
+    dev_impact:
+      'Menjamin dokumentasi teknis, backlog SE, dan naskah disertasi ilmiah selalu selaras dengan perubahan terbaru fitur & database ePabrik.',
+    interval_minutes: 5040,
     enabled: 1,
   },
 ];
@@ -760,6 +773,25 @@ async function runAutomationJob(db, jobKey, { triggerType = 'manual', allowLive 
       result = await runQmsQcPmWatchdog(db);
     } else if (jobKey === 'sdm_stes_intelligence_pulse') {
       result = await runSdmStesIntelligencePulse(db);
+    } else if (jobKey === 'doc_biweekly_sync') {
+      const syncOut = syncTechnicalAndDissertationDocs(db, {
+        triggerSource: `automation_${triggerType}`,
+        author: 'AUTO-06 Bi-Weekly Doc Sync',
+      });
+      result = {
+        items_scanned: syncOut.sqlite_table_count || 0,
+        actions_taken: (syncOut.manifest?.files?.length || 4) + (syncOut.dissertation_files?.length || 2),
+        alerts_created: 0,
+        summary: syncOut.summary,
+        details: {
+          last_synced_at: syncOut.last_synced_at,
+          next_scheduled_sync_at: syncOut.next_scheduled_sync_at,
+          sync_count: syncOut.sync_count,
+          git_commit: syncOut.git_commit,
+          python_regenerated: syncOut.python_regenerated,
+          note: syncOut.note,
+        },
+      };
     } else {
       throw new Error(`Handler untuk '${jobKey}' belum terdaftar.`);
     }

@@ -64,6 +64,17 @@ const MONTH_NAMES = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
 
+function defaultSkillRelevance(enabled = true) {
+  return {
+    skill_formulasi: enabled,
+    skill_sop_air_panas: enabled,
+    skill_mesin: enabled,
+    skill_k3_listrik: enabled,
+    skill_qc_yield: enabled,
+    skill_manajemen: enabled,
+  };
+}
+
 function emptyStaffForm(defaultMentor = 'Theo') {
   return {
     isNew: true,
@@ -78,6 +89,8 @@ function emptyStaffForm(defaultMentor = 'Theo') {
     certified_operator: 0,
     functions_text: '',
     role_responsibilities: '',
+    skill_assessment_enabled: 1,
+    skill_relevance: defaultSkillRelevance(true),
     skill_formulasi: 60,
     skill_sop_air_panas: 60,
     skill_mesin: 60,
@@ -215,6 +228,8 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
           .map((s) => s.trim())
           .filter(Boolean),
         role_responsibilities: staffModal.role_responsibilities,
+        skill_assessment_enabled: Number(staffModal.skill_assessment_enabled ?? 1) !== 0,
+        skill_relevance: staffModal.skill_relevance || defaultSkillRelevance(Number(staffModal.skill_assessment_enabled ?? 1) !== 0),
         skill_formulasi: Number(staffModal.skill_formulasi),
         skill_sop_air_panas: Number(staffModal.skill_sop_air_panas),
         skill_mesin: Number(staffModal.skill_mesin),
@@ -713,10 +728,22 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                       {p.role_title} {p.phone ? `· ${p.phone}` : ''}
                     </div>
                   </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-forest)' }}>{p.avg_skill}</div>
-                    <div className="muted" style={{ fontSize: '0.72rem' }}>Rata² Skill</div>
-                  </div>
+                  {p.avg_skill !== null && p.avg_skill !== undefined && Number(p.skill_assessment_enabled ?? 1) !== 0 ? (
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--brand-forest)' }}>{p.avg_skill}</div>
+                      <div className="muted" style={{ fontSize: '0.72rem' }}>
+                        {p.relevant_skill_count && p.relevant_skill_count < 6
+                          ? `Rata² (${p.relevant_skill_count}/6 relevan)`
+                          : 'Rata² Skill'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <span className="badge badge-neutral" style={{ fontSize: '0.72rem' }}>
+                        Non-Pabrik · N/A
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Mapped Functions Chips */}
@@ -730,19 +757,29 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                   </div>
                 )}
 
-                {/* 6 Skills */}
+                {/* 6 Skills (with Relevant / Not Relevant visual state) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {SKILL_DOMAINS.map((d) => {
+                    const globalOn = Number(p.skill_assessment_enabled ?? 1) !== 0;
+                    const isRelevant = globalOn && (p.skill_relevance ? p.skill_relevance[d.key] !== false : true);
                     const v = Number(p[d.key] || 0);
                     const c = v >= 75 ? 'var(--brand-forest)' : v >= 55 ? 'var(--brand-amber)' : '#dc2626';
                     return (
-                      <div key={d.key}>
+                      <div key={d.key} style={{ opacity: isRelevant ? 1 : 0.45 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', marginBottom: 2 }}>
                           <span className="muted">{d.label}</span>
-                          <strong>{v}</strong>
+                          {isRelevant ? (
+                            <strong>{v}</strong>
+                          ) : (
+                            <span className="muted" style={{ fontSize: '0.72rem', fontStyle: 'italic' }}>
+                              Tidak Relevan
+                            </span>
+                          )}
                         </div>
                         <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-muted)', overflow: 'hidden' }}>
-                          <div style={{ width: `${v}%`, height: '100%', background: c, borderRadius: 99 }} />
+                          {isRelevant && (
+                            <div style={{ width: `${v}%`, height: '100%', background: c, borderRadius: 99 }} />
+                          )}
                         </div>
                       </div>
                     );
@@ -764,6 +801,8 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                         ...p,
                         isNew: false,
                         functions_text: (p.functions || []).join(', '),
+                        skill_assessment_enabled: Number(p.skill_assessment_enabled ?? 1),
+                        skill_relevance: p.skill_relevance || defaultSkillRelevance(Number(p.skill_assessment_enabled ?? 1) !== 0),
                       })
                     }
                   >
@@ -1749,35 +1788,150 @@ export default function PemberdayaanSdmPage({ currentUser, onNotify }) {
                 Lulus Sertifikasi Operator Pabrik MARTEN
               </label>
 
-              <div
-                style={{
-                  padding: 14,
-                  borderRadius: 10,
-                  background: 'var(--bg-surface-subtle)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: 10, color: 'var(--ink-secondary)' }}>
-                  Penilaian 6 Domain Kompetensi (0–100)
-                </div>
-                <div className="form-grid">
-                  {SKILL_DOMAINS.map((d) => (
-                    <div key={d.key} className="field">
-                      <label style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>{d.label}</span>
-                        <strong style={{ color: 'var(--brand-forest)' }}>{staffModal[d.key]}</strong>
-                      </label>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={staffModal[d.key] || 0}
-                        onChange={(e) => setStaffModal({ ...staffModal, [d.key]: Number(e.target.value) })}
-                      />
+              {(() => {
+                const globalEnabled = Number(staffModal.skill_assessment_enabled ?? 1) !== 0;
+                const relMap = staffModal.skill_relevance || defaultSkillRelevance(globalEnabled);
+                const relevantKeys = globalEnabled ? SKILL_DOMAINS.filter((d) => relMap[d.key] !== false) : [];
+                const previewAvg = relevantKeys.length
+                  ? (
+                      relevantKeys.reduce((acc, d) => acc + Number(staffModal[d.key] || 0), 0) /
+                      relevantKeys.length
+                    ).toFixed(1)
+                  : null;
+
+                return (
+                  <div
+                    style={{
+                      padding: 14,
+                      borderRadius: 10,
+                      background: 'var(--bg-surface-subtle)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--ink-primary)' }}>
+                          Penilaian Item Sertifikasi &amp; Skill Pabrik (0–100)
+                        </div>
+                        <div className="muted" style={{ fontSize: '0.73rem' }}>
+                          {previewAvg !== null
+                            ? `Rata² Skill aktif: ${previewAvg} (${relevantKeys.length}/6 item relevan)`
+                            : 'Semua item Tidak Relevan — bar nilai tidak aktif & rata-rata skill tidak ditampilkan'}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          id="btn-toggle-all-skills-relevance"
+                          type="button"
+                          className={`btn btn-sm ${globalEnabled && relevantKeys.length > 0 ? 'btn-primary' : 'btn-outline'}`}
+                          onClick={() => {
+                            const nextOn = !(globalEnabled && relevantKeys.length > 0);
+                            setStaffModal({
+                              ...staffModal,
+                              skill_assessment_enabled: nextOn ? 1 : 0,
+                              skill_relevance: defaultSkillRelevance(nextOn),
+                            });
+                          }}
+                        >
+                          {globalEnabled && relevantKeys.length > 0 ? 'Semua: Relevan' : 'Semua: Tidak Relevan'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          title="Nonaktifkan 4 item teknis pabrik untuk staf Penjualan / Keuangan"
+                          onClick={() =>
+                            setStaffModal({
+                              ...staffModal,
+                              skill_assessment_enabled: 1,
+                              skill_relevance: {
+                                skill_formulasi: false,
+                                skill_sop_air_panas: false,
+                                skill_mesin: false,
+                                skill_k3_listrik: false,
+                                skill_qc_yield: true,
+                                skill_manajemen: true,
+                              },
+                            })
+                          }
+                        >
+                          Preset Non-Pabrik
+                        </button>
+                      </div>
                     </div>
-                  ))}
-                </div>
-              </div>
+
+                    <div className="form-grid">
+                      {SKILL_DOMAINS.map((d) => {
+                        const isItemRel = globalEnabled && relMap[d.key] !== false;
+                        return (
+                          <div
+                            key={d.key}
+                            className="field"
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              background: 'var(--bg-surface)',
+                              border: '1px solid var(--border-subtle)',
+                              opacity: isItemRel ? 1 : 0.52,
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 6,
+                                marginBottom: 4,
+                              }}
+                            >
+                              <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>{d.label}</span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                {isItemRel && (
+                                  <strong className="mono" style={{ fontSize: '0.8rem', color: 'var(--brand-forest)' }}>
+                                    {staffModal[d.key]}
+                                  </strong>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`badge ${isItemRel ? 'badge-ok' : 'badge-neutral'}`}
+                                  style={{ cursor: 'pointer', border: 'none', fontSize: '0.68rem', padding: '2px 7px' }}
+                                  onClick={() => {
+                                    const nextMap = { ...relMap, [d.key]: !isItemRel };
+                                    const anyOn = SKILL_DOMAINS.some((x) => nextMap[x.key] !== false);
+                                    setStaffModal({
+                                      ...staffModal,
+                                      skill_assessment_enabled: anyOn ? 1 : 0,
+                                      skill_relevance: nextMap,
+                                    });
+                                  }}
+                                >
+                                  {isItemRel ? 'Relevan' : 'Tidak Relevan'}
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              disabled={!isItemRel}
+                              value={isItemRel ? staffModal[d.key] || 0 : 0}
+                              onChange={(e) => setStaffModal({ ...staffModal, [d.key]: Number(e.target.value) })}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="field">
                 <label>Catatan Pembinaan &amp; Pemberdayaan</label>

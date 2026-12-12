@@ -724,23 +724,26 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(oap.data.profile.autonomy_stage, 'Lepas Sebagian');
   });
 
-  it('Runs all 5 Background Automations, records runs & deduplicated alerts, and supports toggling/resolving', async () => {
+  it('Runs all 6 Background Automations (incl. AUTO-06 bi-weekly doc sync), records runs & deduplicated alerts, and supports toggling/resolving', async () => {
     const login = await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' });
     const token = login.data.token;
 
     const initial = await request('GET', '/api/automations');
     assert.equal(initial.status, 200);
-    assert.equal(initial.data.jobs.length, 5);
+    assert.equal(initial.data.jobs.length, 6);
+    const auto6 = initial.data.jobs.find((j) => j.job_key === 'doc_biweekly_sync');
+    assert.ok(auto6);
+    assert.equal(auto6.interval_minutes, 5040);
 
     const runAll = await request('POST', '/api/automations/run-all', { allow_live: false }, token);
     assert.equal(runAll.status, 200);
-    assert.equal(runAll.data.total_executed, 5);
-    assert.equal(runAll.data.succeeded, 5);
+    assert.equal(runAll.data.total_executed, 6);
+    assert.equal(runAll.data.succeeded, 6);
     assert.equal(runAll.data.failed, 0);
 
     const after = await request('GET', '/api/automations');
     assert.equal(after.status, 200);
-    assert.ok(after.data.recent_runs.length >= 5);
+    assert.ok(after.data.recent_runs.length >= 6);
     assert.ok(after.data.alerts.length >= 4);
 
     // Toggle interval & pause/resume a job
@@ -1515,6 +1518,117 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
 
     // Clear Emergency Stop
     await request('POST', '/api/emergency-stop', { active: false }, pakEngToken);
+  });
+
+  // #45 — HR Skill Relevance: Relevant / Not Relevant per item & global Non-Pabrik toggle
+  it('HR Skill Relevance: disables avg_skill when all items Not Relevant and computes average only across relevant skills', async () => {
+    const createNonFactory = await request(
+      'POST',
+      '/api/hr/profiles',
+      {
+        full_name: 'Staf Pemasaran Test',
+        role_title: 'Penjualan & Pemasaran',
+        department: 'Komersial & Kas',
+        skill_assessment_enabled: false,
+        skill_formulasi: 0,
+        skill_sop_air_panas: 0,
+        skill_mesin: 0,
+        skill_k3_listrik: 0,
+        skill_qc_yield: 100,
+        skill_manajemen: 100,
+      },
+      theoToken
+    );
+    assert.equal(createNonFactory.status, 201);
+    const uname = createNonFactory.data.profile.username;
+    assert.equal(createNonFactory.data.profile.skill_assessment_enabled, 0);
+    assert.equal(createNonFactory.data.profile.avg_skill, null);
+    assert.equal(createNonFactory.data.profile.has_relevant_skills, false);
+
+    // Enable only 2 non-production skills (QC & Manajemen = 100, 100) while keeping 4 factory skills Not Relevant
+    const patchPartial = await request(
+      'PATCH',
+      `/api/hr/profiles/${uname}`,
+      {
+        skill_assessment_enabled: true,
+        skill_relevance: {
+          skill_formulasi: false,
+          skill_sop_air_panas: false,
+          skill_mesin: false,
+          skill_k3_listrik: false,
+          skill_qc_yield: true,
+          skill_manajemen: true,
+        },
+      },
+      theoToken
+    );
+    assert.equal(patchPartial.status, 200);
+    assert.equal(patchPartial.data.profile.relevant_skill_count, 2);
+    assert.equal(patchPartial.data.profile.avg_skill, 100);
+
+    // Clean up test staff
+    await request('DELETE', `/api/hr/profiles/${uname}`, null, theoToken);
+  });
+
+  // #46 — Technical Specs & Living Dissertation Sync (instant button + bi-weekly schedule metadata)
+  it('POST /api/docs/spesifikasi-awal/sync updates specs manifest and generates Dissertation DOCX & AI-Handoff MD', async () => {
+    const syncRes = await request('POST', '/api/docs/spesifikasi-awal/sync', {}, theoToken);
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.data.ok, true);
+    assert.ok(syncRes.data.last_synced_at);
+    assert.ok(syncRes.data.next_scheduled_sync_at);
+    assert.ok(syncRes.data.sqlite_table_count >= 35);
+
+    const specs = await request('GET', '/api/docs/spesifikasi-awal');
+    assert.equal(specs.status, 200);
+    assert.ok(specs.data.last_synced_at);
+    assert.match(specs.data.sync_schedule, /2x seminggu/i);
+  });
+
+  // #47 — Living Dissertation S3 Hub (PBPM/PALM/ASSET+STES=Abad21), downloads & Multi-AI feedback CRUD
+  it('GET /api/dissertation serves PBPM/PALM/ASSET+STES=Abad21, SE Consultant assessment, downloads & Multi-AI feedback CRUD', async () => {
+    const diss = await request('GET', '/api/dissertation');
+    assert.equal(diss.status, 200);
+    assert.equal(diss.data.conceptual_pillars.length, 3);
+    assert.ok(diss.data.conceptual_pillars.some((p) => p.code === 'PBPM'));
+    assert.ok(diss.data.conceptual_pillars.some((p) => p.code === 'PALM'));
+    assert.ok(diss.data.conceptual_pillars.some((p) => p.code === 'ASSET+STES=Abad21'));
+    assert.ok(diss.data.consultant_assessment.team_profile.length >= 4);
+    assert.ok(diss.data.measurement_instruments.length >= 6);
+
+    const addFb = await request(
+      'POST',
+      '/api/dissertation/feedback',
+      {
+        source_platform: 'Claude.ai',
+        target_chapter: 'Bab II — Kerangka Teori (PBPM/PALM/STES)',
+        title: 'Sintesis Literatur Indigenous Data Sovereignty & PALM',
+        content_md: 'Integrasi CARE Principles memperkuat dimensi budaya pada ASSET (Alam-Manusia-Budaya).',
+        tags: 'PBPM, CARE, PALM',
+        auto_sync: true,
+      },
+      theoToken
+    );
+    assert.equal(addFb.status, 201);
+    const fbId = addFb.data.feedback.id;
+    assert.ok(fbId > 0);
+
+    // Download AI-Handoff Markdown & DOCX
+    const dlMd = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_AI_Handoff.md`);
+    assert.equal(dlMd.status, 200);
+    const mdBody = await dlMd.text();
+    assert.match(mdBody, /ASSET \(Alam–Manusia–Budaya\) \+ STES = Abad21/);
+    assert.match(mdBody, /Sintesis Literatur Indigenous Data Sovereignty & PALM/);
+
+    const dlDocx = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_PBPM_PALM_STES.docx`);
+    assert.equal(dlDocx.status, 200);
+    const docxBuf = Buffer.from(await dlDocx.arrayBuffer());
+    assert.ok(docxBuf.length > 5000);
+
+    // Delete feedback entry cleanly
+    const delFb = await request('DELETE', `/api/dissertation/feedback/${fbId}`, null, theoToken);
+    assert.equal(delFb.status, 200);
+    assert.equal(delFb.data.deleted, true);
   });
 });
 

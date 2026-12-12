@@ -403,3 +403,22 @@ Berikut adalah daftar paket pekerjaan (*Work Orders*) terstruktur dari User/Prod
 - **Workbook Excel Master (`Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx`):** Berisi 6 sheet terintegrasi lengkap dengan **Matriks Traceability 190 Item Checklist v4** (`4_Matriks_190_Checklist`), pemetaan 14 Langkah FBD, URS, ARS, dan Work-Order Backlog berformula otomatis.
 - **Dokumen Word Resmi (`Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.docx`):** Format siap tanda tangan manajemen & vendor/tim SE, menyertakan gambar `FBD_Alur_Proses_Pabrik_Pakan_MARTEN_Wanggar_v1.png` tertanam.
 - **Dokumen PDF Siap Cetak (`Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.pdf`):** Versi distribusi terkendali tata letak A4 eksekutif dengan diagram FBD resolusi penuh.
+
+---
+
+<!-- LIVE_AUTO_SYNC_START -->
+## Lampiran Sinkronisasi Otomatis Terkini (Live Snapshot ePabrik)
+
+> **Diperbarui Otomatis:** `2026-12-12T01:03:28.459Z` | **Git Commit:** `0bc6d54` | **Versi Living STES:** `v2.0.10`
+> **Jadwal Auto-Sync:** Minimal 2× seminggu (setiap 84 jam / 3,5 hari via `AUTO-06`) atau kapan saja via tombol **Sinkron & Update Dokumen**.
+
+| Komponen Sistem | Kondisi Terkini (Live) |
+|---|---|
+| Jumlah Tabel SQLite WAL | **51 tabel aktif** |
+| Background Automations | **6 agen aktif** (AUTO-01 s.d. AUTO-06) |
+| Ekosistem Google Drive | **16 folder aktif + 1 arsip** (1308 file terindeks) |
+| Fitur Prioritas 0, 1, 2 (W1) | **Tersinkron Penuh** (TDU Pelet, Weighed Guard >3%, Gate D1 + Auto-NCR, QC Hold/Rework/Lab SNI, FEFO & Mock Recall, Tracker Regulasi 60-hr, Pra-Olah >14%, Kalibrasi/Sparepart/LOTO/ASF, Android Offline-First Idempoten) |
+| Modul Pemberdayaan SDM | **6 personel aktif** — mendukung opsi **Relevan / Tidak Relevan** per item sertifikasi pabrik & toggle global Non-Pabrik |
+| Living Dissertation S3 Hub | **Aktif** (PBPM · PALM · `ASSET + STES = Abad21`, ekspor `.docx` & `.md` AI-Handoff, 0 umpan balik kajian terserap) |
+| Data Operasional Terkini | 0 batch riil · 17 penerimaan Gate D1 · 0 lot FEFO · 0 uji rendam TDU |
+<!-- LIVE_AUTO_SYNC_END -->

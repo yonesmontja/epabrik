@@ -20,6 +20,7 @@ import {
   FactoryProcessFlowDiagram,
 } from '../components/StesDiagrams';
 import TechSpecsPanel from '../components/TechSpecsPanel';
+import DissertationResearchPanel from '../components/DissertationResearchPanel';
 
 export default function DokumenStesPage({ currentUser, onNotify }) {
   const [stes, setStes] = useState(null);
@@ -104,7 +105,7 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
               Dokumen STES (Sains, Teknologi, Entrepreneurship & Sosial)
             </h2>
             <p style={{ color: 'rgba(255,255,255,0.82)', fontSize: 13, marginTop: 6 }}>
-              Dokumentasi ilmiah & teknis hidup (<em>living monograph</em>) PT Kampung Papua Global (KPG) yang memadukan Blueprint Rekayasa Perangkat Lunak setingkat Disertasi dengan kerangka <strong>Useful Knowledge Joel Mokyr (Nobel Ekonomi 2025)</strong>.
+              Dokumentasi ilmiah & teknis hidup (<em>living monograph</em>) PT Kampung Papua Global (KPG) yang memadukan Blueprint Rekayasa Perangkat Lunak setingkat Disertasi dengan kerangka <strong>Useful Knowledge Joel Mokyr (Nobel Ekonomi 2025)</strong> serta paradigma <strong>PBPM · PALM · ASSET + STES = Abad21</strong>.
             </p>
             <div className="mono" style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.68)', marginTop: 8 }}>
               Sinkronisasi terakhir: {stes.meta.generated_at.replace('T', ' ').slice(0, 19)} UTC · {m.total_batches_active} batch aktif · {m.catalog_machines_count} katalog mesin · {m.gdrive_files_count} file GDrive
@@ -129,8 +130,8 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
         </div>
       </div>
 
-      {/* Paket Dokumen Teknis Konsep Awal (.xlsx, .pdf, .docx, .md) + GDrive 03_Pabrik_Pakan */}
-      <TechSpecsPanel />
+      {/* Paket Dokumen Teknis Konsep Awal (.xlsx, .pdf, .docx, .md) + Auto-Sync 2x/Minggu */}
+      <TechSpecsPanel onNotify={onNotify} />
 
       {/* Document Switcher Tabs */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
@@ -143,6 +144,14 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
             <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
             Dokumen 2: STES & Useful Knowledge (Joel Mokyr)
           </button>
+          <button
+            id="tab-disertasi-s3"
+            className={`tab-btn ${activeDoc === 'dissertation' ? 'active' : ''}`}
+            onClick={() => setActiveDoc('dissertation')}
+          >
+            <BookOpen size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
+            Disertasi S3 &amp; Kajian Multi-AI (PBPM · PALM)
+          </button>
           <button className={`tab-btn ${activeDoc === 'revisions' ? 'active' : ''}`} onClick={() => setActiveDoc('revisions')}>
             <History size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
             Riwayat Versi & Daftar Pustaka ({stes.revisions.length})
@@ -153,6 +162,8 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
           <Plus size={14} /> Catat Revisi Baru STES
         </button>
       </div>
+
+      {activeDoc === 'dissertation' && <DissertationResearchPanel onNotify={onNotify} />}
 
       {/* ==================== DOKUMEN 1: BLUEPRINT SOFTWARE ENGINEERING ==================== */}
       {activeDoc === 'doc1' && (
