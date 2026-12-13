@@ -1,5 +1,5 @@
 const { getDb } = require('../db/database');
-const { requireAuth, requireRoles, recordAudit } = require('../middleware/auth');
+const { requireAuth, requireRoles, requireCapability, requireAnyCapability, recordAudit } = require('../middleware/auth');
 const { solveAllFormulas, evaluateProductionBatch, round } = require('../services/formulaEngine');
 const {
   getConfigMap,
@@ -57,7 +57,7 @@ function registerW1Routes(router) {
   // =========================================================================
   // PRIORITAS 0: TDU PELET (RENDAM, PILIHAN 3 PALUNG, INTAKE HARIAN)
   // =========================================================================
-  router.get('/tdu-pellet', (_req, res) => {
+  router.get('/tdu-pellet', requireCapability('view_framework'), (_req, res) => {
     const db = getDb();
     res.json(computeTduPelletSummary(db));
   });
@@ -434,7 +434,7 @@ function registerW1Routes(router) {
   );
 
   // External Lab Test Results (WO-08)
-  router.get('/lab-tests', (_req, res) => {
+  router.get('/lab-tests', requireCapability('view_production'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM lab_test_results ORDER BY test_date DESC, id DESC LIMIT 100').all();
     const sniTargets = {
@@ -530,7 +530,7 @@ function registerW1Routes(router) {
   // =========================================================================
   // PRIORITAS 1 (WO-12): FEFO FINISHED GOODS LOTS & TRACEABILITY / MOCK RECALL
   // =========================================================================
-  router.get('/finished-goods/lots', (req, res) => {
+  router.get('/finished-goods/lots', requireAnyCapability('view_inventory', 'view_sales', 'view_production'), (req, res) => {
     const db = getDb();
     const lots = getFefoLots(db, {
       status: req.query.status ? String(req.query.status).toUpperCase() : '',
@@ -556,14 +556,14 @@ function registerW1Routes(router) {
     });
   });
 
-  router.get('/traceability/:batchCode', (req, res) => {
+  router.get('/traceability/:batchCode', requireCapability('view_traceability'), (req, res) => {
     const db = getDb();
     const trace = buildBatchTraceability(db, req.params.batchCode);
     if (!trace) return res.status(404).json({ error: `Batch "${req.params.batchCode}" tidak ditemukan.` });
     res.json(trace);
   });
 
-  router.get('/traceability/:batchCode/recall-report', (req, res) => {
+  router.get('/traceability/:batchCode/recall-report', requireCapability('view_traceability'), (req, res) => {
     const db = getDb();
     const trace = buildBatchTraceability(db, req.params.batchCode);
     if (!trace) return res.status(404).json({ error: `Batch "${req.params.batchCode}" tidak ditemukan.` });
@@ -579,7 +579,7 @@ function registerW1Routes(router) {
   // =========================================================================
   // PRIORITAS 1 (WO-13): TRACKER REGULASI & SERTIFIKASI
   // =========================================================================
-  router.get('/regulatory', (_req, res) => {
+  router.get('/regulatory', requireCapability('view_framework'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM regulatory_compliance ORDER BY id ASC').all();
     const nowMs = Date.now();
@@ -691,7 +691,7 @@ function registerW1Routes(router) {
   // =========================================================================
   // PRIORITAS 2 (WO-07): LOG PRA-OLAH BAHAN (PENGERINGAN JAGUNG & EM4)
   // =========================================================================
-  router.get('/preprocess', (_req, res) => {
+  router.get('/preprocess', requireCapability('view_production'), (_req, res) => {
     const db = getDb();
     const logs = db.prepare('SELECT * FROM preprocess_logs ORDER BY log_date DESC, id DESC LIMIT 120').all();
     res.json({
@@ -705,7 +705,7 @@ function registerW1Routes(router) {
 
   router.post(
     '/preprocess',
-    requireRoles('operator', 'supervisor', 'pj_pabrik', 'manajer_proyek', 'direktur'),
+    requireCapability('input_preprocess'),
     (req, res) => {
       const db = getDb();
       const b = req.body || {};
@@ -772,7 +772,7 @@ function registerW1Routes(router) {
   // =========================================================================
   // PRIORITAS 2 (WO-10): KALIBRASI, SUKU CADANG KRITIS, LOTO & BIOSECURITY ASF
   // =========================================================================
-  router.get('/calibrations', (_req, res) => {
+  router.get('/calibrations', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM equipment_calibrations ORDER BY next_due_date ASC, id ASC').all();
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -865,7 +865,7 @@ function registerW1Routes(router) {
     }
   );
 
-  router.get('/spareparts', (_req, res) => {
+  router.get('/spareparts', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM critical_spareparts ORDER BY (current_qty <= min_stock_qty) DESC, id ASC').all();
     const enriched = rows.map((r) => ({
@@ -977,7 +977,7 @@ function registerW1Routes(router) {
     }
   );
 
-  router.get('/safety-checklists', (_req, res) => {
+  router.get('/safety-checklists', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM shift_safety_checklists ORDER BY check_date DESC, id DESC LIMIT 100').all();
     res.json({ items: rows });
@@ -1028,7 +1028,7 @@ function registerW1Routes(router) {
     }
   );
 
-  router.get('/biosecurity', (_req, res) => {
+  router.get('/biosecurity', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM vehicle_biosecurity_logs ORDER BY visit_date DESC, id DESC LIMIT 100').all();
     res.json({ items: rows });

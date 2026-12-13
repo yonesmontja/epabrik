@@ -84,8 +84,9 @@ function seedDatabase(db, { reset = false, includeTrialProductionLogs = false } 
       }
     }
 
-    // 1. Users (Real KPG MARTEN Team — default PIN: 1234)
+    // 1. Users (Super Admin + Real KPG MARTEN Team — default PIN: 1234)
     const users = [
+      ['admin', 'Super Admin', 'admin', 'Super Administrator Sistem', 'Super Akses Penuh (100% Sistem)', '1234', '0812-4001-0000', 1],
       ['theo', 'Theo', 'pj_pabrik', 'Penanggung Jawab Pabrik (PJ)', 'Putuskan Sendiri (Operasional)', '1234', '0812-4001-0001', 0],
       ['gabriel', 'Gabriel', 'supervisor', 'Pelaksana Lapangan Senior', 'Operasi & QC Harian', '1234', '0812-4001-0002', 1],
       ['dion', 'Dion', 'manajer_proyek', 'Manajer Proyek & Formulator', 'Konsultasi & Approval Formula', '1234', '0812-4001-0003', 1],
@@ -1162,6 +1163,15 @@ function seedW1OperationalRegistries(db) {
 }
 
 function ensureNewTablesPopulated(db) {
+  // Ensure Super Administrator account exists on existing upgraded DBs (default PIN: 1234)
+  const existingAdmin = db.prepare("SELECT id FROM users WHERE username = 'admin'").get();
+  if (!existingAdmin) {
+    db.prepare(`
+      INSERT INTO users (username, full_name, role, title, authority_level, pin_hash, phone, certified_operator, active)
+      VALUES ('admin', 'Super Admin', 'admin', 'Super Administrator Sistem', 'Super Akses Penuh (100% Sistem)', ?, '0812-4001-0000', 1, 1)
+    `).run(hashPin('1234'));
+  }
+
   const catCount = db.prepare('SELECT COUNT(*) AS cnt FROM machine_catalog').get().cnt;
   if (catCount === 0) {
     seedMachineCatalog(db);

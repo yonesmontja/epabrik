@@ -35,8 +35,8 @@ export default function QmsLabRegulatoryPanel({ user, onNotify }) {
     notes: '',
   });
 
-  const canManageLab = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(user?.role);
-  const canManageReg = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(user?.role);
+  const canManageLab = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(user?.role);
+  const canManageReg = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(user?.role);
 
   async function loadAll() {
     try {

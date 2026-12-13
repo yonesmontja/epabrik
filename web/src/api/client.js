@@ -55,3 +55,11 @@ export function formatNum(val, decimals = 1) {
     maximumFractionDigits: decimals,
   });
 }
+
+export function buildAuthUrl(urlPath) {
+  const auth = getStoredAuth();
+  if (!auth?.token) return urlPath;
+  const sep = urlPath.includes('?') ? '&' : '?';
+  return `${urlPath}${sep}token=${encodeURIComponent(auth.token)}`;
+}
+

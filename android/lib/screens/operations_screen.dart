@@ -28,7 +28,10 @@ class _OperationsScreenState extends State<OperationsScreen> {
 
   void _openSaleSheet({int? editIndex, SalesEntry? editSale}) {
     final isEdit = editIndex != null && editSale != null;
-    const validTypes = ['Order', 'Order Distributor', 'Marketing', 'Ongkir', 'Operasional'];
+    final allowExpenses = widget.store.canSeeCashExpenses;
+    final validTypes = allowExpenses
+        ? const ['Order', 'Order Distributor', 'Marketing', 'Ongkir', 'Operasional']
+        : const ['Order', 'Order Distributor', 'Marketing'];
     String type = (editSale != null && validTypes.contains(editSale.type)) ? editSale.type : 'Order';
     final custCtrl = TextEditingController(text: editSale?.customerName ?? '');
     final sak25Ctrl = TextEditingController(text: '${editSale?.sak25 ?? 1}');
@@ -54,7 +57,9 @@ class _OperationsScreenState extends State<OperationsScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      isEdit ? 'Edit Transaksi Kas / Penjualan' : 'Catat Penjualan / Sampel / Biaya Kas',
+                      isEdit
+                          ? 'Edit Transaksi Penjualan'
+                          : (allowExpenses ? 'Catat Penjualan / Sampel / Biaya Kas' : 'Catat Order / Sampel Pelanggan'),
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -65,12 +70,14 @@ class _OperationsScreenState extends State<OperationsScreen> {
               DropdownButtonFormField<String>(
                 initialValue: type,
                 decoration: const InputDecoration(labelText: 'Jenis Transaksi'),
-                items: const [
-                  DropdownMenuItem(value: 'Order', child: Text('Order Pelanggan (Masuk Kas)')),
-                  DropdownMenuItem(value: 'Order Distributor', child: Text('Order Distributor')),
-                  DropdownMenuItem(value: 'Marketing', child: Text('Sampel Marketing (Rp 0)')),
-                  DropdownMenuItem(value: 'Ongkir', child: Text('Biaya Ongkir (Keluar)')),
-                  DropdownMenuItem(value: 'Operasional', child: Text('Biaya Operasional / BBM (Keluar)')),
+                items: [
+                  const DropdownMenuItem(value: 'Order', child: Text('Order Pelanggan (Masuk Kas)')),
+                  const DropdownMenuItem(value: 'Order Distributor', child: Text('Order Distributor')),
+                  const DropdownMenuItem(value: 'Marketing', child: Text('Sampel Marketing (Rp 0)')),
+                  if (allowExpenses) ...const [
+                    DropdownMenuItem(value: 'Ongkir', child: Text('Biaya Ongkir (Keluar)')),
+                    DropdownMenuItem(value: 'Operasional', child: Text('Biaya Operasional / BBM (Keluar)')),
+                  ],
                 ],
                 onChanged: (v) => setModalState(() => type = v ?? 'Order'),
               ),
@@ -359,8 +366,20 @@ class _OperationsScreenState extends State<OperationsScreen> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
+    final subtabs = store.allowedOpsSubtabs;
+    final visibleSales = store.sales
+        .asMap()
+        .entries
+        .where(
+          (e) =>
+              store.canSeeCashExpenses ||
+              (e.value.credit == 0 && e.value.type != 'Ongkir' && e.value.type != 'Operasional'),
+        )
+        .toList();
+
     return DefaultTabController(
-      length: 4,
+      key: ValueKey(subtabs.join(',')),
+      length: subtabs.length,
       child: Column(
         children: [
           Container(
@@ -368,125 +387,138 @@ class _OperationsScreenState extends State<OperationsScreen> {
               color: Colors.white.withValues(alpha: 0.85),
               border: const Border(bottom: BorderSide(color: MartenTheme.border)),
             ),
-            child: const TabBar(
+            child: TabBar(
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               labelColor: MartenTheme.forest,
               indicatorColor: MartenTheme.forest,
               tabs: [
-                Tab(text: 'Penjualan'),
-                Tab(text: 'Mesin & PLN'),
-                Tab(text: '4W1H & Sync'),
-                Tab(text: 'Dokumen STES'),
+                if (subtabs.contains('sales')) const Tab(text: 'Penjualan'),
+                if (subtabs.contains('pln')) const Tab(text: 'Mesin & PLN'),
+                if (subtabs.contains('tasks')) const Tab(text: '4W1H & Sync'),
+                if (subtabs.contains('stes')) const Tab(text: 'Dokumen STES'),
               ],
             ),
           ),
           Expanded(
             child: TabBarView(
               children: [
-                // Tab 1: Sales & Cash Ledger
-                ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Container(
-                      decoration: MartenTheme.glassCardDecoration(),
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Saldo Kas Penjualan', style: TextStyle(fontSize: 12, color: MartenTheme.inkMuted)),
-                              Text(
-                                formatRupiah(store.totalCashBalance),
-                                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: MartenTheme.ok),
+                if (subtabs.contains('sales'))
+                  // Tab 1: Sales & Cash Ledger
+                  ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Container(
+                        decoration: MartenTheme.glassCardDecoration(),
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  store.canSeeCashExpenses ? 'Saldo Kas Penjualan' : 'Order & Sampel Pelanggan',
+                                  style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted),
+                                ),
+                                Text(
+                                  store.canSeeCashExpenses
+                                      ? formatRupiah(store.totalCashBalance)
+                                      : '${visibleSales.length} transaksi aktif',
+                                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: MartenTheme.ok),
+                                ),
+                              ],
+                            ),
+                            if (store.canRecordSales)
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
+                                onPressed: () => _openSaleSheet(),
+                                icon: const Icon(Icons.add, size: 16),
+                                label: const Text('Catat'),
                               ),
-                            ],
-                          ),
-                          FilledButton.icon(
-                            style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
-                            onPressed: () => _openSaleSheet(),
-                            icon: const Icon(Icons.add, size: 16),
-                            label: const Text('Catat'),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    ...store.sales.asMap().entries.map(
-                      (entry) {
-                        final idx = entry.key;
-                        final s = entry.value;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Container(
-                            decoration: MartenTheme.glassCardDecoration(),
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-                              title: Text(s.customerName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              subtitle: Text('${s.date} · ${s.type} · ${s.notes}', style: const TextStyle(fontSize: 11.5)),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    s.debit > 0
-                                        ? '+${formatRupiah(s.debit)}'
-                                        : (s.credit > 0 ? '-${formatRupiah(s.credit)}' : 'Sampel'),
-                                    style: TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 12,
-                                      color: s.debit > 0
-                                          ? MartenTheme.ok
-                                          : (s.credit > 0 ? MartenTheme.danger : MartenTheme.inkMuted),
+                      const SizedBox(height: 10),
+                      ...visibleSales.map(
+                        (entry) {
+                          final idx = entry.key;
+                          final s = entry.value;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Container(
+                              decoration: MartenTheme.glassCardDecoration(),
+                              child: ListTile(
+                                contentPadding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+                                title: Text(s.customerName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                                subtitle: Text('${s.date} · ${s.type} · ${s.notes}', style: const TextStyle(fontSize: 11.5)),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      s.debit > 0
+                                          ? '+${formatRupiah(s.debit)}'
+                                          : (s.credit > 0 ? '-${formatRupiah(s.credit)}' : 'Sampel'),
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12,
+                                        color: s.debit > 0
+                                            ? MartenTheme.ok
+                                            : (s.credit > 0 ? MartenTheme.danger : MartenTheme.inkMuted),
+                                      ),
                                     ),
-                                  ),
-                                  PopupMenuButton<String>(
-                                    icon: const Icon(Icons.more_vert_rounded, size: 19, color: MartenTheme.inkMuted),
-                                    onSelected: (action) {
-                                      if (action == 'edit') {
-                                        _openSaleSheet(editIndex: idx, editSale: s);
-                                      } else if (action == 'delete') {
-                                        widget.store.deleteSale(idx);
-                                      }
-                                    },
-                                    itemBuilder: (_) => const [
-                                      PopupMenuItem(
-                                        value: 'edit',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
-                                            SizedBox(width: 8),
-                                            Text('Edit Transaksi', style: TextStyle(fontSize: 13)),
+                                    if (store.canRecordSales)
+                                      PopupMenuButton<String>(
+                                        icon: const Icon(Icons.more_vert_rounded, size: 19, color: MartenTheme.inkMuted),
+                                        onSelected: (action) {
+                                          if (action == 'edit') {
+                                            _openSaleSheet(editIndex: idx, editSale: s);
+                                          } else if (action == 'delete') {
+                                            widget.store.deleteSale(idx);
+                                          }
+                                        },
+                                        itemBuilder: (_) => [
+                                          const PopupMenuItem(
+                                            value: 'edit',
+                                            child: Row(
+                                              children: [
+                                                Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
+                                                SizedBox(width: 8),
+                                                Text('Edit Transaksi', style: TextStyle(fontSize: 13)),
+                                              ],
+                                            ),
+                                          ),
+                                          if (store.canSeeCashExpenses) ...const [
+                                            PopupMenuDivider(),
+                                            PopupMenuItem(
+                                              value: 'delete',
+                                              child: Row(
+                                                children: [
+                                                  Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                                  SizedBox(width: 8),
+                                                  Text('Hapus', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
+                                                ],
+                                              ),
+                                            ),
                                           ],
-                                        ),
-                                      ),
-                                      PopupMenuDivider(),
-                                      PopupMenuItem(
-                                        value: 'delete',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
-                                            SizedBox(width: 8),
-                                            Text('Hapus', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
+                                        ],
+                                      )
+                                    else
+                                      const SizedBox(width: 10),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
 
-                // Tab 2: Machines & PLN
-                ListView(
+                if (subtabs.contains('pln'))
+                  // Tab 2: Machines & PLN
+                  ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     Card(
@@ -635,8 +667,9 @@ class _OperationsScreenState extends State<OperationsScreen> {
                   ],
                 ),
 
-                // Tab 3: 4W1H Tasks, GDrive Connector & Server Sync Settings
-                ListView(
+                if (subtabs.contains('tasks'))
+                  // Tab 3: 4W1H Tasks, GDrive Connector & Server Sync Settings
+                  ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     Container(
@@ -780,22 +813,24 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: FilledButton.icon(
-                                  style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
-                                  onPressed: () async {
-                                    final messenger = ScaffoldMessenger.of(context);
-                                    await store.updateSettings(newUrl: _urlCtrl.text);
-                                    final msg = await store.triggerGoogleSheetsSyncViaServer();
-                                    messenger.showSnackBar(
-                                      SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.cloud_download_rounded, size: 16),
-                                  label: const Text('Sync 3 Sheets', style: TextStyle(fontSize: 12.5)),
+                              if (store.canTriggerSheetsSync) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      await store.updateSettings(newUrl: _urlCtrl.text);
+                                      final msg = await store.triggerGoogleSheetsSyncViaServer();
+                                      messenger.showSnackBar(
+                                        SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.cloud_download_rounded, size: 16),
+                                    label: const Text('Sync 3 Sheets', style: TextStyle(fontSize: 12.5)),
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ],
@@ -840,8 +875,8 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                     if (action == 'cycle') store.cycleTaskStatus(t.id);
                                     if (action == 'delete') store.deleteTask(t.id);
                                   },
-                                  itemBuilder: (_) => const [
-                                    PopupMenuItem(
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(
                                       value: 'cycle',
                                       child: Row(
                                         children: [
@@ -851,17 +886,19 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                         ],
                                       ),
                                     ),
-                                    PopupMenuDivider(),
-                                    PopupMenuItem(
-                                      value: 'delete',
-                                      child: Row(
-                                        children: [
-                                          Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
-                                          SizedBox(width: 8),
-                                          Text('Hapus Tugas', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
-                                        ],
+                                    if (store.canVerifyProduction) ...const [
+                                      PopupMenuDivider(),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                            SizedBox(width: 8),
+                                            Text('Hapus Tugas', style: TextStyle(fontSize: 13, color: MartenTheme.danger)),
+                                          ],
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ],
                                 ),
                               ],
@@ -873,19 +910,20 @@ class _OperationsScreenState extends State<OperationsScreen> {
                   ],
                 ),
 
-                // Tab 4: Dokumen STES (Blueprint Disertasi SE & Useful Knowledge Joel Mokyr)
-                ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Card(
-                      color: MartenTheme.forest,
-                      child: Padding(
-                        padding: const EdgeInsets.all(15),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'LIVING DOCUMENT STES · v1.8.0',
+                if (subtabs.contains('stes'))
+                  // Tab 4: Dokumen STES (Blueprint Disertasi SE & Useful Knowledge Joel Mokyr)
+                  ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Card(
+                        color: MartenTheme.forest,
+                        child: Padding(
+                          padding: const EdgeInsets.all(15),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'LIVING DOCUMENT STES · v1.9.0',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,

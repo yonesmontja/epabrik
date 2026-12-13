@@ -9,8 +9,22 @@ const {
   signToken,
   requireAuth,
   requireRoles,
+  requireCapability,
+  requireAnyCapability,
   recordAudit,
 } = require('../middleware/auth');
+const {
+  ROLE_POLICIES,
+  VALID_ROLES,
+  getRolePolicy,
+  isSuperAdminRole,
+  hasCapability,
+  buildHumanPermissionsList,
+  filterDashboardForRole,
+  filterCustomDatasetsForRole,
+  filterInventoryForRole,
+  filterFormulasForRole,
+} = require('../config/rbac');
 const {
   solveAllFormulas,
   calculateMixingBatch,
@@ -132,35 +146,32 @@ function createApiRouter() {
       certified_operator: Boolean(user.certified_operator),
     };
     const token = signToken(safeUser);
+    const rbacPolicy = getRolePolicy(safeUser.role);
     recordAudit(db, { ...req, user: safeUser }, {
       action: 'LOGIN',
       entity: 'users',
       entity_id: safeUser.username,
       details: `${safeUser.full_name} (${safeUser.title}) masuk ke sistem.`,
     });
-    res.json({ token, user: safeUser });
+    res.json({
+      token,
+      user: safeUser,
+      rbac: rbacPolicy,
+      is_super_admin: isSuperAdminRole(safeUser.role),
+      is_admin: hasCapability(safeUser.role, 'view_all_audit'),
+    });
   });
-
-  const ADMIN_ROLES = new Set(['manajer_proyek', 'direktur', 'pj_pabrik', 'admin']);
-
-  function buildUserPermissions(role) {
-    const isAdmin = ADMIN_ROLES.has(role);
-    const perms = ['Lihat Dashboard, Formulasi & Laporan WA', 'Catat Log Produksi & QC Harian', 'Ganti Key / PIN Akun Sendiri'];
-    if (['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(role)) {
-      perms.push('Verifikasi, Edit & Simpan Massal Batch Produksi');
-      perms.push('Ubah Status Rilis QC (HOLD / RELEASED / REWORK)');
-    }
-    if (isAdmin) {
-      perms.push('Kelola Konfigurasi Pabrik, SDM & Automations');
-      perms.push('Approval FORM_PR & Kontrol Emergency Stop K3');
-      perms.push('Akses Penuh Log Aktivitas Seluruh User (Audit Trail)');
-    }
-    return perms;
-  }
 
   router.get('/auth/me', (req, res) => {
     if (!req.user) {
-      return res.json({ user: null, profile: null, is_admin: false, permissions: [] });
+      return res.json({
+        user: null,
+        profile: null,
+        is_super_admin: false,
+        is_admin: false,
+        rbac: null,
+        permissions: [],
+      });
     }
     const db = getDb();
     const dbUser = db
@@ -170,14 +181,16 @@ function createApiRouter() {
       .prepare('SELECT department, employment_stage, career_target, mentor_name, autonomy_stage, functions_json, join_date FROM hr_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1')
       .get(req.user.username);
 
-    const isAdmin = ADMIN_ROLES.has(req.user.role);
-    const myActivityCount = db
-      .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE username = ? OR full_name = ?')
-      .get(req.user.username, req.user.full_name).cnt;
-
     const mergedUser = dbUser
       ? { ...dbUser, certified_operator: Boolean(dbUser.certified_operator) }
       : req.user;
+
+    const policy = getRolePolicy(mergedUser.role);
+    const isSuperAdmin = isSuperAdminRole(mergedUser.role);
+    const canViewAllAudit = hasCapability(mergedUser.role, 'view_all_audit');
+    const myActivityCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE username = ? OR full_name = ?')
+      .get(mergedUser.username, mergedUser.full_name).cnt;
 
     let hrFunctions = [];
     if (hrProfile?.functions_json) {
@@ -190,12 +203,15 @@ function createApiRouter() {
 
     res.json({
       user: mergedUser,
-      is_admin: isAdmin,
-      permissions: buildUserPermissions(mergedUser.role),
+      is_super_admin: isSuperAdmin,
+      is_admin: canViewAllAudit,
+      can_manage_users: hasCapability(mergedUser.role, 'manage_users'),
+      rbac: policy,
+      permissions: buildHumanPermissionsList(mergedUser.role),
       my_activity_count: myActivityCount,
       profile: {
         ...mergedUser,
-        department: hrProfile?.department || (isAdmin ? 'Manajemen & Tata Kelola' : 'Operasional Pabrik'),
+        department: hrProfile?.department || (canViewAllAudit ? 'Manajemen & Tata Kelola' : 'Operasional Pabrik'),
         employment_stage: hrProfile?.employment_stage || 'Aktif',
         career_target: hrProfile?.career_target || '-',
         mentor_name: hrProfile?.mentor_name || '-',
@@ -204,6 +220,184 @@ function createApiRouter() {
         functions: Array.isArray(hrFunctions) ? hrFunctions : [],
       },
     });
+  });
+
+  // RBAC Matrix reference (for authenticated users to inspect own policy, or admin to inspect all roles)
+  router.get('/rbac/matrix', requireAuth, (req, res) => {
+    if (isSuperAdminRole(req.user.role)) {
+      return res.json({
+        current_role: req.user.role,
+        roles: Object.values(ROLE_POLICIES),
+        valid_roles: VALID_ROLES,
+      });
+    }
+    return res.json({
+      current_role: req.user.role,
+      roles: [getRolePolicy(req.user.role)],
+      valid_roles: [req.user.role],
+    });
+  });
+
+  // SUPER ADMIN ONLY: User & Role Management CRUD
+  router.get('/admin/users', requireRoles('admin'), (_req, res) => {
+    const db = getDb();
+    const users = db
+      .prepare('SELECT id, username, full_name, role, title, authority_level, phone, certified_operator, active, created_at FROM users ORDER BY id ASC')
+      .all()
+      .map((u) => ({
+        ...u,
+        certified_operator: Boolean(u.certified_operator),
+        active: Boolean(u.active),
+        role_label: getRolePolicy(u.role).label,
+      }));
+    res.json({
+      users,
+      roles: Object.values(ROLE_POLICIES).map((r) => ({
+        role: r.role,
+        label: r.label,
+        tier: r.tier,
+        description: r.description,
+      })),
+    });
+  });
+
+  router.post('/admin/users', requireRoles('admin'), (req, res) => {
+    const b = req.body || {};
+    const username = String(b.username || '').trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '');
+    const fullName = String(b.full_name || '').trim();
+    const role = String(b.role || 'operator').trim().toLowerCase();
+    const pin = String(b.pin || '1234').trim();
+
+    if (!username || !fullName) {
+      return res.status(400).json({ error: 'Username dan nama lengkap wajib diisi.' });
+    }
+    if (!VALID_ROLES.includes(role)) {
+      return res.status(400).json({ error: `Role tidak valid. Pilihan: ${VALID_ROLES.join(', ')}` });
+    }
+    if (!/^\d{4,8}$/.test(pin)) {
+      return res.status(400).json({ error: 'PIN harus 4 hingga 8 digit angka.' });
+    }
+
+    const db = getDb();
+    const dup = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(username);
+    if (dup) {
+      return res.status(409).json({ error: `Username "${username}" sudah digunakan.` });
+    }
+
+    const roleMeta = getRolePolicy(role);
+    const title = String(b.title || roleMeta.label).trim();
+    const authority = String(b.authority_level || roleMeta.description).trim();
+    const phone = String(b.phone || '').trim();
+    const certified = b.certified_operator ? 1 : 0;
+
+    const info = db
+      .prepare(`
+        INSERT INTO users (username, full_name, role, title, authority_level, pin_hash, phone, certified_operator, active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      `)
+      .run(username, fullName, role, title, authority, hashPin(pin), phone, certified);
+
+    const created = db
+      .prepare('SELECT id, username, full_name, role, title, authority_level, phone, certified_operator, active, created_at FROM users WHERE id = ?')
+      .get(info.lastInsertRowid);
+
+    recordAudit(db, req, {
+      action: 'CREATE_USER',
+      entity: 'users',
+      entity_id: username,
+      details: `Super Admin menambahkan user ${fullName} (@${username}) dengan role ${role}.`,
+    });
+
+    res.status(201).json({
+      user: {
+        ...created,
+        certified_operator: Boolean(created.certified_operator),
+        active: Boolean(created.active),
+        role_label: roleMeta.label,
+      },
+    });
+  });
+
+  router.patch('/admin/users/:id', requireRoles('admin'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    }
+
+    const b = req.body || {};
+    const nextRole = b.role !== undefined ? String(b.role).trim().toLowerCase() : existing.role;
+    if (!VALID_ROLES.includes(nextRole)) {
+      return res.status(400).json({ error: `Role tidak valid. Pilihan: ${VALID_ROLES.join(', ')}` });
+    }
+    if (existing.username === 'admin' && (nextRole !== 'admin' || b.active === false || b.active === 0)) {
+      return res.status(400).json({ error: 'Akun Super Admin utama tidak boleh diturunkan rolenya atau dinonaktifkan.' });
+    }
+
+    let nextPinHash = existing.pin_hash;
+    let pinReset = false;
+    if (b.reset_pin !== undefined && String(b.reset_pin).trim() !== '') {
+      const cleanPin = String(b.reset_pin).trim();
+      if (!/^\d{4,8}$/.test(cleanPin)) {
+        return res.status(400).json({ error: 'PIN reset harus terdiri dari 4 hingga 8 digit angka.' });
+      }
+      nextPinHash = hashPin(cleanPin);
+      pinReset = true;
+    }
+
+    const nextFullName = b.full_name !== undefined ? String(b.full_name).trim() : existing.full_name;
+    const nextTitle = b.title !== undefined ? String(b.title).trim() : existing.title;
+    const nextAuthority = b.authority_level !== undefined ? String(b.authority_level).trim() : existing.authority_level;
+    const nextPhone = b.phone !== undefined ? String(b.phone).trim() : existing.phone;
+    const nextCertified = b.certified_operator !== undefined ? (b.certified_operator ? 1 : 0) : existing.certified_operator;
+    const nextActive = b.active !== undefined ? (b.active ? 1 : 0) : existing.active;
+
+    db.prepare(`
+      UPDATE users
+      SET full_name = ?, role = ?, title = ?, authority_level = ?, phone = ?, certified_operator = ?, active = ?, pin_hash = ?
+      WHERE id = ?
+    `).run(nextFullName, nextRole, nextTitle, nextAuthority, nextPhone, nextCertified, nextActive, nextPinHash, id);
+
+    const updated = db
+      .prepare('SELECT id, username, full_name, role, title, authority_level, phone, certified_operator, active, created_at FROM users WHERE id = ?')
+      .get(id);
+
+    recordAudit(db, req, {
+      action: 'UPDATE_USER',
+      entity: 'users',
+      entity_id: updated.username,
+      details: `Super Admin memperbarui user ${updated.full_name} (role: ${updated.role}, aktif: ${Boolean(updated.active)}${pinReset ? ', PIN direset' : ''}).`,
+    });
+
+    res.json({
+      user: {
+        ...updated,
+        certified_operator: Boolean(updated.certified_operator),
+        active: Boolean(updated.active),
+        role_label: getRolePolicy(updated.role).label,
+      },
+    });
+  });
+
+  router.delete('/admin/users/:id', requireRoles('admin'), (req, res) => {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+    }
+    if (existing.username === 'admin' || existing.id === req.user.id) {
+      return res.status(400).json({ error: 'Akun Super Admin atau akun yang sedang login tidak dapat dihapus.' });
+    }
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    recordAudit(db, req, {
+      action: 'DELETE_USER',
+      entity: 'users',
+      entity_id: existing.username,
+      details: `Super Admin menghapus akun ${existing.full_name} (@${existing.username}).`,
+    });
+    res.json({ deleted: true, id });
   });
 
   // Auth: Record Logout event in audit_logs
@@ -243,10 +437,10 @@ function createApiRouter() {
     res.json({ updated: true, message: 'PIN berhasil diperbarui.' });
   });
 
-  // Audit Trail (Admin sees all users with filters; non-admin sees only own activity)
+  // Audit Trail (Roles with view_all_audit see all users; others see only own activity)
   router.get('/audit-logs', requireAuth, (req, res) => {
     const db = getDb();
-    const isAdmin = ADMIN_ROLES.has(req.user.role);
+    const canViewAll = hasCapability(req.user.role, 'view_all_audit');
     const limit = Math.min(300, Math.max(10, Number(req.query.limit || 120)));
     const actorFilter = String(req.query.actor || '').trim();
     const searchQ = String(req.query.q || '').trim().toLowerCase();
@@ -254,7 +448,7 @@ function createApiRouter() {
     const whereClauses = [];
     const params = [];
 
-    if (!isAdmin) {
+    if (!canViewAll) {
       whereClauses.push('(username = ? OR full_name = ?)');
       params.push(req.user.username, req.user.full_name);
     } else if (actorFilter && actorFilter !== 'ALL') {
@@ -273,7 +467,7 @@ function createApiRouter() {
       .prepare(`SELECT * FROM audit_logs ${whereSql} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit);
 
-    const actors = isAdmin
+    const actors = canViewAll
       ? db
           .prepare(`
             SELECT DISTINCT username, full_name, role
@@ -286,27 +480,29 @@ function createApiRouter() {
 
     res.json({
       logs,
-      is_admin: isAdmin,
-      scope: isAdmin ? 'all_users' : 'own_only',
+      is_admin: canViewAll,
+      is_super_admin: isSuperAdminRole(req.user.role),
+      scope: canViewAll ? 'all_users' : 'own_only',
       actors,
       total: logs.length,
     });
   });
 
-  // Executive Dashboard
-  router.get('/dashboard', (_req, res) => {
+  // Executive / Role-Scoped Dashboard
+  router.get('/dashboard', requireAuth, (req, res) => {
     const db = getDb();
-    res.json(computeDashboard(db));
+    const raw = computeDashboard(db);
+    res.json(filterDashboardForRole(raw, req.user.role));
   });
 
-  // System Config
-  router.get('/config', (_req, res) => {
+  // System Config (read allowed for authenticated users; patch restricted to edit_config roles)
+  router.get('/config', requireAuth, (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM system_config ORDER BY category ASC, key ASC').all();
     res.json({ config: getConfigMap(db), items: rows });
   });
 
-  router.patch('/config', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), (req, res) => {
+  router.patch('/config', requireCapability('edit_config'), (req, res) => {
     const db = getDb();
     const updates = req.body || {};
     const stmt = db.prepare('UPDATE system_config SET value = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ?');
@@ -324,8 +520,8 @@ function createApiRouter() {
     res.json({ updated, config: getConfigMap(db) });
   });
 
-  // Formulas & Raw Materials
-  router.get('/formulas', (req, res) => {
+  // Formulas & Raw Materials (HPP/GPM & prices masked for operational roles)
+  router.get('/formulas', requireCapability('view_formulasi'), (req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     const materialsMap = getMaterialsMap(db);
@@ -340,8 +536,11 @@ function createApiRouter() {
       actual_yield_ratio: prodStats.valid_yield_pct / 100,
     };
 
-    const result = solveAllFormulas(materialsMap, overrideConfig);
-    const materials = Object.values(materialsMap);
+    const result = filterFormulasForRole(solveAllFormulas(materialsMap, overrideConfig), req.user.role);
+    const canSeePrices = hasCapability(req.user.role, 'view_hpp_gpm') || hasCapability(req.user.role, 'view_stock_rp');
+    const materials = Object.values(materialsMap).map((m) =>
+      canSeePrices ? m : { ...m, price_per_kg: null }
+    );
     res.json({
       ...result,
       actual_yield_pct: prodStats.valid_yield_pct,
@@ -349,7 +548,7 @@ function createApiRouter() {
     });
   });
 
-  router.patch('/materials/:code', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur', 'keuangan'), (req, res) => {
+  router.patch('/materials/:code', requireCapability('edit_material_prices'), (req, res) => {
     const db = getDb();
     const code = String(req.params.code || '').toUpperCase();
     const existing = db.prepare('SELECT * FROM raw_materials WHERE code = ?').get(code);
@@ -382,7 +581,7 @@ function createApiRouter() {
   });
 
   // Reverse Mixing Calculator + Hot-Water Wet Mixing SOP
-  router.post('/formulas/mix', (req, res) => {
+  router.post('/formulas/mix', requireCapability('view_formulasi'), (req, res) => {
     try {
       const db = getDb();
       const config = getConfigMap(db);
@@ -407,6 +606,12 @@ function createApiRouter() {
         actualYieldRatio: prodStats.valid_yield_pct / 100,
         useHotWaterSopLignobond: Boolean(body.use_hot_water_sop_lignobond),
       });
+      if (!hasCapability(req.user.role, 'view_hpp_gpm')) {
+        mix.estimated_cost_rp = null;
+        if (Array.isArray(mix.ingredients)) {
+          mix.ingredients = mix.ingredients.map((i) => ({ ...i, cost_rp: null, price_per_kg: null }));
+        }
+      }
       res.json(mix);
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -414,7 +619,7 @@ function createApiRouter() {
   });
 
   // Production Logs
-  router.get('/production', (req, res) => {
+  router.get('/production', requireCapability('view_production'), (req, res) => {
     const db = getDb();
     const { variant, qc_status, limit } = req.query;
     let sql = 'SELECT * FROM production_logs WHERE 1=1';
@@ -437,7 +642,7 @@ function createApiRouter() {
     res.json({ stats, logs });
   });
 
-  router.post('/production', requireAuth, (req, res) => {
+  router.post('/production', requireCapability('input_production'), (req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     if (config.emergency_stop === '1') {
@@ -857,7 +1062,7 @@ function createApiRouter() {
     }
   );
 
-  router.get('/production/export.csv', (_req, res) => {
+  router.get('/production/export.csv', requireCapability('export_production_csv'), (_req, res) => {
     const db = getDb();
     const logs = db.prepare('SELECT * FROM production_logs ORDER BY prod_date ASC, id ASC').all();
     const headers = [
@@ -886,15 +1091,19 @@ function createApiRouter() {
   });
 
   // Inventory & Goods Receipts
-  router.get('/inventory', (req, res) => {
+  router.get('/inventory', requireCapability('view_inventory'), (req, res) => {
     const db = getDb();
     const variant = req.query.variant || 'Starter';
-    const inv = computeInventory(db, variant);
-    const receipts = db.prepare('SELECT * FROM stock_receipts ORDER BY receipt_date DESC, id DESC LIMIT 50').all();
-    res.json({ ...inv, receipts });
+    const inv = filterInventoryForRole(computeInventory(db, variant), req.user.role);
+    const canSeeRp = hasCapability(req.user.role, 'view_stock_rp');
+    const receipts = db
+      .prepare('SELECT * FROM stock_receipts ORDER BY receipt_date DESC, id DESC LIMIT 50')
+      .all()
+      .map((r) => (canSeeRp ? r : { ...r, price_per_kg: null }));
+    res.json({ ...inv, receipts, can_see_rp: canSeeRp });
   });
 
-  router.post('/inventory/receipts', requireAuth, (req, res) => {
+  router.post('/inventory/receipts', requireCapability('input_stock_receipt'), (req, res) => {
     const db = getDb();
     const body = req.body || {};
     const materialCode = String(body.material_code || '').toUpperCase();
@@ -1057,7 +1266,7 @@ function createApiRouter() {
     res.json({ deleted: true, inventory: computeInventory(db) });
   });
 
-  router.post('/inventory/simulate', (req, res) => {
+  router.post('/inventory/simulate', requireCapability('view_inventory'), (req, res) => {
     const db = getDb();
     const body = req.body || {};
     const targetSacks = Number(body.target_sacks || 400);
@@ -1071,6 +1280,7 @@ function createApiRouter() {
     const formulas = solveAllFormulas(materialsMap, config);
     const v = formulas.variants[variant] || formulas.variants.Grower;
     const bekatulRatio = Number(config.bekatul_ratio || 0.92);
+    const canSeeRp = hasCapability(req.user.role, 'view_stock_rp');
 
     const requirements = inv.items.map((item) => {
       let pct = v.composition[item.code] || 0;
@@ -1087,12 +1297,14 @@ function createApiRouter() {
         needed_kg: neededKg,
         deficit_kg: deficitKg,
         deficit_sak50: round(deficitKg / 50, 1),
-        estimated_cost_rp: estimatedCostRp,
+        estimated_cost_rp: canSeeRp ? estimatedCostRp : null,
         sufficient: deficitKg === 0,
       };
     });
 
-    const totalProcurementCostRp = requirements.reduce((s, r) => s + r.estimated_cost_rp, 0);
+    const totalProcurementCostRp = canSeeRp
+      ? requirements.reduce((s, r) => s + (r.estimated_cost_rp || 0), 0)
+      : null;
     res.json({
       variant: v.name,
       target_sacks: targetSacks,
@@ -1104,15 +1316,30 @@ function createApiRouter() {
   });
 
   // Sales, Customers & Cash Ledger
-  router.get('/sales', (_req, res) => {
+  router.get('/sales', requireCapability('view_sales'), (req, res) => {
     const db = getDb();
     const summary = computeSalesSummary(db);
+    const canSeeExpenses = hasCapability(req.user.role, 'view_cash_expenses');
     const customers = db.prepare('SELECT * FROM customers WHERE active = 1 ORDER BY tier ASC, name ASC').all();
     const availableLots = getFefoLots(db, { status: 'RELEASED', onlyAvailable: true });
-    res.json({ ...summary, customers, available_lots: availableLots });
+    if (!canSeeExpenses) {
+      const orderOnlyLedger = (summary.ledger || []).filter(
+        (tx) => Number(tx.credit || 0) <= 0 && !['Ongkir', 'Operasional'].includes(tx.tx_type)
+      );
+      return res.json({
+        ...summary,
+        total_expense_rp: null,
+        cash_balance_rp: null,
+        ledger: orderOnlyLedger,
+        expenses_restricted: true,
+        customers,
+        available_lots: availableLots,
+      });
+    }
+    res.json({ ...summary, expenses_restricted: false, customers, available_lots: availableLots });
   });
 
-  router.post('/sales', requireAuth, (req, res) => {
+  router.post('/sales', requireAnyCapability('input_sales_order', 'input_sales_expense'), (req, res) => {
     const db = getDb();
     const body = req.body || {};
     const customerName = String(body.customer_name || '').trim();
@@ -1120,6 +1347,17 @@ function createApiRouter() {
       return res.status(400).json({ error: 'Nama pelanggan / keterangan transaksi wajib diisi.' });
     }
     const txType = body.tx_type || 'Order';
+    const isExpenseTx = txType === 'Ongkir' || txType === 'Operasional' || Number(body.credit || 0) > 0;
+    if (isExpenseTx && !hasCapability(req.user.role, 'input_sales_expense')) {
+      return res.status(403).json({
+        error: `Peran "${req.user.title || req.user.role}" hanya diizinkan mencatat Order Penjualan & Sampel Marketing (bukan biaya kas keluar).`,
+      });
+    }
+    if (!isExpenseTx && !hasCapability(req.user.role, 'input_sales_order')) {
+      return res.status(403).json({
+        error: `Peran "${req.user.title || req.user.role}" tidak diizinkan mencatat order penjualan.`,
+      });
+    }
     const txDate = body.tx_date || new Date().toISOString().slice(0, 10);
     const sak25 = Number(body.sak_25kg || 0);
     const sak50 = Number(body.sak_50kg || 0);
@@ -1287,13 +1525,13 @@ function createApiRouter() {
     res.json({ deleted: true });
   });
 
-  router.get('/customers', (_req, res) => {
+  router.get('/customers', requireCapability('view_sales'), (_req, res) => {
     const db = getDb();
     const customers = db.prepare('SELECT * FROM customers WHERE active = 1 ORDER BY tier ASC, name ASC').all();
     res.json({ customers });
   });
 
-  router.post('/customers', requireAuth, (req, res) => {
+  router.post('/customers', requireCapability('manage_customers'), (req, res) => {
     const db = getDb();
     const body = req.body || {};
     if (!body.name) return res.status(400).json({ error: 'Nama pelanggan wajib diisi.' });
@@ -1322,7 +1560,7 @@ function createApiRouter() {
   });
 
   // Purchase Requests (PR to Shanti with Authority Matrix & RBAC)
-  router.get('/purchase-requests', (_req, res) => {
+  router.get('/purchase-requests', requireCapability('view_pr'), (_req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     const requests = db.prepare('SELECT * FROM purchase_requests ORDER BY req_date DESC, id DESC').all();
@@ -1332,7 +1570,7 @@ function createApiRouter() {
     });
   });
 
-  router.post('/purchase-requests', requireAuth, (req, res) => {
+  router.post('/purchase-requests', requireCapability('create_pr'), (req, res) => {
     const db = getDb();
     const config = getConfigMap(db);
     const limit = Number(config.theo_budget_limit_rp || 2500000);
@@ -1377,7 +1615,7 @@ function createApiRouter() {
     res.status(201).json({ request: created });
   });
 
-  router.patch('/purchase-requests/:id', requireAuth, (req, res) => {
+  router.patch('/purchase-requests/:id', requireCapability('view_pr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM purchase_requests WHERE id = ?').get(id);
@@ -1390,14 +1628,14 @@ function createApiRouter() {
     // RBAC Authority Matrix check when approving/rejecting PR
     if (status === 'Disetujui' || status === 'Ditolak') {
       if (Number(existing.estimated_cost || 0) > limit) {
-        if (req.user.role !== 'direktur') {
+        if (!hasCapability(req.user.role, 'approve_pr_high')) {
           return res.status(403).json({
-            error: `PR > Rp ${limit.toLocaleString('id-ID')} (${existing.pr_number}) wajib persetujuan Direktur (Pak Eng Go).`,
+            error: `PR > Rp ${limit.toLocaleString('id-ID')} (${existing.pr_number}) wajib persetujuan Direktur (Pak Eng Go) atau Super Admin.`,
           });
         }
-      } else if (!['pj_pabrik', 'direktur', 'manajer_proyek', 'keuangan'].includes(req.user.role)) {
+      } else if (!hasCapability(req.user.role, 'approve_pr_standard')) {
         return res.status(403).json({
-          error: 'Hanya PJ Pabrik (Theo), Keuangan (Shanti), Manajer Proyek, atau Direktur yang berwenang menyetujui PR.',
+          error: 'Hanya Super Admin, Direktur, Manajer Proyek, PJ Pabrik (Theo), atau Keuangan (Shanti) yang berwenang menyetujui PR.',
         });
       }
     }
@@ -1434,12 +1672,12 @@ function createApiRouter() {
   });
 
   // Machines, Preventive Maintenance, PLN Outages, & K3 Safety
-  router.get('/machines', (_req, res) => {
+  router.get('/machines', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     res.json(computeMachineAndPowerSummary(db));
   });
 
-  router.patch('/machines/:id', requireAuth, (req, res) => {
+  router.patch('/machines/:id', requireCapability('operate_main_machines'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM machines WHERE id = ?').get(id);
@@ -1472,7 +1710,7 @@ function createApiRouter() {
   });
 
   // Preventive Maintenance (PM) Schedules & Running Hours
-  router.get('/maintenance', (_req, res) => {
+  router.get('/maintenance', requireCapability('view_machines'), (_req, res) => {
     const db = getDb();
     const rows = db.prepare('SELECT * FROM machine_maintenance ORDER BY id ASC').all();
     const items = rows.map((r) => {
@@ -1489,7 +1727,7 @@ function createApiRouter() {
     });
   });
 
-  router.post('/maintenance', requireAuth, (req, res) => {
+  router.post('/maintenance', requireCapability('manage_maintenance'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.machine_code || !b.task_name) {
@@ -1530,7 +1768,7 @@ function createApiRouter() {
     res.status(201).json({ item: created });
   });
 
-  router.patch('/maintenance/:id', requireAuth, (req, res) => {
+  router.patch('/maintenance/:id', requireCapability('manage_maintenance'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM machine_maintenance WHERE id = ?').get(id);
@@ -1589,7 +1827,7 @@ function createApiRouter() {
     res.json({ item: updated });
   });
 
-  router.post('/pln-outages', requireAuth, (req, res) => {
+  router.post('/pln-outages', requireCapability('input_loto_pln'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     const duration = Number(b.duration_minutes || 0);
@@ -1663,7 +1901,7 @@ function createApiRouter() {
     res.json({ deleted: true });
   });
 
-  router.post('/safety-incidents', requireAuth, (req, res) => {
+  router.post('/safety-incidents', requireCapability('input_loto_pln'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.description) return res.status(400).json({ error: 'Deskripsi insiden K3 wajib diisi.' });
@@ -1737,10 +1975,14 @@ function createApiRouter() {
   router.post('/emergency-stop', requireAuth, (req, res) => {
     const db = getDb();
     const activate = Boolean(req.body?.active);
-    // Any logged-in worker may ACTIVATE K3 emergency stop; only PJ/Manajer/Direktur may LIFT it!
-    if (!activate && !['pj_pabrik', 'manajer_proyek', 'direktur'].includes(req.user.role)) {
+    if (activate && !hasCapability(req.user.role, 'activate_emergency_stop')) {
       return res.status(403).json({
-        error: 'Hanya PJ Pabrik (Theo), Manajer Proyek (Dion), atau Direktur (Pak Eng Go) yang berwenang mencabut STOP PRODUKSI K3.',
+        error: `Peran "${req.user.title || req.user.role}" tidak berwenang mengaktifkan STOP PRODUKSI K3.`,
+      });
+    }
+    if (!activate && !hasCapability(req.user.role, 'release_emergency_stop')) {
+      return res.status(403).json({
+        error: 'Hanya Super Admin, Direktur (Pak Eng Go), Manajer Proyek (Dion), atau PJ Pabrik (Theo) yang berwenang mencabut STOP PRODUKSI K3.',
       });
     }
     const val = activate ? '1' : '0';
@@ -1757,7 +1999,7 @@ function createApiRouter() {
   });
 
   // 4W1H Handover & Operations Tasks
-  router.get('/tasks', (req, res) => {
+  router.get('/tasks', requireAuth, (req, res) => {
     const db = getDb();
     const { phase, status } = req.query;
     let sql = 'SELECT * FROM tasks_4w1h WHERE 1=1';
@@ -1776,7 +2018,7 @@ function createApiRouter() {
     res.json({ tasks, contacts });
   });
 
-  router.post('/tasks', requireAuth, (req, res) => {
+  router.post('/tasks', requireCapability('create_tasks'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.what_task) return res.status(400).json({ error: 'Deskripsi tugas (WHAT) wajib diisi.' });
@@ -1810,7 +2052,7 @@ function createApiRouter() {
     res.status(201).json({ task: created });
   });
 
-  router.patch('/tasks/:id', requireAuth, (req, res) => {
+  router.patch('/tasks/:id', requireCapability('update_tasks'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM tasks_4w1h WHERE id = ?').get(id);
@@ -1861,20 +2103,20 @@ function createApiRouter() {
   });
 
   // Contacts
-  router.get('/contacts', (_req, res) => {
+  router.get('/contacts', requireAuth, (_req, res) => {
     const db = getDb();
     const contacts = db.prepare('SELECT * FROM contacts ORDER BY category ASC, id ASC').all();
     res.json({ contacts });
   });
 
   // WhatsApp 17:00 WIT Evening Report Generator
-  router.get('/reports/whatsapp', (req, res) => {
+  router.get('/reports/whatsapp', requireCapability('view_wa_report'), (req, res) => {
     const db = getDb();
     res.json(generateWhatsAppReport(db, req.query.date || null));
   });
 
   // Machine Catalog (21 models from mesin_pakan.zip + tabel kompilasi)
-  router.get('/machine-catalog', (req, res) => {
+  router.get('/machine-catalog', requireCapability('view_machines'), (req, res) => {
     const db = getDb();
     const { category } = req.query;
     let sql = 'SELECT * FROM machine_catalog WHERE 1=1';
@@ -1898,7 +2140,7 @@ function createApiRouter() {
   });
 
   // Google Drive Folder & Google Sheets Connector (3 Spreadsheets + 2-Way Push)
-  router.get('/integrations/gdrive/status', async (_req, res, next) => {
+  router.get('/integrations/gdrive/status', requireCapability('view_gdrive'), async (_req, res, next) => {
     try {
       const db = getDb();
       const status = await getConnectorStatus(db);
@@ -1908,7 +2150,7 @@ function createApiRouter() {
     }
   });
 
-  router.patch('/integrations/gdrive/config', requireRoles('pj_pabrik', 'manajer_proyek', 'direktur'), async (req, res, next) => {
+  router.patch('/integrations/gdrive/config', requireCapability('edit_gdrive_config'), async (req, res, next) => {
     try {
       const db = getDb();
       const allowed = [
@@ -1938,7 +2180,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gdrive/refresh-folder', requireAuth, async (req, res) => {
+  router.post('/integrations/gdrive/refresh-folder', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const result = await refreshDriveFolder(db);
@@ -1955,7 +2197,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/sync', requireAuth, async (req, res) => {
+  router.post('/integrations/gsheets/sync', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const result = await syncFromGoogleSheets(db);
@@ -1971,7 +2213,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/sync-sales', requireAuth, async (req, res) => {
+  router.post('/integrations/gsheets/sync-sales', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const result = await syncSalesFromGoogleSheets(db);
@@ -1987,7 +2229,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/sync-4w1h', requireAuth, async (req, res) => {
+  router.post('/integrations/gsheets/sync-4w1h', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const result = await sync4W1HFromGoogleSheets(db);
@@ -2003,7 +2245,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/sync-all', requireAuth, async (req, res) => {
+  router.post('/integrations/gsheets/sync-all', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const result = await syncAllGoogleSheets(db);
@@ -2019,7 +2261,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/push', requireAuth, async (req, res) => {
+  router.post('/integrations/gsheets/push', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const type = req.body?.type || 'production';
@@ -2039,7 +2281,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/integrations/gsheets/import-csv', requireAuth, (req, res) => {
+  router.post('/integrations/gsheets/import-csv', requireCapability('sync_gdrive'), (req, res) => {
     try {
       const db = getDb();
       const csvText = req.body?.csv_text || '';
@@ -2060,12 +2302,12 @@ function createApiRouter() {
   });
 
   // Living STES Documentation (Dokumen 1: Software Engineering Blueprint + Dokumen 2: STES Useful Knowledge Mokyr)
-  router.get('/stes', (_req, res) => {
+  router.get('/stes', requireCapability('view_stes_specs'), (_req, res) => {
     const db = getDb();
     res.json(getLiveStesContext(db));
   });
 
-  router.post('/stes/revisions', requireAuth, (req, res) => {
+  router.post('/stes/revisions', requireCapability('manage_stes_dissertation'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.version || !b.title || !b.changes_summary) {
@@ -2093,7 +2335,7 @@ function createApiRouter() {
     res.status(201).json({ revision: created });
   });
 
-  router.get('/stes/export.md', (req, res) => {
+  router.get('/stes/export.md', requireCapability('view_stes_specs'), (req, res) => {
     const db = getDb();
     const docKey = String(req.query.doc || 'ALL').toUpperCase();
     const md = generateStesMarkdown(db, docKey);
@@ -2109,7 +2351,7 @@ function createApiRouter() {
   });
 
   // AI-Assisted WhatsApp-to-ePabrik Translator (Offline Domain NLP + Optional Gemini/OpenAI LLM)
-  router.get('/ai/wa-sample', (_req, res) => {
+  router.get('/ai/wa-sample', requireCapability('view_ai_hub'), (_req, res) => {
     const db = getDb();
     const cfg = getConfigMap(db);
     const hasKey = Boolean((cfg.ai_api_key || process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY || '').trim());
@@ -2120,7 +2362,7 @@ function createApiRouter() {
     });
   });
 
-  router.post('/ai/wa-parse', requireAuth, async (req, res) => {
+  router.post('/ai/wa-parse', requireCapability('use_ai_wa'), async (req, res) => {
     try {
       const db = getDb();
       const body = req.body || {};
@@ -2154,7 +2396,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/ai/wa-commit', requireAuth, (req, res) => {
+  router.post('/ai/wa-commit', requireCapability('commit_ai_wa'), (req, res) => {
     const db = getDb();
     const candidates = Array.isArray(req.body?.candidates) ? req.body.candidates : [];
     if (!candidates.length) {
@@ -2173,7 +2415,7 @@ function createApiRouter() {
   // =========================================================================
   // DYNAMIC SCHEMA-EVOLVING DATABASE (Aktivitas Harian, Temuan WA Grup, dll.)
   // =========================================================================
-  router.get('/dynamic/schemas', (_req, res) => {
+  router.get('/dynamic/schemas', requireCapability('view_ai_hub'), (_req, res) => {
     const db = getDb();
     const schemas = db.prepare('SELECT * FROM dynamic_schemas ORDER BY id ASC').all().map((s) => {
       const count = db.prepare('SELECT COUNT(*) AS cnt FROM dynamic_records WHERE schema_key = ?').get(s.schema_key).cnt;
@@ -2188,7 +2430,7 @@ function createApiRouter() {
     res.json({ schemas });
   });
 
-  router.post('/dynamic/schemas', requireAuth, (req, res) => {
+  router.post('/dynamic/schemas', requireCapability('manage_dynamic_schemas'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.title) return res.status(400).json({ error: 'Judul skema pencatatan dinamis wajib diisi.' });
@@ -2233,7 +2475,7 @@ function createApiRouter() {
     res.status(201).json({ schema: { ...created, fields, record_count: 0 } });
   });
 
-  router.get('/dynamic/records', (req, res) => {
+  router.get('/dynamic/records', requireCapability('view_ai_hub'), (req, res) => {
     const db = getDb();
     const schemaKey = req.query.schema_key;
     let sql = 'SELECT * FROM dynamic_records WHERE 1=1';
@@ -2261,7 +2503,7 @@ function createApiRouter() {
     res.json({ records });
   });
 
-  router.post('/dynamic/records', requireAuth, (req, res) => {
+  router.post('/dynamic/records', requireCapability('use_ai_wa'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.schema_key || !b.title) {
@@ -2300,7 +2542,7 @@ function createApiRouter() {
   // =========================================================================
   // GALERI MEDIA LAPANGAN (Foto & Video WhatsApp / Upload Langsung)
   // =========================================================================
-  router.get('/media', (req, res) => {
+  router.get('/media', requireCapability('view_ai_hub'), (req, res) => {
     const db = getDb();
     const mediaType = req.query.media_type;
     let sql = 'SELECT * FROM media_assets WHERE 1=1';
@@ -2314,7 +2556,7 @@ function createApiRouter() {
     res.json({ items });
   });
 
-  router.post('/media/upload', requireAuth, (req, res) => {
+  router.post('/media/upload', requireCapability('use_ai_wa'), (req, res) => {
     try {
       const db = getDb();
       const b = req.body || {};
@@ -2450,19 +2692,44 @@ function createApiRouter() {
     };
   }
 
-  router.get('/hr', (_req, res) => {
+  router.get('/hr', requireAuth, (req, res) => {
     const db = getDb();
-    const profiles = db
+    const canViewAll = hasCapability(req.user.role, 'view_all_hr');
+    const meUname = String(req.user.username || '').toLowerCase();
+    const meName = String(req.user.full_name || '').toLowerCase();
+    const matchesMe = (val) => {
+      const s = String(val || '').toLowerCase();
+      return s === meUname || s === meName || (meName && s.includes(meName));
+    };
+
+    const allProfiles = db
       .prepare('SELECT * FROM hr_profiles WHERE COALESCE(active, 1) = 1 ORDER BY id ASC')
       .all()
       .map(enrichHrProfile);
-    const roleMappings = db.prepare('SELECT * FROM hr_role_mappings ORDER BY id ASC').all();
+    const profiles = canViewAll
+      ? allProfiles
+      : allProfiles.filter((p) => String(p.username || '').toLowerCase() === meUname || matchesMe(p.full_name));
+
+    const allRoleMappings = db.prepare('SELECT * FROM hr_role_mappings ORDER BY id ASC').all();
+    const roleMappings = canViewAll
+      ? allRoleMappings
+      : allRoleMappings.filter((m) => String(m.staff_username || '').toLowerCase() === meUname);
+
     const calendar = db.prepare('SELECT * FROM hr_work_calendar ORDER BY event_date ASC, id ASC LIMIT 250').all();
-    const gantt = db.prepare('SELECT * FROM hr_gantt_items ORDER BY start_date ASC, id ASC LIMIT 120').all();
-    const logbook = db.prepare('SELECT * FROM hr_logbook ORDER BY log_date DESC, id DESC LIMIT 150').all();
-    const tdu = db.prepare('SELECT * FROM hr_tdu_assessments ORDER BY test_date DESC, id DESC LIMIT 150').all();
-    const trainings = db.prepare('SELECT * FROM hr_training_logs ORDER BY training_date DESC, id DESC LIMIT 100').all();
-    const attendance = db.prepare('SELECT * FROM hr_attendance_notes ORDER BY log_date DESC, id DESC LIMIT 120').all();
+    const allGantt = db.prepare('SELECT * FROM hr_gantt_items ORDER BY start_date ASC, id ASC LIMIT 120').all();
+    const gantt = canViewAll ? allGantt : allGantt.filter((g) => matchesMe(g.owner_name));
+
+    const allLogbook = db.prepare('SELECT * FROM hr_logbook ORDER BY log_date DESC, id DESC LIMIT 150').all();
+    const logbook = canViewAll ? allLogbook : allLogbook.filter((l) => matchesMe(l.staff_name));
+
+    const allTdu = db.prepare('SELECT * FROM hr_tdu_assessments ORDER BY test_date DESC, id DESC LIMIT 150').all();
+    const tdu = canViewAll ? allTdu : allTdu.filter((x) => matchesMe(x.staff_name));
+
+    const allTrainings = db.prepare('SELECT * FROM hr_training_logs ORDER BY training_date DESC, id DESC LIMIT 100').all();
+    const trainings = canViewAll ? allTrainings : allTrainings.filter((t) => matchesMe(t.trainee_name));
+
+    const allAttendance = db.prepare('SELECT * FROM hr_attendance_notes ORDER BY log_date DESC, id DESC LIMIT 120').all();
+    const attendance = canViewAll ? allAttendance : allAttendance.filter((a) => matchesMe(a.member_name));
 
     const totalTeam = profiles.length;
     const certifiedCount = profiles.filter((p) => p.certified_operator === 1).length;
@@ -2488,6 +2755,7 @@ function createApiRouter() {
     }
 
     res.json({
+      scope: canViewAll ? 'all_staff' : 'own_only',
       kpi: {
         total_team: totalTeam,
         assessed_team_count: assessedProfiles.length,
@@ -2520,7 +2788,7 @@ function createApiRouter() {
   });
 
   // CREATE new staff profile (dynamic — not hardcoded!)
-  router.post('/hr/profiles', requireAuth, (req, res) => {
+  router.post('/hr/profiles', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.full_name || !String(b.full_name).trim()) {
@@ -2592,7 +2860,7 @@ function createApiRouter() {
     res.status(201).json({ profile: enrichHrProfile(created) });
   });
 
-  router.patch('/hr/profiles/:username', requireAuth, (req, res) => {
+  router.patch('/hr/profiles/:username', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const uname = String(req.params.username).toLowerCase();
     const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
@@ -2682,7 +2950,7 @@ function createApiRouter() {
     res.json({ profile: enrichHrProfile(updated) });
   });
 
-  router.delete('/hr/profiles/:username', requireAuth, (req, res) => {
+  router.delete('/hr/profiles/:username', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const uname = String(req.params.username).toLowerCase();
     const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
@@ -2699,7 +2967,7 @@ function createApiRouter() {
   });
 
   // ROLE & FUNCTION MAPPING (Pemetaan Fungsi & Peran RACI)
-  router.post('/hr/role-mappings', requireAuth, (req, res) => {
+  router.post('/hr/role-mappings', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.staff_username || !b.function_area || !b.responsibility) {
@@ -2727,7 +2995,7 @@ function createApiRouter() {
     res.status(201).json({ mapping: created });
   });
 
-  router.patch('/hr/role-mappings/:id', requireAuth, (req, res) => {
+  router.patch('/hr/role-mappings/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(id);
@@ -2749,7 +3017,7 @@ function createApiRouter() {
     res.json({ mapping: updated });
   });
 
-  router.delete('/hr/role-mappings/:id', requireAuth, (req, res) => {
+  router.delete('/hr/role-mappings/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_role_mappings WHERE id = ?').get(id);
@@ -2759,7 +3027,7 @@ function createApiRouter() {
   });
 
   // WORK CALENDAR (Kalender Kerja SDM)
-  router.post('/hr/calendar', requireAuth, (req, res) => {
+  router.post('/hr/calendar', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.event_date || !b.title) {
@@ -2791,7 +3059,7 @@ function createApiRouter() {
     res.status(201).json({ event: created });
   });
 
-  router.patch('/hr/calendar/:id', requireAuth, (req, res) => {
+  router.patch('/hr/calendar/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_work_calendar WHERE id = ?').get(id);
@@ -2815,7 +3083,7 @@ function createApiRouter() {
     res.json({ event: db.prepare('SELECT * FROM hr_work_calendar WHERE id = ?').get(id) });
   });
 
-  router.delete('/hr/calendar/:id', requireAuth, (req, res) => {
+  router.delete('/hr/calendar/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     db.prepare('DELETE FROM hr_work_calendar WHERE id = ?').run(id);
@@ -2823,7 +3091,7 @@ function createApiRouter() {
   });
 
   // GANTT CHART (Program Pemberdayaan & Proyek SDM)
-  router.post('/hr/gantt', requireAuth, (req, res) => {
+  router.post('/hr/gantt', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.title || !b.start_date || !b.end_date) {
@@ -2858,7 +3126,7 @@ function createApiRouter() {
     res.status(201).json({ item: created });
   });
 
-  router.patch('/hr/gantt/:id', requireAuth, (req, res) => {
+  router.patch('/hr/gantt/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_gantt_items WHERE id = ?').get(id);
@@ -2889,7 +3157,7 @@ function createApiRouter() {
     res.json({ item: db.prepare('SELECT * FROM hr_gantt_items WHERE id = ?').get(id) });
   });
 
-  router.delete('/hr/gantt/:id', requireAuth, (req, res) => {
+  router.delete('/hr/gantt/:id', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     db.prepare('DELETE FROM hr_gantt_items WHERE id = ?').run(id);
@@ -2900,7 +3168,10 @@ function createApiRouter() {
   router.post('/hr/logbook', requireAuth, (req, res) => {
     const db = getDb();
     const b = req.body || {};
-    if (!b.staff_name || !b.summary) {
+    const effectiveStaffName = hasCapability(req.user.role, 'manage_hr_tdu')
+      ? String(b.staff_name || req.user.full_name || '').trim()
+      : String(req.user.full_name || b.staff_name || '').trim();
+    if (!effectiveStaffName || !b.summary) {
       return res.status(400).json({ error: 'Nama staf dan ringkasan aktivitas log book wajib diisi.' });
     }
     const rating = Math.max(1, Math.min(5, Math.round(Number(b.rating_1_5 || 4))));
@@ -2911,7 +3182,7 @@ function createApiRouter() {
       `)
       .run(
         b.log_date || new Date().toISOString().slice(0, 10),
-        String(b.staff_name).trim(),
+        effectiveStaffName,
         b.shift || 'Pagi',
         b.activity_type || 'Operasional',
         String(b.summary).trim(),
@@ -2931,7 +3202,7 @@ function createApiRouter() {
     res.status(201).json({ entry: created });
   });
 
-  router.patch('/hr/logbook/:id', requireAuth, (req, res) => {
+  router.patch('/hr/logbook/:id', requireCapability('manage_hr_tdu'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_logbook WHERE id = ?').get(id);
@@ -2959,7 +3230,7 @@ function createApiRouter() {
     res.json({ entry: db.prepare('SELECT * FROM hr_logbook WHERE id = ?').get(id) });
   });
 
-  router.delete('/hr/logbook/:id', requireAuth, (req, res) => {
+  router.delete('/hr/logbook/:id', requireCapability('manage_hr_tdu'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     db.prepare('DELETE FROM hr_logbook WHERE id = ?').run(id);
@@ -2967,7 +3238,7 @@ function createApiRouter() {
   });
 
   // SISTEM TEST DAN UKUR (TDU) SDM
-  router.post('/hr/tdu', requireAuth, (req, res) => {
+  router.post('/hr/tdu', requireCapability('manage_hr_tdu'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.staff_name || !b.test_title) {
@@ -3033,7 +3304,7 @@ function createApiRouter() {
     res.status(201).json({ assessment: created });
   });
 
-  router.patch('/hr/tdu/:id', requireAuth, (req, res) => {
+  router.patch('/hr/tdu/:id', requireCapability('manage_hr_tdu'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM hr_tdu_assessments WHERE id = ?').get(id);
@@ -3071,14 +3342,14 @@ function createApiRouter() {
     res.json({ assessment: db.prepare('SELECT * FROM hr_tdu_assessments WHERE id = ?').get(id) });
   });
 
-  router.delete('/hr/tdu/:id', requireAuth, (req, res) => {
+  router.delete('/hr/tdu/:id', requireCapability('manage_hr_tdu'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     db.prepare('DELETE FROM hr_tdu_assessments WHERE id = ?').run(id);
     res.json({ deleted: true, id });
   });
 
-  router.post('/hr/trainings', requireAuth, (req, res) => {
+  router.post('/hr/trainings', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.trainee_name || !b.topic) {
@@ -3110,7 +3381,7 @@ function createApiRouter() {
     res.status(201).json({ training: created });
   });
 
-  router.post('/hr/attendance', requireAuth, (req, res) => {
+  router.post('/hr/attendance', requireCapability('manage_hr'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!b.member_name || !b.status) {
@@ -3143,7 +3414,7 @@ function createApiRouter() {
   // =========================================================================
   // ANALISIS AI FOLDER GOOGLE DRIVE (Organisasi Data & Dampak Proses Pabrik)
   // =========================================================================
-  router.post('/ai/gdrive-analyze', requireAuth, async (req, res) => {
+  router.post('/ai/gdrive-analyze', requireCapability('manage_dynamic_schemas'), async (req, res) => {
     try {
       const db = getDb();
       const body = req.body || {};
@@ -3186,9 +3457,9 @@ function createApiRouter() {
         label: 'Android Modern 64-bit (Rekomendasi — 99% HP Android)',
         arch: 'arm64-v8a',
         recommended: true,
-        downloadName: 'MARTEN-KPG-v1.8.0-arm64.apk',
+        downloadName: 'MARTEN-KPG-v1.9.0-arm64.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-arm64.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.9.0-arm64.apk'),
           path.join(flutterOutDir, 'app-arm64-v8a-release.apk'),
         ],
       },
@@ -3197,9 +3468,9 @@ function createApiRouter() {
         label: 'Android Lama 32-bit (HP Android keluaran lama)',
         arch: 'armeabi-v7a',
         recommended: false,
-        downloadName: 'MARTEN-KPG-v1.8.0-armv7.apk',
+        downloadName: 'MARTEN-KPG-v1.9.0-armv7.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-armv7.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.9.0-armv7.apk'),
           path.join(flutterOutDir, 'app-armeabi-v7a-release.apk'),
         ],
       },
@@ -3208,9 +3479,9 @@ function createApiRouter() {
         label: 'Android Universal (Semua Prosesor)',
         arch: 'universal',
         recommended: false,
-        downloadName: 'MARTEN-KPG-v1.8.0-universal.apk',
+        downloadName: 'MARTEN-KPG-v1.9.0-universal.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-universal.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.9.0-universal.apk'),
           path.join(flutterOutDir, 'app-release.apk'),
         ],
       },
@@ -3247,7 +3518,7 @@ function createApiRouter() {
     const files = resolveAndroidApkCatalog().map(({ filePath, ...pub }) => pub);
     res.json({
       app_name: 'MARTEN KPG — Pabrik Pakan (Android)',
-      version: '1.8.0',
+      version: '1.9.0',
       package_id: 'com.kpg.marten_kpg_android',
       min_android: 'Android 6.0 (Marshmallow / API 23+)',
       default_server: process.env.PUBLIC_URL || 'https://kpg.saprapor.com',
@@ -3279,7 +3550,7 @@ function createApiRouter() {
   // ---------------------------------------------------------------------------
   // GDRIVE ROOT 23-SUBFOLDER FULL SCAN (Proyek Marten - Pakan Babi KPG)
   // ---------------------------------------------------------------------------
-  router.post('/integrations/gdrive/refresh-root', requireAuth, async (req, res) => {
+  router.post('/integrations/gdrive/refresh-root', requireCapability('sync_gdrive'), async (req, res) => {
     try {
       const db = getDb();
       const allowLive = req.body?.allow_live !== false;
@@ -3299,21 +3570,21 @@ function createApiRouter() {
   // ---------------------------------------------------------------------------
   // KERANGKA SISTEM BISNIS MARTEN (23 SUBFOLDER GDRIVE)
   // ---------------------------------------------------------------------------
-  router.get('/framework', (_req, res) => {
+  router.get('/framework', requireCapability('view_framework'), (_req, res) => {
     const db = getDb();
     res.json(getBusinessFrameworkSummary(db));
   });
 
-  router.post('/framework/landed-cost', (req, res) => {
+  router.post('/framework/landed-cost', requireCapability('view_framework'), (req, res) => {
     res.json(calculateLandedCost(req.body || {}));
   });
 
-  router.post('/framework/pig-weight', (req, res) => {
+  router.post('/framework/pig-weight', requireCapability('view_framework'), (req, res) => {
     res.json(calculatePigWeightAndFeeding(req.body || {}));
   });
 
   // QMS NCR & CAPA CRUD (SOP-MTU-05/06/07)
-  router.post('/framework/ncr', requireAuth, (req, res) => {
+  router.post('/framework/ncr', requireCapability('manage_framework_qms'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     const description = String(b.description || '').trim();
@@ -3357,7 +3628,7 @@ function createApiRouter() {
     res.status(201).json({ ncr: created });
   });
 
-  router.patch('/framework/ncr/:id', requireAuth, (req, res) => {
+  router.patch('/framework/ncr/:id', requireCapability('manage_framework_qms'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM qms_ncr_capa WHERE id = ?').get(id);
@@ -3391,7 +3662,7 @@ function createApiRouter() {
   });
 
   // Farm PoC Trials CRUD (02_TDU_Ternak / PoC_Marten_v7)
-  router.post('/framework/poc-trials', requireAuth, (req, res) => {
+  router.post('/framework/poc-trials', requireCapability('manage_framework_strategic'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     const kandang = String(b.kandang_name || '').trim();
@@ -3449,7 +3720,7 @@ function createApiRouter() {
     res.status(201).json({ trial: created });
   });
 
-  router.patch('/framework/poc-trials/:id', requireAuth, (req, res) => {
+  router.patch('/framework/poc-trials/:id', requireCapability('manage_framework_strategic'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM farm_poc_trials WHERE id = ?').get(id);
@@ -3486,7 +3757,7 @@ function createApiRouter() {
   });
 
   // Business Risks CRUD (Lampiran_Pakan_Babi_2027_v1)
-  router.post('/framework/risks', requireAuth, (req, res) => {
+  router.post('/framework/risks', requireCapability('manage_framework_strategic'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!String(b.title || '').trim() || !String(b.mitigation || '').trim()) {
@@ -3516,7 +3787,7 @@ function createApiRouter() {
     res.status(201).json({ risk: created });
   });
 
-  router.patch('/framework/risks/:id', requireAuth, (req, res) => {
+  router.patch('/framework/risks/:id', requireCapability('manage_framework_strategic'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM business_risks WHERE id = ?').get(id);
@@ -3542,7 +3813,7 @@ function createApiRouter() {
   });
 
   // Strategic Vendors CRUD
-  router.post('/framework/vendors', requireAuth, (req, res) => {
+  router.post('/framework/vendors', requireCapability('manage_framework_vendors'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     if (!String(b.vendor_name || '').trim()) {
@@ -3565,7 +3836,7 @@ function createApiRouter() {
     res.status(201).json({ vendor: db.prepare('SELECT * FROM strategic_vendors WHERE id = ?').get(info.lastInsertRowid) });
   });
 
-  router.patch('/framework/vendors/:id', requireAuth, (req, res) => {
+  router.patch('/framework/vendors/:id', requireCapability('manage_framework_vendors'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM strategic_vendors WHERE id = ?').get(id);
@@ -3586,7 +3857,7 @@ function createApiRouter() {
   });
 
   // Pelepasan Bertahap SDM OAP Mandiri (5 Jan - Mei 2027) Update
-  router.patch('/framework/oap-autonomy/:username', requireAuth, (req, res) => {
+  router.patch('/framework/oap-autonomy/:username', requireCapability('manage_framework_strategic'), (req, res) => {
     const db = getDb();
     const uname = String(req.params.username || '').trim();
     const existing = db.prepare('SELECT * FROM hr_profiles WHERE username = ?').get(uname);
@@ -3621,12 +3892,12 @@ function createApiRouter() {
   // ---------------------------------------------------------------------------
   // BACKGROUND AUTOMATIONS ENGINE (Dinamis — AUTO-01 s.d. AUTO-N)
   // ---------------------------------------------------------------------------
-  router.get('/automations', (_req, res) => {
+  router.get('/automations', requireCapability('view_automations'), (_req, res) => {
     const db = getDb();
     res.json(getAutomationsDashboard(db));
   });
 
-  router.post('/automations', requireAuth, (req, res) => {
+  router.post('/automations', requireCapability('manage_automations'), (req, res) => {
     const db = getDb();
     ensureAutomationJobsSeeded(db);
     const b = req.body || {};
@@ -3674,7 +3945,7 @@ function createApiRouter() {
     res.status(201).json({ job: created });
   });
 
-  router.delete('/automations/:jobKey', requireAuth, (req, res) => {
+  router.delete('/automations/:jobKey', requireCapability('manage_automations'), (req, res) => {
     const db = getDb();
     const jobKey = String(req.params.jobKey || '').trim();
     const builtInKeys = new Set([
@@ -3700,7 +3971,7 @@ function createApiRouter() {
     res.json({ deleted: true, job_key: jobKey });
   });
 
-  router.patch('/automations/:jobKey', requireAuth, (req, res) => {
+  router.patch('/automations/:jobKey', requireCapability('manage_automations'), (req, res) => {
     const db = getDb();
     ensureAutomationJobsSeeded(db);
     const jobKey = String(req.params.jobKey || '').trim();
@@ -3725,7 +3996,7 @@ function createApiRouter() {
     res.json({ job: updated });
   });
 
-  router.post('/automations/run-all', requireAuth, async (req, res) => {
+  router.post('/automations/run-all', requireCapability('run_automations'), async (req, res) => {
     try {
       const db = getDb();
       const allowLive = Boolean(req.body?.allow_live);
@@ -3742,7 +4013,7 @@ function createApiRouter() {
     }
   });
 
-  router.post('/automations/:jobKey/run', requireAuth, async (req, res) => {
+  router.post('/automations/:jobKey/run', requireCapability('run_automations'), async (req, res) => {
     try {
       const db = getDb();
       const jobKey = String(req.params.jobKey || '').trim();
@@ -3760,7 +4031,7 @@ function createApiRouter() {
     }
   });
 
-  router.patch('/automations/alerts/:id', requireAuth, (req, res) => {
+  router.patch('/automations/alerts/:id', requireCapability('run_automations'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM automation_alerts WHERE id = ?').get(id);
@@ -3778,7 +4049,13 @@ function createApiRouter() {
   // =========================================================================
   // CUSTOM CHART BUILDER DATASETS (7 Matriks Operasional MARTEN)
   // =========================================================================
-  router.get('/analytics/custom-datasets', (_req, res) => {
+  router.get('/analytics/custom-datasets', requireAuth, (req, res) => {
+    const policy = getRolePolicy(req.user.role);
+    if (!policy.dashboard.show_custom_charts || !(policy.custom_datasets || []).length) {
+      return res.status(403).json({
+        error: `Peran "${req.user.title || req.user.role}" tidak memiliki akses ke Analitik Grafik Kustom.`,
+      });
+    }
     const db = getDb();
     const config = getConfigMap(db);
     const materialsMap = getMaterialsMap(db);
@@ -3902,17 +4179,19 @@ function createApiRouter() {
         count: 1,
       }));
 
+    const allDatasets = {
+      production: productionRows,
+      inventory: inventoryRows,
+      sales: salesRows,
+      formulas: formulaRows,
+      hr: hrRows,
+      outages: outageRows,
+      tasks: taskRows,
+    };
     res.json({
       generated_at: new Date().toISOString(),
-      datasets: {
-        production: productionRows,
-        inventory: inventoryRows,
-        sales: salesRows,
-        formulas: formulaRows,
-        hr: hrRows,
-        outages: outageRows,
-        tasks: taskRows,
-      },
+      allowed_datasets: policy.custom_datasets,
+      datasets: filterCustomDatasetsForRole(allDatasets, req.user.role),
     });
   });
 
@@ -3921,7 +4200,7 @@ function createApiRouter() {
   // =========================================================================
   const SPECS_DIR = path.resolve(__dirname, '..', '..', '..', 'docs', 'spesifikasi-awal');
 
-  router.get('/docs/spesifikasi-awal', (_req, res) => {
+  router.get('/docs/spesifikasi-awal', requireCapability('view_stes_specs'), (_req, res) => {
     const db = getDb();
     const manifestPath = path.join(SPECS_DIR, 'gdrive_manifest.json');
     let manifest = {
@@ -3971,7 +4250,7 @@ function createApiRouter() {
     });
   });
 
-  router.post('/docs/spesifikasi-awal/sync', requireAuth, (req, res) => {
+  router.post('/docs/spesifikasi-awal/sync', requireCapability('manage_stes_dissertation'), (req, res) => {
     const db = getDb();
     try {
       const result = syncTechnicalAndDissertationDocs(db, {
@@ -3990,7 +4269,7 @@ function createApiRouter() {
     }
   });
 
-  router.get('/docs/spesifikasi-awal/:filename', (req, res) => {
+  router.get('/docs/spesifikasi-awal/:filename', requireCapability('view_stes_specs'), (req, res) => {
     const safeName = path.basename(String(req.params.filename || ''));
     if (!safeName || safeName === 'gdrive_manifest.json' || !/\.(xlsx|pdf|docx|md)$/i.test(safeName)) {
       return res.status(400).json({ error: 'Nama file dokumen tidak valid.' });
@@ -4005,12 +4284,12 @@ function createApiRouter() {
   // =========================================================================
   // LIVING DISSERTATION S3 HUB (PBPM · PALM · ASSET+STES=Abad21 · MULTI-AI FEEDBACK)
   // =========================================================================
-  router.get('/dissertation', (_req, res) => {
+  router.get('/dissertation', requireCapability('view_dissertation'), (_req, res) => {
     const db = getDb();
     res.json(buildDissertationContext(db));
   });
 
-  router.get('/dissertation/download/:filename', (req, res) => {
+  router.get('/dissertation/download/:filename', requireCapability('view_dissertation'), (req, res) => {
     const db = getDb();
     const safeName = path.basename(String(req.params.filename || ''));
     if (!safeName || !/\.(docx|md)$/i.test(safeName)) {
@@ -4027,7 +4306,7 @@ function createApiRouter() {
     res.download(fullPath, safeName);
   });
 
-  router.post('/dissertation/feedback', requireAuth, (req, res) => {
+  router.post('/dissertation/feedback', requireCapability('feedback_dissertation'), (req, res) => {
     const db = getDb();
     const b = req.body || {};
     const title = String(b.title || '').trim();
@@ -4065,7 +4344,7 @@ function createApiRouter() {
     res.status(201).json({ feedback: created, sync: syncResult });
   });
 
-  router.delete('/dissertation/feedback/:id', requireAuth, (req, res) => {
+  router.delete('/dissertation/feedback/:id', requireCapability('manage_stes_dissertation'), (req, res) => {
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM research_feedback_logs WHERE id = ?').get(id);

@@ -71,8 +71,8 @@ export default function TduPelletPanel({ user, onNotify }) {
     notes: '',
   });
 
-  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(user?.role);
-  const canSync = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(user?.role);
+  const canDelete = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(user?.role);
+  const canSync = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(user?.role);
 
   async function loadData() {
     try {

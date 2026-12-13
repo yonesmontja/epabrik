@@ -158,13 +158,15 @@ class StockScreen extends StatelessWidget {
     final limiting = store.limitingStock;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: MartenTheme.forest,
-        foregroundColor: Colors.white,
-        onPressed: () => _openReceiptSheet(context),
-        icon: const Icon(Icons.add_box_rounded),
-        label: const Text('Terima Bahan'),
-      ),
+      floatingActionButton: store.canReceiveStock
+          ? FloatingActionButton.extended(
+              backgroundColor: MartenTheme.forest,
+              foregroundColor: Colors.white,
+              onPressed: () => _openReceiptSheet(context),
+              icon: const Icon(Icons.add_box_rounded),
+              label: const Text('Terima Bahan'),
+            )
+          : null,
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 86),
         children: [
@@ -243,27 +245,30 @@ class StockScreen extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              PopupMenuButton<String>(
-                                tooltip: 'Aksi Stok Bahan',
-                                icon: const Icon(Icons.more_vert_rounded, size: 20, color: MartenTheme.inkMuted),
-                                onSelected: (action) {
-                                  if (action == 'receive') {
-                                    _openReceiptSheet(context, initialCode: item.code);
-                                  }
-                                },
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                    value: 'receive',
-                                    child: Row(
-                                      children: [
-                                        Icon(Icons.add_box_rounded, size: 18, color: MartenTheme.forest),
-                                        SizedBox(width: 10),
-                                        Text('Catat Penerimaan Masuk', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                      ],
+                              if (store.canReceiveStock)
+                                PopupMenuButton<String>(
+                                  tooltip: 'Aksi Stok Bahan',
+                                  icon: const Icon(Icons.more_vert_rounded, size: 20, color: MartenTheme.inkMuted),
+                                  onSelected: (action) {
+                                    if (action == 'receive') {
+                                      _openReceiptSheet(context, initialCode: item.code);
+                                    }
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(
+                                      value: 'receive',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.add_box_rounded, size: 18, color: MartenTheme.forest),
+                                          SizedBox(width: 10),
+                                          Text('Catat Penerimaan Masuk', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                )
+                              else
+                                const SizedBox(width: 8),
                             ],
                           ),
                           Padding(
@@ -287,7 +292,9 @@ class StockScreen extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Titik pesan ulang: ${item.reorderPointKg} kg · Maks pakan: ${item.maxFeedSak50} sak @50kg · ${formatRupiah(item.pricePerKg)}/kg',
+                                  store.canSeeHppGpm && item.pricePerKg > 0
+                                      ? 'Titik pesan ulang: ${item.reorderPointKg} kg · Maks pakan: ${item.maxFeedSak50} sak @50kg · ${formatRupiah(item.pricePerKg)}/kg'
+                                      : 'Titik pesan ulang: ${item.reorderPointKg} kg · Maks pakan: ${item.maxFeedSak50} sak @50kg',
                                   style: const TextStyle(fontSize: 11.5, color: MartenTheme.inkMuted),
                                 ),
                               ],

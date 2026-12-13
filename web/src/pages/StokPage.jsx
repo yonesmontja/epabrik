@@ -14,8 +14,8 @@ export default function StokPage({ currentUser, onNotify }) {
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [editingReceiptId, setEditingReceiptId] = useState(null);
 
-  const canEditReceipt = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor', 'keuangan'].includes(currentUser?.role);
-  const canDeleteReceipt = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+  const canEditReceipt = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor', 'keuangan'].includes(currentUser?.role);
+  const canDeleteReceipt = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   // Target Simulation
   const [simTargetSacks, setSimTargetSacks] = useState(400);

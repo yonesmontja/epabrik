@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Clock,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, buildAuthUrl } from '../api/client';
 
 function formatBytes(bytes) {
   const b = Number(bytes || 0);
@@ -144,7 +144,7 @@ export default function TechSpecsPanel({ onNotify }) {
               <p className="tech-spec-desc">{f.description}</p>
 
               <div className="tech-spec-actions">
-                <a className="btn btn-primary btn-sm" href={f.download_url} download={f.filename}>
+                <a className="btn btn-primary btn-sm" href={buildAuthUrl(f.download_url)} download={f.filename}>
                   <Download size={14} /> Unduh {f.format}
                 </a>
                 {f.gdrive_url && (

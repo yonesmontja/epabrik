@@ -21,6 +21,7 @@ import {
   Bot,
 } from 'lucide-react';
 import { apiRequest, getStoredAuth, saveAuth } from './api/client';
+import { resolveRbac, canAccessMenu, canDo } from './utils/rbac';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
 import FormulasiPage from './pages/FormulasiPage';
@@ -65,7 +66,7 @@ function MenuThreeLinesIcon({ collapsed = false }) {
 }
 
 const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
+  { id: 'dashboard', label: 'Dashboard', subtitle: 'Ringkasan KPI, Target & Operasional Sesuai Role', icon: LayoutDashboard, group: 'Operasional Utama' },
   { id: 'kerangka', label: 'Kerangka Bisnis & QMS', subtitle: '16 Folder Aktif GDrive, Bisnis 2027, Supply Chain, PoC, TDU & SOP v1.4', icon: FolderTree, group: 'Operasional Utama' },
   { id: 'automations', label: 'Otomasi Belakang Layar', subtitle: 'Background Automations Terjadwal dari 16 Folder Aktif GDrive', icon: Bot, group: 'Operasional Utama' },
   { id: 'ai_wa', label: 'AI Hub (WA, Media & GDrive)', subtitle: 'WA Dinamis, Galeri Media & Analisis Folder GDrive', icon: Sparkles, group: 'Operasional Utama' },
@@ -109,8 +110,42 @@ export default function App() {
   const [prefillBatch, setPrefillBatch] = useState(null);
   const [toast, setToast] = useState(null);
 
+  const rbac = resolveRbac(auth);
+
+  // Sync live user profile & RBAC policy from server on mount/token change
   useEffect(() => {
-    if (!auth) return;
+    if (!auth?.token) return;
+    let active = true;
+    apiRequest('/auth/me')
+      .then((res) => {
+        if (!active) return;
+        if (!res?.user) {
+          saveAuth(null);
+          setAuth(null);
+          return;
+        }
+        const nextAuth = {
+          ...auth,
+          user: res.user,
+          rbac: res.rbac || auth.rbac,
+          is_super_admin: Boolean(res.is_super_admin),
+          is_admin: Boolean(res.is_admin),
+        };
+        saveAuth(nextAuth);
+        setAuth((prev) => (prev?.token === auth.token ? nextAuth : prev));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [auth?.token]);
+
+  useEffect(() => {
+    if (!auth?.token) return;
+    if (!canAccessMenu(rbac, 'automations')) {
+      setAutomationCount(null);
+      return;
+    }
     apiRequest('/automations')
       .then((res) => {
         if (typeof res?.summary?.total_jobs === 'number') {
@@ -118,7 +153,16 @@ export default function App() {
         }
       })
       .catch(() => {});
-  }, [auth]);
+  }, [auth?.token, rbac.role]);
+
+  // Auto-redirect away from unauthorized page when switching accounts or role changes
+  useEffect(() => {
+    if (!auth) return;
+    if (!canAccessMenu(rbac, activePage)) {
+      const firstAllowed = NAV_ITEMS.find((n) => canAccessMenu(rbac, n.id))?.id || 'dashboard';
+      setActivePage(firstAllowed);
+    }
+  }, [auth, rbac.role, activePage]);
 
   function handleSetThemeWidgetHidden(next) {
     setThemeWidgetHidden(next);
@@ -160,13 +204,13 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!auth) return;
+    if (!auth?.token) return;
     apiRequest('/config')
       .then((res) => {
         setEmergencyStop(res.config?.emergency_stop === '1');
       })
       .catch(() => {});
-  }, [auth]);
+  }, [auth?.token]);
 
   if (!auth) {
     return (
@@ -190,7 +234,8 @@ export default function App() {
     );
   }
 
-  const currentNav = NAV_ITEMS.find((n) => n.id === activePage) || NAV_ITEMS[0];
+  const allowedNavItems = NAV_ITEMS.filter((n) => canAccessMenu(rbac, n.id));
+  const currentNav = allowedNavItems.find((n) => n.id === activePage) || allowedNavItems[0] || NAV_ITEMS[0];
   const initials = (auth.user?.full_name || 'KP')
     .split(' ')
     .map((p) => p[0])
@@ -199,11 +244,19 @@ export default function App() {
     .toUpperCase();
 
   function handleNavigate(pageId) {
+    if (!canAccessMenu(rbac, pageId)) {
+      notify('Menu tersebut berada di luar hak akses role Anda.', true);
+      return;
+    }
     setActivePage(pageId);
     setSidebarOpen(false);
   }
 
   function handleTransferToProduction(batchPayload) {
+    if (!canAccessMenu(rbac, 'produksi')) {
+      notify('Role Anda tidak memiliki akses ke halaman Log Produksi.', true);
+      return;
+    }
     setPrefillBatch(batchPayload);
     setActivePage('produksi');
     notify('Takaran Kalkulator Mixing dimuat ke Form Log Produksi!');
@@ -214,7 +267,18 @@ export default function App() {
     setAuth(null);
   }
 
-  const groups = ['Operasional Utama', 'Komersial & Tata Kelola', 'Riset & Dokumen STES'];
+  const allGroups = ['Operasional Utama', 'Komersial & Tata Kelola', 'Riset & Dokumen STES'];
+  const groups = allGroups.filter((grp) => allowedNavItems.some((i) => i.group === grp));
+  const mobileQuickItems = [
+    { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
+    { id: 'produksi', label: 'Produksi', icon: Factory },
+    { id: 'stok', label: 'Stok', icon: Boxes },
+    { id: 'penjualan', label: 'Penjualan', icon: Wallet },
+    { id: 'ai_wa', label: 'AI Hub', icon: Sparkles },
+    { id: 'tugas', label: '4W1H', icon: ClipboardList },
+  ]
+    .filter((i) => canAccessMenu(rbac, i.id))
+    .slice(0, 4);
 
   return (
     <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
@@ -247,25 +311,27 @@ export default function App() {
               ) : (
                 <div className="nav-section-label">{grp}</div>
               )}
-              {NAV_ITEMS.filter((i) => i.group === grp).map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    id={`nav-${item.id}`}
-                    className={`nav-item ${activePage === item.id ? 'active' : ''}`}
-                    onClick={() => handleNavigate(item.id)}
-                    data-tooltip={item.label}
-                    title={sidebarCollapsed ? item.label : undefined}
-                    aria-label={item.label}
-                  >
-                    <span className="nav-icon-wrap">
-                      <Icon size={18} />
-                    </span>
-                    {!sidebarCollapsed && <span className="nav-label">{item.label}</span>}
-                  </button>
-                );
-              })}
+              {allowedNavItems
+                .filter((i) => i.group === grp)
+                .map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`nav-${item.id}`}
+                      className={`nav-item ${activePage === item.id ? 'active' : ''}`}
+                      onClick={() => handleNavigate(item.id)}
+                      data-tooltip={item.label}
+                      title={sidebarCollapsed ? item.label : undefined}
+                      aria-label={item.label}
+                    >
+                      <span className="nav-icon-wrap">
+                        <Icon size={18} />
+                      </span>
+                      {!sidebarCollapsed && <span className="nav-label">{item.label}</span>}
+                    </button>
+                  );
+                })}
             </React.Fragment>
           ))}
         </nav>
@@ -305,11 +371,13 @@ export default function App() {
           <div className="emergency-banner">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <ShieldAlert size={19} style={{ flexShrink: 0 }} />
-              <span>STOP PRODUKSI K3 SEDANG AKTIF — Input produksi dikunci sampai area dinyatakan aman oleh PJ (Theo).</span>
+              <span>STOP PRODUKSI K3 SEDANG AKTIF — Input produksi dikunci sampai area dinyatakan aman oleh PJ (Theo) / Admin.</span>
             </div>
-            <button className="btn btn-outline btn-sm" onClick={() => handleNavigate('mesin')}>
-              Buka Kontrol K3
-            </button>
+            {canAccessMenu(rbac, 'mesin') && (
+              <button className="btn btn-outline btn-sm" onClick={() => handleNavigate('mesin')}>
+                Buka Kontrol K3
+              </button>
+            )}
           </div>
         )}
 
@@ -334,7 +402,11 @@ export default function App() {
               <MenuThreeLinesIcon collapsed={sidebarCollapsed} />
             </button>
             <div className="topbar-title-wrap">
-              <h1 className="page-title">{currentNav.label}</h1>
+              <h1 className="page-title">
+                {activePage === 'dashboard' && rbac.dashboard?.mode_label
+                  ? `Dashboard · ${rbac.dashboard.mode_label}`
+                  : currentNav.label}
+              </h1>
               <div className="page-subtitle">
                 {activePage === 'automations' && automationCount !== null
                   ? `${automationCount} Background Automations Terjadwal dari 16 Folder Aktif GDrive`
@@ -381,66 +453,89 @@ export default function App() {
               <Smartphone size={15} />
               <span className="topbar-btn-label">Unduh APK</span>
             </button>
-            <button
-              type="button"
-              className="btn btn-amber btn-sm"
-              onClick={() => setShowWaModal(true)}
-              title="Laporan Sore WA (17:00 WIT)"
-              aria-label="Laporan Sore WA"
-            >
-              <MessageSquare size={15} />
-              <span className="topbar-btn-label">Laporan Sore WA</span>
-            </button>
+            {canDo(rbac, 'view_wa_report') && (
+              <button
+                type="button"
+                id="btn-topbar-wa-report"
+                className="btn btn-amber btn-sm"
+                onClick={() => setShowWaModal(true)}
+                title="Laporan Sore WA (17:00 WIT)"
+                aria-label="Laporan Sore WA"
+              >
+                <MessageSquare size={15} />
+                <span className="topbar-btn-label">Laporan Sore WA</span>
+              </button>
+            )}
           </div>
         </header>
 
         <main className="content-wrap">
-          {activePage === 'dashboard' && (
+          {activePage === 'dashboard' && canAccessMenu(rbac, 'dashboard') && (
             <DashboardPage
+              currentUser={auth.user}
+              rbac={rbac}
               onNavigate={handleNavigate}
               onOpenWaReport={() => setShowWaModal(true)}
               onNotify={notify}
             />
           )}
-          {activePage === 'kerangka' && (
-            <KerangkaBisnisPage user={auth.user} onNavigate={handleNavigate} onNotify={notify} />
+          {activePage === 'kerangka' && canAccessMenu(rbac, 'kerangka') && (
+            <KerangkaBisnisPage user={auth.user} rbac={rbac} onNavigate={handleNavigate} onNotify={notify} />
           )}
-          {activePage === 'automations' && (
+          {activePage === 'automations' && canAccessMenu(rbac, 'automations') && (
             <AutomationsPage
+              currentUser={auth.user}
+              rbac={rbac}
               onNavigate={handleNavigate}
               onNotify={notify}
               onCountChange={setAutomationCount}
             />
           )}
-          {activePage === 'ai_wa' && (
+          {activePage === 'ai_wa' && canAccessMenu(rbac, 'ai_wa') && (
             <AiWhatsAppPage
               initialTab={aiHubInitialTab}
+              currentUser={auth.user}
+              rbac={rbac}
               onNavigate={handleNavigate}
               onNotify={notify}
             />
           )}
-          {activePage === 'formulasi' && (
-            <FormulasiPage onTransferToProduction={handleTransferToProduction} onNotify={notify} />
+          {activePage === 'formulasi' && canAccessMenu(rbac, 'formulasi') && (
+            <FormulasiPage
+              currentUser={auth.user}
+              rbac={rbac}
+              onTransferToProduction={handleTransferToProduction}
+              onNotify={notify}
+            />
           )}
-          {activePage === 'produksi' && (
+          {activePage === 'produksi' && canAccessMenu(rbac, 'produksi') && (
             <ProduksiPage
               prefillBatch={prefillBatch}
               onClearPrefill={() => setPrefillBatch(null)}
               currentUser={auth.user}
+              rbac={rbac}
               onNotify={notify}
             />
           )}
-          {activePage === 'stok' && <StokPage currentUser={auth.user} onNotify={notify} />}
-          {activePage === 'penjualan' && <PenjualanPage currentUser={auth.user} onNotify={notify} />}
-          {activePage === 'mesin' && (
-            <MesinK3Page currentUser={auth.user} onEmergencyChange={setEmergencyStop} onNotify={notify} />
+          {activePage === 'stok' && canAccessMenu(rbac, 'stok') && (
+            <StokPage currentUser={auth.user} rbac={rbac} onNotify={notify} />
           )}
-          {activePage === 'sdm' && (
-            <PemberdayaanSdmPage currentUser={auth.user} onNotify={notify} />
+          {activePage === 'penjualan' && canAccessMenu(rbac, 'penjualan') && (
+            <PenjualanPage currentUser={auth.user} rbac={rbac} onNotify={notify} />
           )}
-          {activePage === 'tugas' && <Tugas4W1HPage currentUser={auth.user} onNotify={notify} />}
-          {activePage === 'gdrive' && (
+          {activePage === 'mesin' && canAccessMenu(rbac, 'mesin') && (
+            <MesinK3Page currentUser={auth.user} rbac={rbac} onEmergencyChange={setEmergencyStop} onNotify={notify} />
+          )}
+          {activePage === 'sdm' && canAccessMenu(rbac, 'sdm') && (
+            <PemberdayaanSdmPage currentUser={auth.user} rbac={rbac} onNotify={notify} />
+          )}
+          {activePage === 'tugas' && canAccessMenu(rbac, 'tugas') && (
+            <Tugas4W1HPage currentUser={auth.user} rbac={rbac} onNotify={notify} />
+          )}
+          {activePage === 'gdrive' && canAccessMenu(rbac, 'gdrive') && (
             <IntegrasiGDrivePage
+              currentUser={auth.user}
+              rbac={rbac}
               onNotify={notify}
               onOpenAiAnalyze={() => {
                 setAiHubInitialTab('gdrive_ai');
@@ -448,18 +543,15 @@ export default function App() {
               }}
             />
           )}
-          {activePage === 'stes' && <DokumenStesPage currentUser={auth.user} onNotify={notify} />}
+          {activePage === 'stes' && canAccessMenu(rbac, 'stes') && (
+            <DokumenStesPage currentUser={auth.user} rbac={rbac} onNotify={notify} />
+          )}
         </main>
       </div>
 
-      {/* Mobile Bottom Quick-Navigation Bar (visible on phones <= 680px, 4 clean tabs without duplicate hamburger) */}
+      {/* Mobile Bottom Quick-Navigation Bar (filtered by role) */}
       <nav className="mobile-bottom-nav" aria-label="Navigasi Cepat HP">
-        {[
-          { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard },
-          { id: 'produksi', label: 'Produksi', icon: Factory },
-          { id: 'stok', label: 'Stok', icon: Boxes },
-          { id: 'ai_wa', label: 'AI Hub', icon: Sparkles },
-        ].map((item) => {
+        {mobileQuickItems.map((item) => {
           const Icon = item.icon;
           return (
             <button
@@ -475,11 +567,14 @@ export default function App() {
         })}
       </nav>
 
-      {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
+      {showWaModal && canDo(rbac, 'view_wa_report') && (
+        <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />
+      )}
       {showApkModal && <AndroidDownloadModal onClose={() => setShowApkModal(false)} onNotify={notify} />}
       {showSettingsModal && (
         <AccountSettingsModal
           currentUser={auth.user}
+          rbac={rbac}
           onClose={() => setShowSettingsModal(false)}
           onLogout={handleLogout}
           onNotify={notify}

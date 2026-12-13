@@ -399,7 +399,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 14),
                     Text(
-                      'v1.8.0 · Mendukung login online & mode offline lapangan Nabire',
+                      'v1.9.0 · RBAC 9 Role · Login online & mode offline lapangan Nabire',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.68),

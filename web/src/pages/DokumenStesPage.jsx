@@ -22,7 +22,7 @@ import {
 import TechSpecsPanel from '../components/TechSpecsPanel';
 import DissertationResearchPanel from '../components/DissertationResearchPanel';
 
-export default function DokumenStesPage({ currentUser, onNotify }) {
+export default function DokumenStesPage({ currentUser, rbac, onNotify }) {
   const [stes, setStes] = useState(null);
   const [activeDoc, setActiveDoc] = useState('doc1');
   const [showRevModal, setShowRevModal] = useState(false);
@@ -144,26 +144,32 @@ export default function DokumenStesPage({ currentUser, onNotify }) {
             <Sparkles size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
             Dokumen 2: STES & Useful Knowledge (Joel Mokyr)
           </button>
-          <button
-            id="tab-disertasi-s3"
-            className={`tab-btn ${activeDoc === 'dissertation' ? 'active' : ''}`}
-            onClick={() => setActiveDoc('dissertation')}
-          >
-            <BookOpen size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
-            Disertasi S3 &amp; Kajian Multi-AI (PBPM · PALM)
-          </button>
+          {(!rbac || rbac.is_super_admin || rbac.capabilities?.view_dissertation) && (
+            <button
+              id="tab-disertasi-s3"
+              className={`tab-btn ${activeDoc === 'dissertation' ? 'active' : ''}`}
+              onClick={() => setActiveDoc('dissertation')}
+            >
+              <BookOpen size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
+              Disertasi S3 &amp; Kajian Multi-AI (PBPM · PALM)
+            </button>
+          )}
           <button className={`tab-btn ${activeDoc === 'revisions' ? 'active' : ''}`} onClick={() => setActiveDoc('revisions')}>
             <History size={14} style={{ verticalAlign: -2, marginRight: 5 }} />
             Riwayat Versi & Daftar Pustaka ({stes.revisions.length})
           </button>
         </div>
 
-        <button className="btn btn-primary btn-sm" onClick={() => setShowRevModal(true)}>
-          <Plus size={14} /> Catat Revisi Baru STES
-        </button>
+        {(!rbac || rbac.is_super_admin || rbac.capabilities?.manage_stes_dissertation) && (
+          <button className="btn btn-primary btn-sm" onClick={() => setShowRevModal(true)}>
+            <Plus size={14} /> Catat Revisi Baru STES
+          </button>
+        )}
       </div>
 
-      {activeDoc === 'dissertation' && <DissertationResearchPanel onNotify={onNotify} />}
+      {activeDoc === 'dissertation' && (!rbac || rbac.is_super_admin || rbac.capabilities?.view_dissertation) && (
+        <DissertationResearchPanel onNotify={onNotify} />
+      )}
 
       {/* ==================== DOKUMEN 1: BLUEPRINT SOFTWARE ENGINEERING ==================== */}
       {activeDoc === 'doc1' && (

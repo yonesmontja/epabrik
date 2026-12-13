@@ -11,7 +11,7 @@ import {
   AlertTriangle,
   Boxes,
 } from 'lucide-react';
-import { apiRequest, formatNum } from '../api/client';
+import { apiRequest, buildAuthUrl, formatNum } from '../api/client';
 
 /**
  * End-to-End Traceability Tree & Mock Recall (<= 2 Hours CPPB) Modal (WO-12)
@@ -67,7 +67,7 @@ export default function TraceabilityModal({ batchCode, onClose, onNotify }) {
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <a
               className="btn btn-primary btn-sm"
-              href={`/api/traceability/${encodeURIComponent(batchCode)}/recall-report?format=md`}
+              href={buildAuthUrl(`/api/traceability/${encodeURIComponent(batchCode)}/recall-report?format=md`)}
               download={`Mock_Recall_${batchCode}.md`}
             >
               <Download size={13} /> Unduh .MD

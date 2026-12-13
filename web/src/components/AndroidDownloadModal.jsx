@@ -109,13 +109,13 @@ export default function AndroidDownloadModal({ onClose, onNotify }) {
 
   function handleCopyShareLink() {
     const waText =
-      `Unduh Aplikasi Android MARTEN KPG (v${info?.version || '1.8.0'}):\n` +
+      `Unduh Aplikasi Android MARTEN KPG (v${info?.version || '1.9.0'}):\n` +
       `${shareDownloadUrl}\n\n` +
       `Tips pasang di HP Android:\n` +
       `1. Klik link di Chrome → pilih "Tetap download"\n` +
       `2. Buka file .apk → aktifkan "Izinkan dari sumber ini"\n` +
       `3. Jika muncul Play Protect → klik "Detail selengkapnya" → "Tetap instal"\n` +
-      `4. Buka aplikasi → tab Operasi → 4W1H & Sync → Sync Server (${info?.default_server || 'https://kpg.saprapor.com'})`;
+      `4. Buka aplikasi → pilih akun Anda (Theo/Gabriel/Pit/Jidon/dll.) & masukkan PIN → Sync Server (${info?.default_server || 'https://kpg.saprapor.com'})`;
 
     navigator.clipboard?.writeText(waText).then(() => {
       setCopiedLink(true);
@@ -207,11 +207,11 @@ export default function AndroidDownloadModal({ onClose, onNotify }) {
                       border: '1px solid rgba(255, 215, 153, 0.35)',
                     }}
                   >
-                    v{info?.version || '1.8.0'}
+                    v{info?.version || '1.9.0'}
                   </span>
                 </div>
                 <div style={{ fontSize: 12.5, opacity: 0.86, marginTop: 4 }}>
-                  UI Glass + AdminLTE v4 · Menu Aksi ⋮ Edit/Verifikasi Batch oleh Dion · Kalkulator Mixing ME v9.1 · Laporan WA 17:00 WIT
+                  RBAC 9 Role Dinamis · Login Per-Akun & Ganti PIN · Kalkulator Mixing ME v9.1 · Laporan WA 17:00 WIT
                 </div>
                 {primaryFile && (
                   <div className="mono" style={{ fontSize: 11.5, opacity: 0.78, marginTop: 5 }}>

@@ -54,7 +54,7 @@ export default function MaintenanceCompliancePanel({ mode = 'cal_parts', user, o
     notes: '',
   });
 
-  const canManageCal = ['supervisor', 'pj_pabrik', 'manajer_proyek', 'direktur'].includes(user?.role);
+  const canManageCal = ['admin', 'supervisor', 'pj_pabrik', 'manajer_proyek', 'direktur'].includes(user?.role);
 
   async function loadAll() {
     try {

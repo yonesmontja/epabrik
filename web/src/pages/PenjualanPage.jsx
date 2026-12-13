@@ -1,12 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, UserPlus, FileText, CheckCircle2, Printer, Edit3, Trash2 } from 'lucide-react';
 import { apiRequest, formatNum, formatRp } from '../api/client';
+import { canDo } from '../utils/rbac';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
 
-export default function PenjualanPage({ currentUser, onNotify }) {
+export default function PenjualanPage({ currentUser, rbac, onNotify }) {
   const confirm = useConfirm();
+  const canViewPr = canDo(rbac, 'view_pr');
+  const canViewExpenses = canDo(rbac, 'view_cash_expenses');
+  const canInputExpense = canDo(rbac, 'input_sales_expense');
+
   const [tab, setTab] = useState('ledger');
   const [sales, setSales] = useState(null);
   const [prData, setPrData] = useState({ theo_budget_limit_rp: 2500000, requests: [] });
@@ -17,8 +22,8 @@ export default function PenjualanPage({ currentUser, onNotify }) {
   const [showPrModal, setShowPrModal] = useState(false);
   const [printRow, setPrintRow] = useState(null);
 
-  const canEditSale = ['manajer_proyek', 'pj_pabrik', 'direktur', 'keuangan'].includes(currentUser?.role);
-  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+  const canEditSale = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'keuangan'].includes(currentUser?.role);
+  const canDelete = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   const EMPTY_SALE = {
     tx_date: new Date().toISOString().slice(0, 10),
@@ -60,9 +65,12 @@ export default function PenjualanPage({ currentUser, onNotify }) {
 
   async function loadAll() {
     try {
-      const [s, p] = await Promise.all([apiRequest('/sales'), apiRequest('/purchase-requests')]);
+      const s = await apiRequest('/sales');
       setSales(s);
-      setPrData(p);
+      if (canViewPr) {
+        const p = await apiRequest('/purchase-requests');
+        setPrData(p);
+      }
     } catch (err) {
       onNotify?.(err.message, true);
     }
@@ -70,7 +78,7 @@ export default function PenjualanPage({ currentUser, onNotify }) {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [canViewPr]);
 
   function openEditSale(row) {
     setEditingSaleId(row.id);
@@ -195,16 +203,20 @@ export default function PenjualanPage({ currentUser, onNotify }) {
           <div className="kpi-value mono" style={{ fontSize: 20, color: 'var(--status-ok)' }}>{formatRp(sales.total_revenue_rp)}</div>
           <div className="kpi-meta mono">{formatNum(sales.total_order_sak25, 0)} sak @25kg · {formatNum(sales.total_order_sak50, 0)} sak @50kg</div>
         </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Biaya Ongkir & Operasional (Kredit)</span>
-          <div className="kpi-value mono" style={{ fontSize: 20, color: 'var(--status-danger)' }}>{formatRp(sales.total_expense_rp)}</div>
-          <div className="kpi-meta">BBM, sewa mobil antar, perbaikan ban</div>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Saldo Kas Bersih (UM Closingan)</span>
-          <div className="kpi-value mono" style={{ fontSize: 20 }}>{formatRp(sales.cash_balance_rp)}</div>
-          <div className="kpi-meta">Terpisah dari pakan inhouse babi KPG</div>
-        </div>
+        {canViewExpenses && !sales.expenses_restricted && (
+          <>
+            <div className="kpi-card">
+              <span className="kpi-label">Biaya Ongkir & Operasional (Kredit)</span>
+              <div className="kpi-value mono" style={{ fontSize: 20, color: 'var(--status-danger)' }}>{formatRp(sales.total_expense_rp)}</div>
+              <div className="kpi-meta">BBM, sewa mobil antar, perbaikan ban</div>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Saldo Kas Bersih (UM Closingan)</span>
+              <div className="kpi-value mono" style={{ fontSize: 20 }}>{formatRp(sales.cash_balance_rp)}</div>
+              <div className="kpi-meta">Terpisah dari pakan inhouse babi KPG</div>
+            </div>
+          </>
+        )}
         <div className="kpi-card">
           <span className="kpi-label">Basis Pelanggan & Sampel</span>
           <div className="kpi-value mono">{sales.customers.length} peternak</div>
@@ -216,14 +228,16 @@ export default function PenjualanPage({ currentUser, onNotify }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div className="tabs">
           <button className={`tab-btn ${tab === 'ledger' ? 'active' : ''}`} onClick={() => setTab('ledger')}>
-            Buku Kas & Penjualan ({sales.transaction_count})
+            {canViewExpenses ? 'Buku Kas & Penjualan' : 'Order & Sampel Penjualan'} ({sales.ledger?.length ?? sales.transaction_count})
           </button>
           <button className={`tab-btn ${tab === 'customers' ? 'active' : ''}`} onClick={() => setTab('customers')}>
             Pelanggan P1/P2 & Agen ({sales.customers.length})
           </button>
-          <button className={`tab-btn ${tab === 'pr' ? 'active' : ''}`} onClick={() => setTab('pr')}>
-            Purchase Request / FORM_PR ({prData.requests.length})
-          </button>
+          {canViewPr && (
+            <button className={`tab-btn ${tab === 'pr' ? 'active' : ''}`} onClick={() => setTab('pr')}>
+              Purchase Request / FORM_PR ({prData.requests.length})
+            </button>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
@@ -483,8 +497,8 @@ export default function PenjualanPage({ currentUser, onNotify }) {
                     <option value="Order">Order Pelanggan (Masuk Kas)</option>
                     <option value="Order Distributor">Order Distributor (Rp 255.000/sak)</option>
                     <option value="Marketing">Sampel Marketing (Rp 0)</option>
-                    <option value="Ongkir">Biaya Ongkir (Keluar Kas)</option>
-                    <option value="Operasional">Biaya Operasional / BBM (Keluar Kas)</option>
+                    {canInputExpense && <option value="Ongkir">Biaya Ongkir (Keluar Kas)</option>}
+                    {canInputExpense && <option value="Operasional">Biaya Operasional / BBM (Keluar Kas)</option>}
                   </select>
                 </div>
                 <div className="field">

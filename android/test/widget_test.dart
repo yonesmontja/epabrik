@@ -345,6 +345,104 @@ void main() {
     expect(store.pendingQueue[4].path, '/api/tdu-pellet/soak');
     expect(store.preprocessLogs.first['alarm_flag'], 1);
   });
+
+  testWidgets('RBAC: Super Admin sees all 5 tabs, Saldo Kas Jual, WA Report, and all 4 Ops subtabs', (tester) async {
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Super Admin',
+      initialUsername: 'admin',
+      initialRole: 'admin',
+      initialTitle: 'Super Administrator Sistem',
+    );
+    expect(store.isSuperAdmin, isTrue);
+    expect(store.allowedTabIds, ['home', 'mixing', 'production', 'stock', 'operations']);
+    expect(store.allowedOpsSubtabs, ['sales', 'pln', 'tasks', 'stes']);
+
+    await tester.pumpWidget(MartenKpgApp(initialStore: store));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saldo Kas Jual'), findsOneWidget);
+    expect(find.text('Laporan WA 17:00'), findsOneWidget);
+    expect(find.text('Mixing'), findsOneWidget);
+    expect(find.text('Produksi'), findsOneWidget);
+
+    await tester.tap(find.text('Operasi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Penjualan'), findsOneWidget);
+    expect(find.text('Mesin & PLN'), findsOneWidget);
+    expect(find.text('4W1H & Sync'), findsOneWidget);
+    expect(find.text('Dokumen STES'), findsOneWidget);
+  });
+
+  testWidgets('RBAC: Operator (Pit) hides Saldo Kas Jual, WA Report, Sales & STES subtabs', (tester) async {
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Pit',
+      initialUsername: 'pit',
+      initialRole: 'operator',
+      initialTitle: 'Operator Pabrik Bersertifikat',
+    );
+    expect(store.canSeeCashFinancials, isFalse);
+    expect(store.canSeeHppGpm, isFalse);
+    expect(store.canGenerateWaReport, isFalse);
+    expect(store.allowedTabIds, ['home', 'mixing', 'production', 'stock', 'operations']);
+    expect(store.allowedOpsSubtabs, ['pln', 'tasks']);
+
+    await tester.pumpWidget(MartenKpgApp(initialStore: store));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saldo Kas Jual'), findsNothing);
+    expect(find.text('Tugas 4W1H'), findsOneWidget);
+    expect(find.text('Laporan WA 17:00'), findsNothing);
+    expect(find.text('STOP K3'), findsOneWidget);
+
+    await tester.tap(find.text('Operasi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Penjualan'), findsNothing);
+    expect(find.text('Dokumen STES'), findsNothing);
+    expect(find.text('Mesin & PLN'), findsOneWidget);
+    expect(find.text('4W1H & Sync'), findsOneWidget);
+  });
+
+  testWidgets('RBAC: Penjualan (Jidon) only sees 3 tabs (no Mixing/Produksi) and hides cash expenses', (tester) async {
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Jidon',
+      initialUsername: 'jidon',
+      initialRole: 'penjualan',
+      initialTitle: 'Penjualan & Pemasaran',
+    );
+    expect(store.allowedTabIds, ['home', 'stock', 'operations']);
+    expect(store.allowedOpsSubtabs, ['sales', 'tasks']);
+    expect(store.canSeeCashExpenses, isFalse);
+    expect(store.canSeeCashFinancials, isFalse);
+    expect(store.canActivateEmergencyStop, isFalse);
+
+    await tester.pumpWidget(MartenKpgApp(initialStore: store));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Beranda'), findsOneWidget);
+    expect(find.text('Stok'), findsOneWidget);
+    expect(find.text('Operasi'), findsOneWidget);
+    expect(find.text('Mixing'), findsNothing);
+    expect(find.text('Produksi'), findsNothing);
+    expect(find.text('Saldo Kas Jual'), findsNothing);
+    expect(find.text('Laporan WA 17:00'), findsNothing);
+    expect(find.text('STOP K3'), findsNothing);
+
+    await tester.tap(find.text('Operasi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Penjualan'), findsOneWidget);
+    expect(find.text('4W1H & Sync'), findsOneWidget);
+    expect(find.text('Mesin & PLN'), findsNothing);
+    expect(find.text('Dokumen STES'), findsNothing);
+    expect(find.text('Saldo Kas Penjualan'), findsNothing);
+    expect(find.text('Order & Sampel Pelanggan'), findsOneWidget);
+  });
 }
+
 
 

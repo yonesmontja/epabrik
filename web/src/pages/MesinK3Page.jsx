@@ -67,8 +67,8 @@ export default function MesinK3Page({ currentUser, onEmergencyChange, onNotify }
   const [showIncidentModal, setShowIncidentModal] = useState(false);
   const [editingMachine, setEditingMachine] = useState(null);
 
-  const canManage = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
-  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+  const canManage = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
+  const canDelete = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   const [outageForm, setOutageForm] = useState({
     outage_date: new Date().toISOString().slice(0, 10),

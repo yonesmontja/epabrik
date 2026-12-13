@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, buildAuthUrl } from '../api/client';
 import { useConfirm } from './ConfirmDialog';
 
 const AI_PLATFORMS = [
@@ -240,7 +240,7 @@ Tugas Anda:
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 'auto' }}>
-                  <a className="btn btn-primary btn-sm" href={f.download_url} download={f.filename}>
+                  <a className="btn btn-primary btn-sm" href={buildAuthUrl(f.download_url)} download={f.filename}>
                     <Download size={14} /> Unduh {f.format}
                   </a>
                 </div>

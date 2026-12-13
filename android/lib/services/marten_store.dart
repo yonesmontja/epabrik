@@ -321,6 +321,14 @@ class KpgUserAccount {
 class MartenStore extends ChangeNotifier {
   static const List<KpgUserAccount> defaultKpgUsers = [
     KpgUserAccount(
+      username: 'admin',
+      fullName: 'Super Admin',
+      role: 'admin',
+      title: 'Super Administrator Sistem',
+      authorityLevel: 'Super Akses Penuh (100% Sistem)',
+      certifiedOperator: true,
+    ),
+    KpgUserAccount(
       username: 'theo',
       fullName: 'Theo',
       role: 'pj_pabrik',
@@ -385,6 +393,63 @@ class MartenStore extends ChangeNotifier {
       certifiedOperator: false,
     ),
   ];
+
+  // Role-Based Access Control (RBAC) getters synced with backend/src/config/rbac.js
+  String get _normRole => activeRole.trim().toLowerCase();
+  bool get isSuperAdmin => _normRole == 'admin';
+  bool get canSeeCashFinancials =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'keuangan'}.contains(_normRole);
+  bool get canSeeHppGpm =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'keuangan'}.contains(_normRole);
+  bool get canAccessMixing =>
+      isSuperAdmin ||
+      const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor', 'operator', 'staf_uji_coba'}.contains(_normRole);
+  bool get canAccessProduction =>
+      isSuperAdmin ||
+      const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor', 'operator', 'staf_uji_coba'}.contains(_normRole);
+  bool get canInputProduction =>
+      isSuperAdmin || const {'manajer_proyek', 'pj_pabrik', 'supervisor', 'operator'}.contains(_normRole);
+  bool get canVerifyProduction =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor'}.contains(_normRole);
+  bool get canAccessSales =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik', 'keuangan', 'penjualan'}.contains(_normRole);
+  bool get canSeeCashExpenses =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik', 'keuangan'}.contains(_normRole);
+  bool get canAccessPlnLoto =>
+      isSuperAdmin ||
+      const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor', 'operator', 'staf_uji_coba'}.contains(_normRole);
+  bool get canAccessStes =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek'}.contains(_normRole);
+  bool get canGenerateWaReport =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor'}.contains(_normRole);
+  bool get canActivateEmergencyStop =>
+      isSuperAdmin ||
+      const {'direktur', 'manajer_proyek', 'pj_pabrik', 'supervisor', 'operator', 'staf_uji_coba'}.contains(_normRole);
+  bool get canReleaseEmergencyStop =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik'}.contains(_normRole);
+  bool get canReceiveStock =>
+      isSuperAdmin ||
+      const {'manajer_proyek', 'pj_pabrik', 'supervisor', 'keuangan', 'operator', 'staf_uji_coba'}
+          .contains(_normRole);
+  bool get canRecordSales =>
+      isSuperAdmin || const {'manajer_proyek', 'pj_pabrik', 'keuangan', 'penjualan'}.contains(_normRole);
+  bool get canTriggerSheetsSync =>
+      isSuperAdmin || const {'direktur', 'manajer_proyek', 'pj_pabrik'}.contains(_normRole);
+
+  List<String> get allowedTabIds => [
+        'home',
+        if (canAccessMixing) 'mixing',
+        if (canAccessProduction) 'production',
+        'stock',
+        'operations',
+      ];
+
+  List<String> get allowedOpsSubtabs => [
+        if (canAccessSales) 'sales',
+        if (canAccessPlnLoto) 'pln',
+        'tasks',
+        if (canAccessStes) 'stes',
+      ];
 
   String serverUrl = 'https://kpg.saprapor.com';
   bool isSynced = false;
@@ -1230,8 +1295,9 @@ class MartenStore extends ChangeNotifier {
 
       final flushed = await flushPendingQueue();
 
+      final hdrs = _authHeaders();
       final dashRes = await http
-          .get(Uri.parse('$serverUrl/api/dashboard'))
+          .get(Uri.parse('$serverUrl/api/dashboard'), headers: hdrs)
           .timeout(const Duration(seconds: 5));
       if (dashRes.statusCode != 200) {
         throw Exception('HTTP ${dashRes.statusCode}');
@@ -1243,14 +1309,20 @@ class MartenStore extends ChangeNotifier {
       validYieldPct = (kpi['valid_yield_pct'] as num).toDouble();
       emergencyStop = (dash['company']?['emergency_stop'] == true);
 
-      final prodRes = await http.get(Uri.parse('$serverUrl/api/production?limit=25')).timeout(const Duration(seconds: 5));
-      if (prodRes.statusCode == 200) {
-        final pJson = jsonDecode(prodRes.body) as Map<String, dynamic>;
-        final list = (pJson['logs'] as List).cast<Map<String, dynamic>>();
-        batches = list.map(ProductionBatch.fromJson).toList();
+      if (canAccessProduction) {
+        final prodRes = await http
+            .get(Uri.parse('$serverUrl/api/production?limit=25'), headers: hdrs)
+            .timeout(const Duration(seconds: 5));
+        if (prodRes.statusCode == 200) {
+          final pJson = jsonDecode(prodRes.body) as Map<String, dynamic>;
+          final list = (pJson['logs'] as List).cast<Map<String, dynamic>>();
+          batches = list.map(ProductionBatch.fromJson).toList();
+        }
       }
 
-      final invRes = await http.get(Uri.parse('$serverUrl/api/inventory')).timeout(const Duration(seconds: 5));
+      final invRes = await http
+          .get(Uri.parse('$serverUrl/api/inventory'), headers: hdrs)
+          .timeout(const Duration(seconds: 5));
       if (invRes.statusCode == 200) {
         final iJson = jsonDecode(invRes.body) as Map<String, dynamic>;
         final list = (iJson['items'] as List).cast<Map<String, dynamic>>();
@@ -1264,12 +1336,14 @@ class MartenStore extends ChangeNotifier {
                   reorderPointKg: (e['reorder_point_kg'] as num).round(),
                   status: e['status'].toString(),
                   maxFeedSak50: (e['max_feed_sak50'] as num).round(),
-                  pricePerKg: (e['price_per_kg'] as num).round(),
+                  pricePerKg: (e['price_per_kg'] as num?)?.round() ?? 0,
                 ))
             .toList();
       }
 
-      final taskRes = await http.get(Uri.parse('$serverUrl/api/tasks')).timeout(const Duration(seconds: 5));
+      final taskRes = await http
+          .get(Uri.parse('$serverUrl/api/tasks'), headers: hdrs)
+          .timeout(const Duration(seconds: 5));
       if (taskRes.statusCode == 200) {
         final tJson = jsonDecode(taskRes.body) as Map<String, dynamic>;
         final list = (tJson['tasks'] as List).cast<Map<String, dynamic>>();
@@ -1287,44 +1361,52 @@ class MartenStore extends ChangeNotifier {
             .toList();
       }
 
-      final salesRes = await http.get(Uri.parse('$serverUrl/api/sales')).timeout(const Duration(seconds: 5));
-      if (salesRes.statusCode == 200) {
-        final sJson = jsonDecode(salesRes.body) as Map<String, dynamic>;
-        final list = ((sJson['ledger'] ?? sJson['sales']) as List? ?? const []).cast<Map<String, dynamic>>();
-        if (list.isNotEmpty) {
-          sales = list
-              .map((s) => SalesEntry(
-                    id: (s['id'] as num?)?.toInt(),
-                    date: (s['tx_date'] ?? '').toString(),
-                    customerName: (s['customer_name'] ?? '').toString(),
-                    type: (s['tx_type'] ?? 'Order').toString(),
-                    sak25: (s['sak_25kg'] as num?)?.toDouble() ?? 0,
-                    sak50: (s['sak_50kg'] as num?)?.toDouble() ?? 0,
-                    debit: (s['debit'] as num?)?.round() ?? 0,
-                    credit: (s['credit'] as num?)?.round() ?? 0,
-                    status: (s['status'] ?? 'Lunas').toString(),
-                    notes: (s['notes'] ?? '').toString(),
-                  ))
-              .toList();
+      if (canAccessSales) {
+        final salesRes = await http
+            .get(Uri.parse('$serverUrl/api/sales'), headers: hdrs)
+            .timeout(const Duration(seconds: 5));
+        if (salesRes.statusCode == 200) {
+          final sJson = jsonDecode(salesRes.body) as Map<String, dynamic>;
+          final list = ((sJson['ledger'] ?? sJson['sales']) as List? ?? const []).cast<Map<String, dynamic>>();
+          if (list.isNotEmpty) {
+            sales = list
+                .map((s) => SalesEntry(
+                      id: (s['id'] as num?)?.toInt(),
+                      date: (s['tx_date'] ?? '').toString(),
+                      customerName: (s['customer_name'] ?? '').toString(),
+                      type: (s['tx_type'] ?? 'Order').toString(),
+                      sak25: (s['sak_25kg'] as num?)?.toDouble() ?? 0,
+                      sak50: (s['sak_50kg'] as num?)?.toDouble() ?? 0,
+                      debit: (s['debit'] as num?)?.round() ?? 0,
+                      credit: (s['credit'] as num?)?.round() ?? 0,
+                      status: (s['status'] ?? 'Lunas').toString(),
+                      notes: (s['notes'] ?? '').toString(),
+                    ))
+                .toList();
+          }
         }
       }
 
-      final machRes = await http.get(Uri.parse('$serverUrl/api/machines')).timeout(const Duration(seconds: 5));
-      if (machRes.statusCode == 200) {
-        final mJson = jsonDecode(machRes.body) as Map<String, dynamic>;
-        final list = (mJson['outages'] as List? ?? const []).cast<Map<String, dynamic>>();
-        if (list.isNotEmpty) {
-          outages = list
-              .map((o) => PlnOutage(
-                    id: (o['id'] as num?)?.toInt(),
-                    date: (o['outage_date'] ?? '').toString(),
-                    startTime: (o['start_time'] ?? '').toString(),
-                    endTime: (o['end_time'] ?? '').toString(),
-                    durationMinutes: (o['duration_minutes'] as num?)?.round() ?? 0,
-                    machines: (o['affected_machines'] ?? '').toString(),
-                    notes: (o['notes'] ?? '').toString(),
-                  ))
-              .toList();
+      if (canAccessPlnLoto) {
+        final machRes = await http
+            .get(Uri.parse('$serverUrl/api/machines'), headers: hdrs)
+            .timeout(const Duration(seconds: 5));
+        if (machRes.statusCode == 200) {
+          final mJson = jsonDecode(machRes.body) as Map<String, dynamic>;
+          final list = (mJson['outages'] as List? ?? const []).cast<Map<String, dynamic>>();
+          if (list.isNotEmpty) {
+            outages = list
+                .map((o) => PlnOutage(
+                      id: (o['id'] as num?)?.toInt(),
+                      date: (o['outage_date'] ?? '').toString(),
+                      startTime: (o['start_time'] ?? '').toString(),
+                      endTime: (o['end_time'] ?? '').toString(),
+                      durationMinutes: (o['duration_minutes'] as num?)?.round() ?? 0,
+                      machines: (o['affected_machines'] ?? '').toString(),
+                      notes: (o['notes'] ?? '').toString(),
+                    ))
+                .toList();
+          }
         }
       }
 

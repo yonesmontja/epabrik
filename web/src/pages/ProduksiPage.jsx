@@ -14,7 +14,8 @@ import {
   RotateCcw,
   ShieldAlert,
 } from 'lucide-react';
-import { apiRequest, formatNum } from '../api/client';
+import { apiRequest, buildAuthUrl, formatNum } from '../api/client';
+import { canDo } from '../utils/rbac';
 import PrintDocumentsModal from '../components/PrintDocumentsModal';
 import RowActionMenu from '../components/RowActionMenu';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -65,7 +66,7 @@ function escapeCsvCell(val) {
   return s;
 }
 
-export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser, onNotify }) {
+export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser, rbac, onNotify }) {
   const confirm = useConfirm();
   const [subTab, setSubTab] = useState('logs');
   const [data, setData] = useState({ stats: null, logs: [] });
@@ -85,8 +86,8 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
   const [bulkBusy, setBulkBusy] = useState(false);
   const selectAllRef = useRef(null);
 
-  const canVerifyEdit = ['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
-  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+  const canVerifyEdit = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(currentUser?.role);
+  const canDelete = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   async function load(variant = filterVariant) {
     try {
@@ -476,12 +477,16 @@ export default function ProduksiPage({ prefillBatch, onClearPrefill, currentUser
               <option value="Lapangan">Lapangan</option>
               <option value="Legacy v1">Legacy v1</option>
             </select>
-            <a className="btn btn-outline btn-sm" href="/api/production/export.csv" download>
-              <Download size={14} /> Ekspor CSV
-            </a>
-            <button id="btn-add-batch" className="btn btn-primary btn-sm" onClick={openNewModal}>
-              <Plus size={15} /> Catat Batch Baru
-            </button>
+            {(!rbac || canDo(rbac, 'export_production_csv')) && (
+              <a className="btn btn-outline btn-sm" href={buildAuthUrl('/api/production/export.csv')} download>
+                <Download size={14} /> Ekspor CSV
+              </a>
+            )}
+            {(!rbac || canDo(rbac, 'input_production')) && (
+              <button id="btn-add-batch" className="btn btn-primary btn-sm" onClick={openNewModal}>
+                <Plus size={15} /> Catat Batch Baru
+              </button>
+            )}
           </div>
         </div>
 

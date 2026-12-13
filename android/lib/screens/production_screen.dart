@@ -533,15 +533,17 @@ class _ProductionScreenState extends State<ProductionScreen> {
             onPressed: _openPreprocessSheet,
             child: const Icon(Icons.wb_sunny_rounded),
           ),
-          const SizedBox(height: 10),
-          FloatingActionButton.extended(
-            heroTag: 'fab_add_batch',
-            backgroundColor: MartenTheme.forest,
-            foregroundColor: Colors.white,
-            onPressed: () => _openBatchSheet(),
-            icon: const Icon(Icons.add),
-            label: const Text('Catat Batch'),
-          ),
+          if (widget.store.canInputProduction) ...[
+            const SizedBox(height: 10),
+            FloatingActionButton.extended(
+              heroTag: 'fab_add_batch',
+              backgroundColor: MartenTheme.forest,
+              foregroundColor: Colors.white,
+              onPressed: () => _openBatchSheet(),
+              icon: const Icon(Icons.add),
+              label: const Text('Catat Batch'),
+            ),
+          ],
         ],
       ),
       body: ListView.separated(
@@ -595,7 +597,7 @@ class _ProductionScreenState extends State<ProductionScreen> {
                             ),
                           ),
                           PopupMenuButton<String>(
-                            tooltip: 'Aksi Baris (Edit / Label / Hapus)',
+                            tooltip: 'Aksi Baris',
                             icon: const Icon(Icons.more_vert_rounded, size: 20, color: MartenTheme.inkMuted),
                             onSelected: (action) {
                               if (action == 'edit') {
@@ -606,18 +608,19 @@ class _ProductionScreenState extends State<ProductionScreen> {
                                 _confirmDeleteBatch(idx, b);
                               }
                             },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
-                                value: 'edit',
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
-                                    SizedBox(width: 10),
-                                    Text('Edit & Verifikasi Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                  ],
+                            itemBuilder: (_) => [
+                              if (widget.store.canVerifyProduction)
+                                const PopupMenuItem(
+                                  value: 'edit',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.edit_note_rounded, size: 18, color: MartenTheme.forest),
+                                      SizedBox(width: 10),
+                                      Text('Edit & Verifikasi Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
+                              const PopupMenuItem(
                                 value: 'label',
                                 child: Row(
                                   children: [
@@ -627,17 +630,19 @@ class _ProductionScreenState extends State<ProductionScreen> {
                                   ],
                                 ),
                               ),
-                              PopupMenuDivider(),
-                              PopupMenuItem(
-                                value: 'delete',
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
-                                    SizedBox(width: 10),
-                                    Text('Hapus Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: MartenTheme.danger)),
-                                  ],
+                              if (widget.store.canVerifyProduction) ...const [
+                                PopupMenuDivider(),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.delete_outline_rounded, size: 18, color: MartenTheme.danger),
+                                      SizedBox(width: 10),
+                                      Text('Hapus Batch', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: MartenTheme.danger)),
+                                    ],
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ],

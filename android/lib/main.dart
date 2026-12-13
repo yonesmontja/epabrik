@@ -34,13 +34,13 @@ class _MartenKpgAppState extends State<MartenKpgApp> {
     _store.initPreferences();
   }
 
-  static const _titles = [
-    'MARTEN KPG · Beranda',
-    'Mixing & SOP Air Panas',
-    'Log Produksi & QC',
-    'Gudang & Bahan Baku',
-    'Penjualan, PLN & 4W1H',
-  ];
+  static const Map<String, String> _tabTitles = {
+    'home': 'MARTEN KPG · Beranda',
+    'mixing': 'Mixing & SOP Air Panas',
+    'production': 'Log Produksi & QC',
+    'stock': 'Gudang & Bahan Baku',
+    'operations': 'Operasi & Tugas 4W1H',
+  };
 
   void _openAccountSettingsSheet(BuildContext sheetParentContext) {
     bool showPinForm = false;
@@ -403,19 +403,76 @@ class _MartenKpgAppState extends State<MartenKpgApp> {
             return LoginScreen(store: _store);
           }
 
-          final screens = [
-            HomeScreen(
-              store: _store,
-              onNavigateTab: (i) => setState(() => _selectedIndex = i),
-            ),
-            MixingScreen(
-              store: _store,
-              onSendToProduction: () => setState(() => _selectedIndex = 2),
-            ),
-            ProductionScreen(store: _store),
-            StockScreen(store: _store),
-            OperationsScreen(store: _store),
-          ];
+          final tabIds = _store.allowedTabIds;
+          final safeIndex = _selectedIndex.clamp(0, tabIds.length - 1);
+
+          void navigateToTabId(String tabId) {
+            final idx = tabIds.indexOf(tabId);
+            if (idx >= 0) {
+              setState(() => _selectedIndex = idx);
+            }
+          }
+
+          Widget buildScreenForTab(String id) {
+            switch (id) {
+              case 'mixing':
+                return MixingScreen(
+                  store: _store,
+                  onSendToProduction: () => navigateToTabId('production'),
+                );
+              case 'production':
+                return ProductionScreen(store: _store);
+              case 'stock':
+                return StockScreen(store: _store);
+              case 'operations':
+                return OperationsScreen(store: _store);
+              case 'home':
+              default:
+                return HomeScreen(
+                  store: _store,
+                  onNavigateTab: navigateToTabId,
+                );
+            }
+          }
+
+          NavigationDestination buildDestinationForTab(String id) {
+            switch (id) {
+              case 'mixing':
+                return const NavigationDestination(
+                  icon: Icon(Icons.science_outlined),
+                  selectedIcon: Icon(Icons.science_rounded),
+                  label: 'Mixing',
+                );
+              case 'production':
+                return const NavigationDestination(
+                  icon: Icon(Icons.factory_outlined),
+                  selectedIcon: Icon(Icons.factory_rounded),
+                  label: 'Produksi',
+                );
+              case 'stock':
+                return const NavigationDestination(
+                  icon: Icon(Icons.inventory_2_outlined),
+                  selectedIcon: Icon(Icons.inventory_2_rounded),
+                  label: 'Stok',
+                );
+              case 'operations':
+                return const NavigationDestination(
+                  icon: Icon(Icons.tune_outlined),
+                  selectedIcon: Icon(Icons.tune_rounded),
+                  label: 'Operasi',
+                );
+              case 'home':
+              default:
+                return const NavigationDestination(
+                  icon: Icon(Icons.dashboard_outlined),
+                  selectedIcon: Icon(Icons.dashboard_rounded),
+                  label: 'Beranda',
+                );
+            }
+          }
+
+          final activeTabId = tabIds[safeIndex];
+          final activeTitle = _tabTitles[activeTabId] ?? 'MARTEN KPG';
 
           return Container(
             decoration: const BoxDecoration(
@@ -470,7 +527,7 @@ class _MartenKpgAppState extends State<MartenKpgApp> {
                         ),
                         Expanded(
                           child: Text(
-                            _titles[_selectedIndex],
+                            activeTitle,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -555,7 +612,7 @@ class _MartenKpgAppState extends State<MartenKpgApp> {
                         ],
                       ),
                     ),
-                  Expanded(child: screens[_selectedIndex]),
+                  Expanded(child: buildScreenForTab(activeTabId)),
                 ],
               ),
               bottomNavigationBar: ClipRRect(
@@ -569,15 +626,9 @@ class _MartenKpgAppState extends State<MartenKpgApp> {
                       ),
                     ),
                     child: NavigationBar(
-                      selectedIndex: _selectedIndex,
+                      selectedIndex: safeIndex,
                       onDestinationSelected: (i) => setState(() => _selectedIndex = i),
-                      destinations: const [
-                        NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard_rounded), label: 'Beranda'),
-                        NavigationDestination(icon: Icon(Icons.science_outlined), selectedIcon: Icon(Icons.science_rounded), label: 'Mixing'),
-                        NavigationDestination(icon: Icon(Icons.factory_outlined), selectedIcon: Icon(Icons.factory_rounded), label: 'Produksi'),
-                        NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2_rounded), label: 'Stok'),
-                        NavigationDestination(icon: Icon(Icons.tune_outlined), selectedIcon: Icon(Icons.tune_rounded), label: 'Operasi'),
-                      ],
+                      destinations: tabIds.map(buildDestinationForTab).toList(),
                     ),
                   ),
                 ),

@@ -116,7 +116,9 @@ class _MixingScreenState extends State<MixingScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'CP ${activeFormula.cpPct}% · ME ${activeFormula.meKcal} kkal/kg · HPP ${formatRupiah(activeFormula.hppBahanKg)}/kg · GPM ${activeFormula.gpmPct}%',
+                  widget.store.canSeeHppGpm
+                      ? 'CP ${activeFormula.cpPct}% · ME ${activeFormula.meKcal} kkal/kg · HPP ${formatRupiah(activeFormula.hppBahanKg)}/kg · GPM ${activeFormula.gpmPct}%'
+                      : 'CP ${activeFormula.cpPct}% · ME ${activeFormula.meKcal} kkal/kg · Target Nutrisi NRC 2012',
                   style: const TextStyle(fontSize: 12, color: MartenTheme.inkMuted),
                 ),
                 const SizedBox(height: 12),
@@ -270,22 +272,24 @@ class _MixingScreenState extends State<MixingScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: MartenTheme.forest,
-                      padding: const EdgeInsets.symmetric(vertical: 13),
+                if (widget.store.canInputProduction) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: MartenTheme.forest,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: () {
+                        widget.store.pendingMixForProduction = mix;
+                        widget.onSendToProduction();
+                      },
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                      label: const Text('Gunakan Takaran ke Log Produksi'),
                     ),
-                    onPressed: () {
-                      widget.store.pendingMixForProduction = mix;
-                      widget.onSendToProduction();
-                    },
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    label: const Text('Gunakan Takaran ke Log Produksi'),
                   ),
-                ),
+                ],
               ],
             ),
           ),

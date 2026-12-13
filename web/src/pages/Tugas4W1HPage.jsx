@@ -39,7 +39,7 @@ export default function Tugas4W1HPage({ currentUser, onNotify }) {
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [form, setForm] = useState(EMPTY_TASK);
 
-  const canDelete = ['manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
+  const canDelete = ['admin', 'manajer_proyek', 'pj_pabrik', 'direktur'].includes(currentUser?.role);
 
   async function load() {
     try {

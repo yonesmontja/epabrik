@@ -5,7 +5,7 @@ import '../theme.dart';
 
 class HomeScreen extends StatelessWidget {
   final MartenStore store;
-  final void Function(int tabIndex) onNavigateTab;
+  final void Function(String tabId) onNavigateTab;
 
   const HomeScreen({
     super.key,
@@ -297,13 +297,21 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: _KpiTile(
-                label: 'Saldo Kas Jual',
-                value: formatRupiah(store.totalCashBalance),
-                sub: '4W1H: $tasksDone/${store.tasks.length} selesai',
-                icon: Icons.account_balance_wallet_rounded,
-                accent: MartenTheme.ok,
-              ),
+              child: store.canSeeCashFinancials
+                  ? _KpiTile(
+                      label: 'Saldo Kas Jual',
+                      value: formatRupiah(store.totalCashBalance),
+                      sub: '4W1H: $tasksDone/${store.tasks.length} selesai',
+                      icon: Icons.account_balance_wallet_rounded,
+                      accent: MartenTheme.ok,
+                    )
+                  : _KpiTile(
+                      label: 'Tugas 4W1H',
+                      value: '$tasksDone / ${store.tasks.length}',
+                      sub: 'Checklist operasional selesai',
+                      icon: Icons.task_alt_rounded,
+                      accent: MartenTheme.info,
+                    ),
             ),
           ],
         ),
@@ -315,66 +323,114 @@ class HomeScreen extends StatelessWidget {
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 10),
+        if (store.canGenerateWaReport || store.canActivateEmergencyStop) ...[
+          Row(
+            children: [
+              if (store.canGenerateWaReport)
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: MartenTheme.amber,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: () => _showWaReportSheet(context),
+                    icon: const Icon(Icons.chat_rounded, size: 18),
+                    label: const Text('Laporan WA 17:00', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              if (store.canGenerateWaReport && store.canActivateEmergencyStop) const SizedBox(width: 10),
+              if (store.canActivateEmergencyStop)
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: store.emergencyStop ? MartenTheme.ok : MartenTheme.danger,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: () {
+                      if (store.emergencyStop && !store.canReleaseEmergencyStop) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Cabut STOP K3 hanya dapat dilakukan oleh PJ Pabrik, Manajer Proyek, Direktur, atau Admin.'),
+                            backgroundColor: MartenTheme.danger,
+                          ),
+                        );
+                        return;
+                      }
+                      store.toggleEmergencyStop();
+                    },
+                    icon: const Icon(Icons.warning_amber_rounded, size: 18),
+                    label: Text(
+                      store.emergencyStop ? 'Cabut STOP K3' : 'STOP K3',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         Row(
           children: [
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: MartenTheme.amber,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
+            if (store.canAccessMixing)
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MartenTheme.forest,
+                    side: const BorderSide(color: MartenTheme.border),
+                    backgroundColor: MartenTheme.surface,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => onNavigateTab('mixing'),
+                  icon: const Icon(Icons.calculate_rounded, size: 18),
+                  label: const Text('Mixing & SOP', style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
-                onPressed: () => _showWaReportSheet(context),
-                icon: const Icon(Icons.chat_rounded, size: 18),
-                label: const Text('Laporan WA 17:00', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              )
+            else
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MartenTheme.forest,
+                    side: const BorderSide(color: MartenTheme.border),
+                    backgroundColor: MartenTheme.surface,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => onNavigateTab('stock'),
+                  icon: const Icon(Icons.inventory_2_rounded, size: 18),
+                  label: const Text('Cek Stok Gudang', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
               ),
-            ),
             const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: store.emergencyStop ? MartenTheme.ok : MartenTheme.danger,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
+            if (store.canAccessProduction && store.canInputProduction)
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MartenTheme.forest,
+                    side: const BorderSide(color: MartenTheme.border),
+                    backgroundColor: MartenTheme.surface,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => onNavigateTab('production'),
+                  icon: const Icon(Icons.add_task_rounded, size: 18),
+                  label: const Text('Input Batch', style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
-                onPressed: () => store.toggleEmergencyStop(),
-                icon: const Icon(Icons.warning_amber_rounded, size: 18),
-                label: Text(
-                  store.emergencyStop ? 'Cabut STOP K3' : 'STOP K3',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              )
+            else
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MartenTheme.forest,
+                    side: const BorderSide(color: MartenTheme.border),
+                    backgroundColor: MartenTheme.surface,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => onNavigateTab('operations'),
+                  icon: const Icon(Icons.tune_rounded, size: 18),
+                  label: Text(
+                    store.canAccessSales ? 'Penjualan & 4W1H' : 'Tugas 4W1H',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: MartenTheme.forest,
-                  side: const BorderSide(color: MartenTheme.border),
-                  backgroundColor: MartenTheme.surface,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () => onNavigateTab(1),
-                icon: const Icon(Icons.calculate_rounded, size: 18),
-                label: const Text('Mixing & SOP', style: TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: MartenTheme.forest,
-                  side: const BorderSide(color: MartenTheme.border),
-                  backgroundColor: MartenTheme.surface,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () => onNavigateTab(2),
-                icon: const Icon(Icons.add_task_rounded, size: 18),
-                label: const Text('Input Batch', style: TextStyle(fontWeight: FontWeight.w700)),
-              ),
-            ),
           ],
         ),
         const SizedBox(height: 16),

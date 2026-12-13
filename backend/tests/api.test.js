@@ -8,13 +8,20 @@ const { createApp } = require('../src/server');
 
 let server;
 let baseUrl;
+let adminToken;
 let theoToken;
+let dionToken;
+let gabrielToken;
+let shantiToken;
+let jidonToken;
 let pitToken;
+let jerryToken;
 let pakEngToken;
 
-async function request(method, path, body = null, token = null) {
+async function request(method, path, body = null, token = undefined) {
+  const effectiveToken = token === undefined ? adminToken : token;
   const headers = { 'Content-Type': 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
   const res = await fetch(`${baseUrl}${path}`, {
     method,
     headers,
@@ -41,9 +48,15 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
 
-    theoToken = (await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' })).data.token;
-    pitToken = (await request('POST', '/api/auth/login', { username: 'pit', pin: '1234' })).data.token;
-    pakEngToken = (await request('POST', '/api/auth/login', { username: 'pak_eng', pin: '1234' })).data.token;
+    adminToken = (await request('POST', '/api/auth/login', { username: 'admin', pin: '1234' }, null)).data.token;
+    theoToken = (await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' }, null)).data.token;
+    dionToken = (await request('POST', '/api/auth/login', { username: 'dion', pin: '1234' }, null)).data.token;
+    gabrielToken = (await request('POST', '/api/auth/login', { username: 'gabriel', pin: '1234' }, null)).data.token;
+    shantiToken = (await request('POST', '/api/auth/login', { username: 'shanti', pin: '1234' }, null)).data.token;
+    jidonToken = (await request('POST', '/api/auth/login', { username: 'jidon', pin: '1234' }, null)).data.token;
+    pitToken = (await request('POST', '/api/auth/login', { username: 'pit', pin: '1234' }, null)).data.token;
+    jerryToken = (await request('POST', '/api/auth/login', { username: 'jerry', pin: '1234' }, null)).data.token;
+    pakEngToken = (await request('POST', '/api/auth/login', { username: 'pak_eng', pin: '1234' }, null)).data.token;
   });
 
   after(async () => {
@@ -260,10 +273,10 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       title: 'Validasi Diagram ERD 19 Tabel & RBAC',
       changes_summary: 'Penambahan uji otomatis RBAC, Preventive Maintenance, dan 3-Sheet Sync.',
       author: 'Yones',
-    }, theoToken);
+    }, adminToken);
     assert.equal(rev.status, 201);
 
-    const mdRes = await fetch(`${baseUrl}/api/stes/export.md?doc=ALL`);
+    const mdRes = await fetch(`${baseUrl}/api/stes/export.md?doc=ALL`, { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.equal(mdRes.status, 200);
     const mdText = await mdRes.text();
     assert.match(mdText, /DOKUMEN STES 1/);
@@ -290,7 +303,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
   });
 
   it('Enforces requireAuth (401), Change PIN flow, and Audit Trail logging', async () => {
-    const unauth = await request('POST', '/api/production', { prod_date: '2026-12-05', variant: 'Grower', jagung_kg: 10 });
+    const unauth = await request('POST', '/api/production', { prod_date: '2026-12-05', variant: 'Grower', jagung_kg: 10 }, null);
     assert.equal(unauth.status, 401);
 
     const chg = await request('POST', '/api/auth/change-pin', { current_pin: '1234', new_pin: '5678' }, pitToken);
@@ -300,7 +313,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     // Restore original PIN
     await request('POST', '/api/auth/change-pin', { current_pin: '5678', new_pin: '1234' }, newLogin.data.token);
 
-    const audits = await request('GET', '/api/audit-logs?limit=20', null, theoToken);
+    const audits = await request('GET', '/api/audit-logs?limit=20', null, adminToken);
     assert.equal(audits.status, 200);
     assert.ok(audits.data.logs.length >= 5);
     assert.ok(audits.data.logs.some((l) => l.action === 'CHANGE_PIN'));
@@ -445,7 +458,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
   });
 
   it('POST /api/ai/gdrive-analyze organizes Drive files into STES taxonomy, detects version sprawl, & recommends 4W1H actions', async () => {
-    const res = await request('POST', '/api/ai/gdrive-analyze', {}, theoToken);
+    const res = await request('POST', '/api/ai/gdrive-analyze', {}, adminToken);
     assert.equal(res.status, 200);
     assert.ok(res.data.total_files >= 20);
     assert.ok(Array.isArray(res.data.taxonomy) && res.data.taxonomy.length >= 5);
@@ -620,14 +633,14 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const infoRes = await request('GET', '/api/downloads/android-info');
     assert.equal(infoRes.status, 200);
     assert.equal(infoRes.data.available, true);
-    assert.equal(infoRes.data.version, '1.8.0');
+    assert.equal(infoRes.data.version, '1.9.0');
     assert.ok(infoRes.data.files.length >= 1);
     assert.ok(infoRes.data.files[0].sha256.length === 64);
 
     const headRes = await fetch(`${baseUrl}/api/downloads/android-apk?variant=arm64`, { method: 'HEAD' });
     assert.equal(headRes.status, 200);
     assert.equal(headRes.headers.get('content-type'), 'application/vnd.android.package-archive');
-    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.8\.0-arm64\.apk/);
+    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.9\.0-arm64\.apk/);
   });
 
   it('GET /api/framework serves complete 16-active + 1-archive MARTEN business framework (2027, QMS v1.4, PoC, Risks, Vendors, OAP)', async () => {
@@ -726,7 +739,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
   });
 
   it('Runs all 6 Background Automations (incl. AUTO-06 bi-weekly doc sync), records runs & deduplicated alerts, and supports toggling/resolving', async () => {
-    const login = await request('POST', '/api/auth/login', { username: 'theo', pin: '1234' });
+    const login = await request('POST', '/api/auth/login', { username: 'admin', pin: '1234' }, null);
     const token = login.data.token;
 
     const initial = await request('GET', '/api/automations');
@@ -918,7 +931,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
       assert.ok(f.gdrive_url.startsWith('https://drive.google.com/'));
     }
 
-    const dl = await fetch(`${baseUrl}/api/docs/spesifikasi-awal/Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx`);
+    const dl = await fetch(`${baseUrl}/api/docs/spesifikasi-awal/Dokumen_Teknis_URS_ARS_ePabrik_MARTEN_v1.1.xlsx`, { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.equal(dl.status, 200);
     const buf = await dl.arrayBuffer();
     assert.ok(buf.byteLength > 20000);
@@ -941,7 +954,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
         ('test-arch-2', 'ArchivedUniqueDoc_v2.xlsx', 'application/vnd.ms-excel', 100, '2026-02-01', 'https://drive.google.com/file/d/test-arch-2/view', 'Arsip', '01_Formulasi', '01_Formulasi/_Arsip/ArchivedUniqueDoc_v2.xlsx', 'Sains & Formulasi')
     `).run();
 
-    const ai = await request('POST', '/api/ai/gdrive-analyze', {}, theoToken);
+    const ai = await request('POST', '/api/ai/gdrive-analyze', {}, adminToken);
     assert.equal(ai.status, 200);
     assert.ok(ai.data.archived_skipped >= 2);
     const hasArchivedSprawl = (ai.data.version_sprawl || []).some((g) => /archiveduniquedoc/i.test(g.group_name));
@@ -1573,7 +1586,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
 
   // #46 — Technical Specs & Living Dissertation Sync (instant button + bi-weekly schedule metadata)
   it('POST /api/docs/spesifikasi-awal/sync updates specs manifest and generates Dissertation DOCX & AI-Handoff MD', async () => {
-    const syncRes = await request('POST', '/api/docs/spesifikasi-awal/sync', {}, theoToken);
+    const syncRes = await request('POST', '/api/docs/spesifikasi-awal/sync', {}, adminToken);
     assert.equal(syncRes.status, 200);
     assert.equal(syncRes.data.ok, true);
     assert.ok(syncRes.data.last_synced_at);
@@ -1608,26 +1621,26 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
         tags: 'PBPM, CARE, PALM',
         auto_sync: true,
       },
-      theoToken
+      adminToken
     );
     assert.equal(addFb.status, 201);
     const fbId = addFb.data.feedback.id;
     assert.ok(fbId > 0);
 
     // Download AI-Handoff Markdown & DOCX
-    const dlMd = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_AI_Handoff.md`);
+    const dlMd = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_AI_Handoff.md`, { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.equal(dlMd.status, 200);
     const mdBody = await dlMd.text();
     assert.match(mdBody, /ASSET \(Alam–Manusia–Budaya\) \+ STES = Abad21/);
     assert.match(mdBody, /Sintesis Literatur Indigenous Data Sovereignty & PALM/);
 
-    const dlDocx = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_PBPM_PALM_STES.docx`);
+    const dlDocx = await fetch(`${baseUrl}/api/dissertation/download/Disertasi_S3_ePabrik_MARTEN_PBPM_PALM_STES.docx`, { headers: { Authorization: `Bearer ${adminToken}` } });
     assert.equal(dlDocx.status, 200);
     const docxBuf = Buffer.from(await dlDocx.arrayBuffer());
     assert.ok(docxBuf.length > 5000);
 
     // Delete feedback entry cleanly
-    const delFb = await request('DELETE', `/api/dissertation/feedback/${fbId}`, null, theoToken);
+    const delFb = await request('DELETE', `/api/dissertation/feedback/${fbId}`, null, adminToken);
     assert.equal(delFb.status, 200);
     assert.equal(delFb.data.deleted, true);
   });
@@ -1644,7 +1657,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
         dev_impact: 'Menjaga stabilitas HPP formulasi pakan lokal.',
         interval_minutes: 10080,
       },
-      theoToken
+      adminToken
     );
     assert.equal(createAuto.status, 201);
     const jobKey = createAuto.data.job.job_key;
@@ -1660,7 +1673,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(runCustom.status, 200);
     assert.equal(runCustom.data.ok, true);
 
-    const delCustom = await request('DELETE', `/api/automations/${jobKey}`, null, theoToken);
+    const delCustom = await request('DELETE', `/api/automations/${jobKey}`, null, adminToken);
     assert.equal(delCustom.status, 200);
     assert.equal(delCustom.data.deleted, true);
 
@@ -1670,11 +1683,12 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
 
   // #49 — Account Settings: /auth/me profile + RBAC, /auth/logout audit, & Admin vs Non-Admin /audit-logs scoping
   it('Account Settings: /auth/me returns full profile & RBAC, /auth/logout audits event, and /audit-logs scopes admin vs non-admin', async () => {
-    const meAdmin = await request('GET', '/api/auth/me', null, theoToken);
+    const meAdmin = await request('GET', '/api/auth/me', null, adminToken);
     assert.equal(meAdmin.status, 200);
+    assert.equal(meAdmin.data.is_super_admin, true);
     assert.equal(meAdmin.data.is_admin, true);
     assert.ok(meAdmin.data.profile.full_name);
-    assert.ok(meAdmin.data.permissions.length >= 4);
+    assert.ok(meAdmin.data.permissions.length >= 1);
 
     // Operator login (non-admin)
     const opLogin = await request('POST', '/api/auth/login', { username: 'gabriel', pin: '1234' });
@@ -1686,7 +1700,7 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     assert.equal(meOp.data.is_admin, false);
 
     // Admin sees all users' logs including gabriel
-    const adminLogs = await request('GET', '/api/audit-logs?actor=gabriel', null, theoToken);
+    const adminLogs = await request('GET', '/api/audit-logs?actor=gabriel', null, adminToken);
     assert.equal(adminLogs.status, 200);
     assert.equal(adminLogs.data.is_admin, true);
     assert.equal(adminLogs.data.scope, 'all_users');
@@ -1702,10 +1716,160 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     // Logout records audit event
     const logoutRes = await request('POST', '/api/auth/logout', {}, opToken);
     assert.equal(logoutRes.status, 200);
-    const afterLogout = await request('GET', '/api/audit-logs?actor=gabriel&q=LOGOUT', null, theoToken);
+    const afterLogout = await request('GET', '/api/audit-logs?actor=gabriel&q=LOGOUT', null, adminToken);
     assert.ok(afterLogout.data.logs.some((l) => l.action === 'LOGOUT' && l.username === 'gabriel'));
   });
+
+  // #50 — RBAC: Unauthenticated access to sensitive GET endpoints is blocked with 401
+  it('RBAC: rejects unauthenticated access to sensitive endpoints with 401 while keeping public endpoints accessible', async () => {
+    for (const ep of ['/api/dashboard', '/api/sales', '/api/hr', '/api/automations', '/api/dissertation', '/api/admin/users']) {
+      const res = await request('GET', ep, null, null);
+      assert.equal(res.status, 401, `${ep} should require auth (401)`);
+    }
+    const pubUsers = await request('GET', '/api/auth/users', null, null);
+    assert.equal(pubUsers.status, 200);
+    assert.ok(pubUsers.data.users.some((u) => u.username === 'admin' && u.role === 'admin'));
+  });
+
+  // #51 — RBAC: Super Admin (admin) has 100% access + exclusive User Management CRUD
+  it('RBAC: Super Admin manages users/roles/PINs exclusively; non-admin roles receive 403 on /api/admin/users', async () => {
+    for (const tok of [theoToken, dionToken, pakEngToken, shantiToken, pitToken, jerryToken]) {
+      const denied = await request('GET', '/api/admin/users', null, tok);
+      assert.equal(denied.status, 403);
+    }
+
+    const list = await request('GET', '/api/admin/users', null, adminToken);
+    assert.equal(list.status, 200);
+    assert.ok(list.data.users.length >= 9);
+    assert.equal(list.data.roles.length, 9);
+
+    const created = await request(
+      'POST',
+      '/api/admin/users',
+      { username: 'budi_test', full_name: 'Budi Uji', role: 'operator', pin: '4321' },
+      adminToken
+    );
+    assert.equal(created.status, 201);
+    const uid = created.data.user.id;
+
+    // Login with new user & PIN
+    const loginNew = await request('POST', '/api/auth/login', { username: 'budi_test', pin: '4321' }, null);
+    assert.equal(loginNew.status, 200);
+    assert.equal(loginNew.data.rbac.role, 'operator');
+
+    // Admin promotes role & resets PIN
+    const patched = await request(
+      'PATCH',
+      `/api/admin/users/${uid}`,
+      { role: 'supervisor', reset_pin: '8888' },
+      adminToken
+    );
+    assert.equal(patched.status, 200);
+    assert.equal(patched.data.user.role, 'supervisor');
+
+    const loginReset = await request('POST', '/api/auth/login', { username: 'budi_test', pin: '8888' }, null);
+    assert.equal(loginReset.status, 200);
+
+    // Admin deletes temporary user cleanly
+    const del = await request('DELETE', `/api/admin/users/${uid}`, null, adminToken);
+    assert.equal(del.status, 200);
+    assert.equal(del.data.deleted, true);
+  });
+
+  // #52 — RBAC: Dashboard, Formulas, Inventory, Sales & Custom Datasets mask sensitive financial fields per role
+  it('RBAC: masks financial cash/HPP/GPM/stock Rp fields for operational roles while exposing them to admin/direktur/keuangan', async () => {
+    const adminDash = await request('GET', '/api/dashboard', null, adminToken);
+    assert.equal(adminDash.status, 200);
+    assert.equal(typeof adminDash.data.sales_summary.cash_balance_rp, 'number');
+    assert.equal(adminDash.data.rbac_dashboard.show_cash_kpi, true);
+    assert.equal(adminDash.data.rbac_dashboard.show_hpp_gpm, true);
+
+    const pitDash = await request('GET', '/api/dashboard', null, pitToken);
+    assert.equal(pitDash.status, 200);
+    assert.equal(pitDash.data.sales_summary.restricted, true);
+    assert.equal(pitDash.data.sales_summary.cash_balance_rp, null);
+    assert.equal(pitDash.data.inventory_summary.total_stock_value_rp, null);
+    assert.equal(pitDash.data.active_formulas.Grower.economics.restricted, true);
+    assert.equal(pitDash.data.active_formulas.Grower.economics.hpp_efektif_kg, null);
+
+    // Pit (operator) blocked from sales, automations, dissertation, custom datasets, WA report
+    assert.equal((await request('GET', '/api/sales', null, pitToken)).status, 403);
+    assert.equal((await request('GET', '/api/automations', null, pitToken)).status, 403);
+    assert.equal((await request('GET', '/api/dissertation', null, pitToken)).status, 403);
+    assert.equal((await request('GET', '/api/analytics/custom-datasets', null, pitToken)).status, 403);
+    assert.equal((await request('GET', '/api/reports/whatsapp', null, pitToken)).status, 403);
+
+    // Pit inventory has prices stripped
+    const pitInv = await request('GET', '/api/inventory', null, pitToken);
+    assert.equal(pitInv.status, 200);
+    assert.equal(pitInv.data.summary.total_stock_value_rp, null);
+    assert.equal(pitInv.data.items[0].price_per_kg, null);
+
+    // Shanti (keuangan) sees cash & HPP/GPM, but blocked from production & machines
+    const shantiDash = await request('GET', '/api/dashboard', null, shantiToken);
+    assert.equal(shantiDash.status, 200);
+    assert.equal(typeof shantiDash.data.sales_summary.cash_balance_rp, 'number');
+    assert.equal((await request('GET', '/api/production', null, shantiToken)).status, 403);
+    assert.equal((await request('GET', '/api/machines', null, shantiToken)).status, 403);
+
+    // Jidon (penjualan) sees sales orders only (expenses masked) & cannot post operational expense
+    const jidonSales = await request('GET', '/api/sales', null, jidonToken);
+    assert.equal(jidonSales.status, 200);
+    assert.equal(jidonSales.data.expenses_restricted, true);
+    assert.equal(jidonSales.data.cash_balance_rp, null);
+    assert.ok(jidonSales.data.ledger.every((tx) => Number(tx.credit || 0) <= 0));
+
+    const jidonExpense = await request(
+      'POST',
+      '/api/sales',
+      { customer_name: 'BBM ilegal', tx_type: 'Operasional', total_amount: 50000 },
+      jidonToken
+    );
+    assert.equal(jidonExpense.status, 403);
+    assert.equal((await request('GET', '/api/production', null, jidonToken)).status, 403);
+  });
+
+  // #53 — RBAC: Form-level & HR scoping enforcement (Jerry staf_uji_coba vs Pit operator vs Admin)
+  it('RBAC: blocks staf_uji_coba from main machine/production mutations while allowing preprocess/K3, and scopes /api/hr to own profile for staff', async () => {
+    // Jerry (staf_uji_coba) cannot input main production batch or modify main machines
+    const jerryProd = await request(
+      'POST',
+      '/api/production',
+      { prod_date: '2026-12-12', variant: 'Grower', jagung_kg: 40, dedak_kg: 10, tepung_ikan_kg: 19 },
+      jerryToken
+    );
+    assert.equal(jerryProd.status, 403);
+
+    const jerryMach = await request('PATCH', '/api/machines/1', { status: 'Aktif' }, jerryToken);
+    assert.equal(jerryMach.status, 403);
+
+    // Jerry CAN record preprocess/drying work
+    const jerryPre = await request(
+      'POST',
+      '/api/preprocess',
+      { process_type: 'Penjemuran Green House', material_code: 'JAGUNG', wet_weight_kg: 100, dry_weight_kg: 92, moisture_start_pct: 15, moisture_end_pct: 11.5 },
+      jerryToken
+    );
+    assert.equal(jerryPre.status, 201);
+
+    // Jerry can activate Emergency Stop K3, cannot lift it; Admin CAN lift it
+    assert.equal((await request('POST', '/api/emergency-stop', { active: true }, jerryToken)).status, 200);
+    assert.equal((await request('POST', '/api/emergency-stop', { active: false }, jerryToken)).status, 403);
+    assert.equal((await request('POST', '/api/emergency-stop', { active: false }, adminToken)).status, 200);
+
+    // GET /api/hr scopes Pit to his own profile only
+    const pitHr = await request('GET', '/api/hr', null, pitToken);
+    assert.equal(pitHr.status, 200);
+    assert.equal(pitHr.data.scope, 'own_only');
+    assert.equal(pitHr.data.profiles.length, 1);
+    assert.equal(pitHr.data.profiles[0].username, 'pit');
+
+    // Theo (pj_pabrik) sees tech specs but NOT dissertation S3
+    assert.equal((await request('GET', '/api/docs/spesifikasi-awal', null, theoToken)).status, 200);
+    assert.equal((await request('GET', '/api/dissertation', null, theoToken)).status, 403);
+  });
 });
+
 
 
 

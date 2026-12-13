@@ -23,7 +23,7 @@ export default function PreprocessPanel({ user, onNotify }) {
     notes: '',
   });
 
-  const canDelete = ['supervisor', 'pj_pabrik', 'manajer_proyek', 'direktur'].includes(user?.role);
+  const canDelete = ['admin', 'supervisor', 'pj_pabrik', 'manajer_proyek', 'direktur'].includes(user?.role);
 
   async function load() {
     try {

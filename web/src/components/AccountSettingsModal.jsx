@@ -14,21 +14,25 @@ import {
   Briefcase,
   Award,
   BadgeCheck,
+  Users,
+  UserPlus,
+  Trash2,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useConfirm } from './ConfirmDialog';
 
-const ADMIN_ROLES = new Set(['manajer_proyek', 'direktur', 'pj_pabrik', 'admin']);
+const AUDIT_ADMIN_ROLES = new Set(['admin', 'direktur', 'manajer_proyek']);
 
 const ROLE_LABELS = {
-  manajer_proyek: 'Admin · Manajer Proyek',
-  direktur: 'Admin · Direktur',
-  pj_pabrik: 'Admin · PJ Pabrik',
-  admin: 'Administrator',
+  admin: 'Super Admin (100% Akses)',
+  direktur: 'Direktur PT KPG',
+  manajer_proyek: 'Manajer Proyek & Formulator',
+  pj_pabrik: 'Penanggung Jawab Pabrik (PJ)',
   supervisor: 'Supervisor Lapangan',
-  operator: 'Operator Pabrik',
-  keuangan: 'Staf Keuangan / PR',
-  pemasaran: 'Staf Penjualan & Pemasaran',
+  keuangan: 'Pengadaan & Keuangan',
+  penjualan: 'Penjualan & Pemasaran',
+  operator: 'Operator Pabrik Bersertifikat',
+  staf_uji_coba: 'Staf Lapangan (Uji Coba)',
 };
 
 function formatDateTime(iso) {
@@ -55,7 +59,7 @@ function getActionBadgeClass(action) {
   return 'badge-info';
 }
 
-export default function AccountSettingsModal({ currentUser, onClose, onLogout, onNotify }) {
+export default function AccountSettingsModal({ currentUser, rbac, onClose, onLogout, onNotify }) {
   const confirm = useConfirm();
   const [activeTab, setActiveTab] = useState('profile');
   const [meData, setMeData] = useState(null);
@@ -73,7 +77,23 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
   const [actorFilter, setActorFilter] = useState('ALL');
   const [logSearch, setLogSearch] = useState('');
 
-  const isAdmin = meData?.is_admin ?? ADMIN_ROLES.has(currentUser?.role);
+  // Super Admin user management state
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [adminRoles, setAdminRoles] = useState([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [newUserForm, setNewUserForm] = useState({
+    username: '',
+    full_name: '',
+    role: 'operator',
+    title: '',
+    pin: '1234',
+    phone: '',
+    certified_operator: false,
+  });
+  const [savingUser, setSavingUser] = useState(false);
+
+  const isSuperAdmin = Boolean(meData?.is_super_admin ?? (currentUser?.role === 'admin' || rbac?.is_super_admin));
+  const isAdmin = Boolean(meData?.is_admin ?? AUDIT_ADMIN_ROLES.has(currentUser?.role));
   const profile = meData?.profile || currentUser || {};
   const permissions = meData?.permissions || [];
 
@@ -111,6 +131,20 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
     }
   }
 
+  async function loadAdminUsers() {
+    if (!isSuperAdmin) return;
+    setLoadingUsers(true);
+    try {
+      const res = await apiRequest('/admin/users');
+      setAdminUsers(res.users || []);
+      setAdminRoles(res.roles || []);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setLoadingUsers(false);
+    }
+  }
+
   useEffect(() => {
     loadProfile();
   }, []);
@@ -118,8 +152,101 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
   useEffect(() => {
     if (activeTab === 'activity') {
       loadLogs();
+    } else if (activeTab === 'users' && isSuperAdmin) {
+      loadAdminUsers();
     }
-  }, [activeTab, actorFilter]);
+  }, [activeTab, actorFilter, isSuperAdmin]);
+
+  async function handleCreateUser(e) {
+    e.preventDefault();
+    if (!newUserForm.username.trim() || !newUserForm.full_name.trim()) {
+      onNotify?.('Username dan nama lengkap wajib diisi.', true);
+      return;
+    }
+    setSavingUser(true);
+    try {
+      await apiRequest('/admin/users', { method: 'POST', body: newUserForm });
+      onNotify?.(`Akun "${newUserForm.full_name}" berhasil ditambahkan!`);
+      setNewUserForm({
+        username: '',
+        full_name: '',
+        role: 'operator',
+        title: '',
+        pin: '1234',
+        phone: '',
+        certified_operator: false,
+      });
+      await loadAdminUsers();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  async function handleUpdateUserRole(u, nextRole) {
+    try {
+      await apiRequest(`/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: { role: nextRole },
+      });
+      onNotify?.(`Role ${u.full_name} diperbarui ke ${ROLE_LABELS[nextRole] || nextRole}.`);
+      await loadAdminUsers();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleToggleUserActive(u) {
+    try {
+      await apiRequest(`/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: { active: !u.active },
+      });
+      onNotify?.(`Status akun ${u.full_name} → ${!u.active ? 'Aktif' : 'Nonaktif'}.`);
+      await loadAdminUsers();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleResetUserPin(u) {
+    const ok = await confirm({
+      title: 'Reset PIN ke Default (1234)?',
+      highlight: `${u.full_name} (@${u.username})`,
+      message: 'PIN login pengguna ini akan direset menjadi 1234. Pengguna dapat menggantinya sendiri setelah masuk.',
+      variant: 'warning',
+      confirmLabel: 'Ya, Reset ke 1234',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: { reset_pin: '1234' },
+      });
+      onNotify?.(`PIN ${u.full_name} berhasil direset ke 1234.`);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
+
+  async function handleDeleteUser(u) {
+    const ok = await confirm({
+      title: 'Hapus Akun Pengguna?',
+      highlight: `${u.full_name} (@${u.username})`,
+      message: 'Akun ini akan dihapus permanen dan tidak dapat masuk lagi ke sistem.',
+      variant: 'danger',
+      confirmLabel: 'Ya, Hapus Akun',
+    });
+    if (!ok) return;
+    try {
+      await apiRequest(`/admin/users/${u.id}`, { method: 'DELETE' });
+      onNotify?.(`Akun ${u.full_name} telah dihapus.`);
+      await loadAdminUsers();
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  }
 
   async function handleChangePinSubmit(e) {
     e.preventDefault();
@@ -170,7 +297,7 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ maxWidth: activeTab === 'activity' ? 860 : 620, width: '96%' }}
+        style={{ maxWidth: activeTab === 'activity' || activeTab === 'users' ? 920 : 640, width: '96%' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -187,7 +314,7 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
                 <h3 className="card-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <Settings size={16} /> Pengaturan Akun &amp; Profil
                 </h3>
-                <span className={`badge ${isAdmin ? 'badge-ok' : 'badge-info'}`}>
+                <span className={`badge ${isSuperAdmin ? 'badge-ok' : isAdmin ? 'badge-warn' : 'badge-info'}`}>
                   {ROLE_LABELS[profile.role] || profile.role || 'User'}
                 </span>
               </div>
@@ -228,6 +355,16 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
                 onClick={() => setActiveTab('activity')}
               >
                 <Activity size={14} /> Log Aktivitas Semua User
+              </button>
+            )}
+            {isSuperAdmin && (
+              <button
+                id="settings-tab-users"
+                type="button"
+                className={`tab-btn ${activeTab === 'users' ? 'active' : ''}`}
+                onClick={() => setActiveTab('users')}
+              >
+                <Users size={14} /> Kelola User &amp; Role (Admin)
               </button>
             )}
           </div>
@@ -519,11 +656,179 @@ export default function AccountSettingsModal({ currentUser, onClose, onLogout, o
               </div>
             </div>
           )}
+
+          {/* TAB 4: SUPER ADMIN USER & ROLE MANAGEMENT */}
+          {activeTab === 'users' && isSuperAdmin && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <form className="sub-box-card" onSubmit={handleCreateUser}>
+                <div className="sub-box-head" style={{ marginBottom: 10 }}>
+                  <div className="sub-box-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <UserPlus size={15} /> Tambah Pengguna Baru
+                  </div>
+                  <span className="badge badge-ok">Khusus Super Admin</span>
+                </div>
+                <div className="form-grid" style={{ gap: 10 }}>
+                  <label className="field">
+                    <span>Username Login</span>
+                    <input
+                      type="text"
+                      placeholder="mis. yonas"
+                      value={newUserForm.username}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, username: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Nama Lengkap</span>
+                    <input
+                      type="text"
+                      placeholder="mis. Yonas Kogoya"
+                      value={newUserForm.full_name}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, full_name: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Role Hak Akses</span>
+                    <select
+                      value={newUserForm.role}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, role: e.target.value }))}
+                    >
+                      {(adminRoles.length ? adminRoles : Object.entries(ROLE_LABELS).map(([role, label]) => ({ role, label }))).map((r) => (
+                        <option key={r.role} value={r.role}>
+                          {r.label} ({r.role})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Jabatan / Keterangan</span>
+                    <input
+                      type="text"
+                      placeholder="Opsional (otomatis ikut role)"
+                      value={newUserForm.title}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, title: e.target.value }))}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>PIN Awal (4–8 digit)</span>
+                    <input
+                      type="text"
+                      value={newUserForm.pin}
+                      onChange={(e) => setNewUserForm((f) => ({ ...f, pin: e.target.value }))}
+                      required
+                    />
+                  </label>
+                  <label className="field" style={{ justifyContent: 'flex-end' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={newUserForm.certified_operator}
+                        onChange={(e) => setNewUserForm((f) => ({ ...f, certified_operator: e.target.checked }))}
+                      />
+                      Operator Mesin Bersertifikat K3
+                    </span>
+                  </label>
+                </div>
+                <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={savingUser}>
+                    <UserPlus size={14} /> {savingUser ? 'Menyimpan...' : 'Buat Akun User'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Pengguna</th>
+                      <th>Role Hak Akses</th>
+                      <th>Status</th>
+                      <th className="text-right">Aksi Admin</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loadingUsers ? (
+                      <tr>
+                        <td colSpan={4} className="muted">Memuat daftar pengguna...</td>
+                      </tr>
+                    ) : (
+                      adminUsers.map((u) => (
+                        <tr key={u.id}>
+                          <td>
+                            <div style={{ fontWeight: 700, fontSize: 13 }}>{u.full_name}</div>
+                            <div className="muted" style={{ fontSize: 11.5 }}>
+                              @{u.username} · {u.title}
+                            </div>
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Role untuk ${u.username}`}
+                              value={u.role}
+                              disabled={u.username === 'admin'}
+                              onChange={(e) => handleUpdateUserRole(u, e.target.value)}
+                              style={{ fontSize: 12, padding: '4px 8px' }}
+                            >
+                              {(adminRoles.length ? adminRoles : Object.entries(ROLE_LABELS).map(([role, label]) => ({ role, label }))).map((r) => (
+                                <option key={r.role} value={r.role}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <span className={`badge ${u.active ? 'badge-ok' : 'badge-danger'}`}>
+                              {u.active ? 'Aktif' : 'Nonaktif'}
+                            </span>
+                          </td>
+                          <td className="text-right">
+                            <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => handleResetUserPin(u)}
+                                title="Reset PIN ke 1234"
+                              >
+                                <KeyRound size={12} /> Reset PIN
+                              </button>
+                              {u.username !== 'admin' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => handleToggleUserActive(u)}
+                                  >
+                                    {u.active ? 'Nonaktifkan' : 'Aktifkan'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => handleDeleteUser(u)}
+                                    title="Hapus User"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
           <div className="muted" style={{ fontSize: 11.5 }}>
-            {isAdmin ? 'Mode Admin: Akses Audit Log Seluruh User Aktif' : `Sesi aktif: ${profile.full_name}`}
+            {isSuperAdmin
+              ? 'Super Admin (100% Akses: Audit Global & Manajemen User)'
+              : isAdmin
+                ? 'Mode Manajerial: Akses Audit Log Seluruh User Aktif'
+                : `Sesi aktif: ${profile.full_name} (${ROLE_LABELS[profile.role] || profile.role})`}
           </div>
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
             Tutup

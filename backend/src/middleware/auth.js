@@ -43,10 +43,17 @@ function verifyToken(token) {
   }
 }
 
+const { hasCapability, isSuperAdminRole } = require('../config/rbac');
+
 function attachUser(req, _res, next) {
   const authHeader = req.headers.authorization || '';
+  let token = '';
   if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
+    token = authHeader.slice(7).trim();
+  } else if (req.query && typeof req.query.token === 'string' && req.query.token.trim()) {
+    token = req.query.token.trim();
+  }
+  if (token) {
     const user = verifyToken(token);
     if (user) req.user = user;
   }
@@ -65,9 +72,41 @@ function requireRoles(...allowedRoles) {
     if (!req.user) {
       return res.status(401).json({ error: 'Sesi login tidak valid. Silakan masuk terlebih dahulu.' });
     }
+    // Super Admin always has full 100% access across all endpoints
+    if (isSuperAdminRole(req.user.role)) {
+      return next();
+    }
     if (!allowedRoles.includes(req.user.role)) {
       return res.status(403).json({
         error: `Akses ditolak untuk peran "${req.user.title || req.user.role}". Tindakan ini memerlukan wewenang: ${allowedRoles.join(', ')}.`,
+      });
+    }
+    next();
+  };
+}
+
+function requireCapability(capability) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Sesi login tidak valid. Silakan masuk terlebih dahulu.' });
+    }
+    if (!hasCapability(req.user.role, capability)) {
+      return res.status(403).json({
+        error: `Akses ditolak untuk peran "${req.user.title || req.user.role}". Fitur ini di luar hak akses role Anda (${capability}).`,
+      });
+    }
+    next();
+  };
+}
+
+function requireAnyCapability(...capabilities) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Sesi login tidak valid. Silakan masuk terlebih dahulu.' });
+    }
+    if (!capabilities.some((cap) => hasCapability(req.user.role, cap))) {
+      return res.status(403).json({
+        error: `Akses ditolak untuk peran "${req.user.title || req.user.role}". Anda tidak memiliki izin untuk mengakses fitur ini.`,
       });
     }
     next();
@@ -108,5 +147,7 @@ module.exports = {
   attachUser,
   requireAuth,
   requireRoles,
+  requireCapability,
+  requireAnyCapability,
   recordAudit,
 };
