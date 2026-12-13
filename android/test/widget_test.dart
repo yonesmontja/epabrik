@@ -1,9 +1,15 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:marten_kpg_android/main.dart';
 import 'package:marten_kpg_android/services/formula_engine.dart';
 import 'package:marten_kpg_android/services/marten_store.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   test('MartenFormulaEngine reproduces Kalkulator_Bahan_Pakan_KPG_v3 Skenario B exactly', () {
     final res = MartenFormulaEngine.solveAll(scenario: 'B', fishPreset: 'v3');
     final starter = res['Starter']!;
@@ -43,7 +49,12 @@ void main() {
   });
 
   test('MartenStore enforces K3 Emergency Stop and generates 17:00 WIT WA report', () async {
-    final store = MartenStore();
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Theo',
+      initialUsername: 'theo',
+    );
     await store.toggleEmergencyStop();
     final err = await store.addProductionBatch(
       variant: 'Grower',
@@ -65,14 +76,40 @@ void main() {
 
     final wa = store.generateWhatsAppReport();
     expect(wa, contains('LAPORAN SORE PABRIK PAKAN MARTEN'));
+    expect(wa, contains('Operator: Theo'));
     expect(wa, contains('Jagung'));
   });
 
-  testWidgets('MartenKpgApp renders dashboard and bottom navigation tabs cleanly', (tester) async {
-    await tester.pumpWidget(MartenKpgApp(initialStore: MartenStore()));
+  testWidgets('MartenKpgApp shows LoginScreen by default and never hardcodes Dion', (tester) async {
+    final store = MartenStore(initialPrefsLoaded: true);
+    expect(store.isLoggedIn, isFalse);
+    expect(store.activeOperator, isEmpty);
+    expect(store.authUsername, isEmpty);
+
+    await tester.pumpWidget(MartenKpgApp(initialStore: store));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
+    expect(find.text('Masuk ke ePabrik'), findsOneWidget);
+    expect(find.byKey(const ValueKey('appbar_user_pill')), findsNothing);
+  });
+
+  testWidgets('MartenKpgApp renders dashboard for Theo and supports Account Settings & Logout', (tester) async {
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Theo',
+      initialUsername: 'theo',
+      initialRole: 'pj_pabrik',
+      initialTitle: 'Penanggung Jawab Pabrik (PJ)',
+      initialAuthority: 'Putuskan Sendiri (Operasional)',
+    );
+    await tester.pumpWidget(MartenKpgApp(initialStore: store));
     await tester.pumpAndSettle();
 
     expect(find.text('Pabrik Pakan MARTEN'), findsOneWidget);
+    expect(find.text('Theo'), findsOneWidget);
+    expect(find.text('Dion'), findsNothing);
     expect(find.text('Mixing'), findsOneWidget);
     expect(find.text('Produksi'), findsOneWidget);
     expect(find.text('Stok'), findsOneWidget);
@@ -81,10 +118,69 @@ void main() {
     await tester.tap(find.text('Mixing'));
     await tester.pumpAndSettle();
     expect(find.text('Kalkulator Mixing & Solver ME v9.1'), findsOneWidget);
+
+    // Tap AppBar user pill to open Account Settings & Logout
+    await tester.tap(find.byKey(const ValueKey('appbar_user_pill')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pengaturan Akun & Profil'), findsOneWidget);
+    expect(find.text('@theo · pj_pabrik'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey('account_logout_button')));
+    await tester.tap(find.byKey(const ValueKey('account_logout_button')));
+    await tester.pumpAndSettle();
+
+    expect(store.isLoggedIn, isFalse);
+    expect(find.text('Masuk ke Akun Anda'), findsOneWidget);
+  });
+
+  test('MartenStore clears legacy v1.7.1 Dion auto-login token on initPreferences and allows Theo offline login', () async {
+    SharedPreferences.setMockInitialValues({
+      'marten_operator': 'Dion',
+      'marten_auth_token': 'legacy-dion-jwt',
+    });
+    final store = MartenStore();
+    await store.initPreferences();
+
+    // Legacy auto-login without marten_explicit_login_v18 MUST be cleared
+    expect(store.isLoggedIn, isFalse);
+    expect(store.activeOperator, isEmpty);
+    expect(store.authToken, isNull);
+
+    // Theo logs in against unreachable local server -> offline fallback logs in strictly as Theo
+    final errWrong = await store.login(
+      username: 'theo',
+      pin: '9999',
+      customServerUrl: 'http://127.0.0.1:1',
+    );
+    expect(errWrong, isNotNull);
+    expect(store.isLoggedIn, isFalse);
+
+    final errOk = await store.login(
+      username: 'theo',
+      pin: '1234',
+      customServerUrl: 'http://127.0.0.1:1',
+    );
+    expect(errOk, isNull);
+    expect(store.isLoggedIn, isTrue);
+    expect(store.activeOperator, 'Theo');
+    expect(store.authUsername, 'theo');
+    expect(store.activeRole, 'pj_pabrik');
+
+    // Restarting app restores Theo (never Dion)
+    final restarted = MartenStore();
+    await restarted.initPreferences();
+    expect(restarted.isLoggedIn, isTrue);
+    expect(restarted.activeOperator, 'Theo');
+    expect(restarted.authUsername, 'theo');
   });
 
   test('MartenStore queues offline mutations cleanly in PendingSyncOp queue', () async {
-    final store = MartenStore();
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Theo',
+      initialUsername: 'theo',
+    );
     expect(store.pendingQueue, isEmpty);
 
     final err = await store.addProductionBatch(
@@ -103,6 +199,7 @@ void main() {
       notes: 'Offline batch test',
     );
     expect(err, isNull);
+    expect(store.batches.first.operatorName, 'Theo');
     store.addSale(
       customerName: 'Mama Berta',
       type: 'Order',
@@ -128,7 +225,12 @@ void main() {
   });
 
   test('MartenStore supports Dion verification edit and delete of production batches', () async {
-    final store = MartenStore();
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Dion',
+      initialUsername: 'dion',
+    );
     final initialLen = store.batches.length;
     await store.updateProductionBatch(
       0,
@@ -188,7 +290,12 @@ void main() {
   });
 
   test('Gate D1 receipt only increments local stock on LULUS and enqueues W1 offline ops with clientOpId', () async {
-    final store = MartenStore();
+    final store = MartenStore(
+      initialLoggedIn: true,
+      initialPrefsLoaded: true,
+      initialOperator: 'Theo',
+      initialUsername: 'theo',
+    );
     final jagungBefore = store.stocks.firstWhere((s) => s.code == 'JAGUNG').currentKg;
 
     await store.addStockReceipt(
@@ -239,4 +346,5 @@ void main() {
     expect(store.preprocessLogs.first['alarm_flag'], 1);
   });
 }
+
 

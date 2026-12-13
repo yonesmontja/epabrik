@@ -109,7 +109,7 @@ export default function AndroidDownloadModal({ onClose, onNotify }) {
 
   function handleCopyShareLink() {
     const waText =
-      `Unduh Aplikasi Android MARTEN KPG (v${info?.version || '1.7.0'}):\n` +
+      `Unduh Aplikasi Android MARTEN KPG (v${info?.version || '1.8.0'}):\n` +
       `${shareDownloadUrl}\n\n` +
       `Tips pasang di HP Android:\n` +
       `1. Klik link di Chrome → pilih "Tetap download"\n` +
@@ -207,7 +207,7 @@ export default function AndroidDownloadModal({ onClose, onNotify }) {
                       border: '1px solid rgba(255, 215, 153, 0.35)',
                     }}
                   >
-                    v{info?.version || '1.7.0'}
+                    v{info?.version || '1.8.0'}
                   </span>
                 </div>
                 <div style={{ fontSize: 12.5, opacity: 0.86, marginTop: 4 }}>

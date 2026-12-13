@@ -13,19 +13,16 @@ class OperationsScreen extends StatefulWidget {
 
 class _OperationsScreenState extends State<OperationsScreen> {
   late TextEditingController _urlCtrl;
-  late TextEditingController _opCtrl;
 
   @override
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.store.serverUrl);
-    _opCtrl = TextEditingController(text: widget.store.activeOperator);
   }
 
   @override
   void dispose() {
     _urlCtrl.dispose();
-    _opCtrl.dispose();
     super.dispose();
   }
 
@@ -717,9 +714,43 @@ class _OperationsScreenState extends State<OperationsScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          TextField(
-                            controller: _opCtrl,
-                            decoration: const InputDecoration(labelText: 'Nama Operator / Username (mis. Dion / Theo / Gabriel)'),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: MartenTheme.forest.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(color: MartenTheme.forest.withValues(alpha: 0.18)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.person_pin_rounded, size: 20, color: MartenTheme.forest),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Akun Aktif: ${store.activeOperator} (@${store.authUsername})',
+                                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: MartenTheme.ink),
+                                      ),
+                                      if (store.activeTitle.isNotEmpty)
+                                        Text(
+                                          store.activeTitle,
+                                          style: const TextStyle(fontSize: 11, color: MartenTheme.inkMuted),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => store.logout(),
+                                  icon: const Icon(Icons.swap_horiz_rounded, size: 16, color: MartenTheme.danger),
+                                  label: const Text(
+                                    'Ganti Akun',
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: MartenTheme.danger),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 10),
                           Row(
@@ -729,7 +760,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                   style: FilledButton.styleFrom(backgroundColor: MartenTheme.forest),
                                   onPressed: () async {
                                     final messenger = ScaffoldMessenger.of(context);
-                                    await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                    await store.updateSettings(newUrl: _urlCtrl.text);
                                     final ok = await store.syncWithServer();
                                     messenger.showSnackBar(
                                       SnackBar(
@@ -755,7 +786,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                                   style: FilledButton.styleFrom(backgroundColor: MartenTheme.amber),
                                   onPressed: () async {
                                     final messenger = ScaffoldMessenger.of(context);
-                                    await store.updateSettings(newUrl: _urlCtrl.text, newOperator: _opCtrl.text);
+                                    await store.updateSettings(newUrl: _urlCtrl.text);
                                     final msg = await store.triggerGoogleSheetsSyncViaServer();
                                     messenger.showSnackBar(
                                       SnackBar(content: Text(msg), backgroundColor: MartenTheme.forest),
@@ -854,7 +885,7 @@ class _OperationsScreenState extends State<OperationsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'LIVING DOCUMENT STES · v1.7.0',
+                              'LIVING DOCUMENT STES · v1.8.0',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w800,

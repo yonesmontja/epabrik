@@ -620,13 +620,14 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const infoRes = await request('GET', '/api/downloads/android-info');
     assert.equal(infoRes.status, 200);
     assert.equal(infoRes.data.available, true);
+    assert.equal(infoRes.data.version, '1.8.0');
     assert.ok(infoRes.data.files.length >= 1);
     assert.ok(infoRes.data.files[0].sha256.length === 64);
 
     const headRes = await fetch(`${baseUrl}/api/downloads/android-apk?variant=arm64`, { method: 'HEAD' });
     assert.equal(headRes.status, 200);
     assert.equal(headRes.headers.get('content-type'), 'application/vnd.android.package-archive');
-    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.7\.1-arm64\.apk/);
+    assert.match(headRes.headers.get('content-disposition') || '', /MARTEN-KPG-v1\.8\.0-arm64\.apk/);
   });
 
   it('GET /api/framework serves complete 16-active + 1-archive MARTEN business framework (2027, QMS v1.4, PoC, Risks, Vendors, OAP)', async () => {

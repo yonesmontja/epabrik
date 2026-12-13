@@ -291,15 +291,119 @@ class PendingSyncOp {
       );
 }
 
+class KpgUserAccount {
+  final String username;
+  final String fullName;
+  final String role;
+  final String title;
+  final String authorityLevel;
+  final bool certifiedOperator;
+
+  const KpgUserAccount({
+    required this.username,
+    required this.fullName,
+    required this.role,
+    required this.title,
+    this.authorityLevel = '',
+    this.certifiedOperator = false,
+  });
+
+  factory KpgUserAccount.fromJson(Map<String, dynamic> j) => KpgUserAccount(
+        username: (j['username'] ?? '').toString(),
+        fullName: (j['full_name'] ?? j['username'] ?? '').toString(),
+        role: (j['role'] ?? '').toString(),
+        title: (j['title'] ?? '').toString(),
+        authorityLevel: (j['authority_level'] ?? '').toString(),
+        certifiedOperator: j['certified_operator'] == true || j['certified_operator'] == 1,
+      );
+}
+
 class MartenStore extends ChangeNotifier {
+  static const List<KpgUserAccount> defaultKpgUsers = [
+    KpgUserAccount(
+      username: 'theo',
+      fullName: 'Theo',
+      role: 'pj_pabrik',
+      title: 'Penanggung Jawab Pabrik (PJ)',
+      authorityLevel: 'Putuskan Sendiri (Operasional)',
+      certifiedOperator: false,
+    ),
+    KpgUserAccount(
+      username: 'gabriel',
+      fullName: 'Gabriel',
+      role: 'supervisor',
+      title: 'Pelaksana Lapangan Senior',
+      authorityLevel: 'Operasi & QC Harian',
+      certifiedOperator: true,
+    ),
+    KpgUserAccount(
+      username: 'dion',
+      fullName: 'Dion',
+      role: 'manajer_proyek',
+      title: 'Manajer Proyek & Formulator',
+      authorityLevel: 'Konsultasi & Approval Formula',
+      certifiedOperator: true,
+    ),
+    KpgUserAccount(
+      username: 'pak_eng',
+      fullName: 'Pak Eng Go',
+      role: 'direktur',
+      title: 'Direktur PT KPG (Eskalasi Tertinggi)',
+      authorityLevel: 'Eskalasi Tertinggi',
+      certifiedOperator: false,
+    ),
+    KpgUserAccount(
+      username: 'shanti',
+      fullName: 'Shanti',
+      role: 'keuangan',
+      title: 'Pengadaan & Keuangan (PR / UM Closingan)',
+      authorityLevel: 'Pengadaan & Kas',
+      certifiedOperator: false,
+    ),
+    KpgUserAccount(
+      username: 'jidon',
+      fullName: 'Jidon',
+      role: 'penjualan',
+      title: 'Penjualan & Pemasaran',
+      authorityLevel: 'Penjualan & Agen',
+      certifiedOperator: false,
+    ),
+    KpgUserAccount(
+      username: 'pit',
+      fullName: 'Pit',
+      role: 'operator',
+      title: 'Operator Pabrik Bersertifikat',
+      authorityLevel: 'Operator Mesin SOP',
+      certifiedOperator: true,
+    ),
+    KpgUserAccount(
+      username: 'jerry',
+      fullName: 'Jerry',
+      role: 'staf_uji_coba',
+      title: 'Staf Lapangan (Masa Uji Coba)',
+      authorityLevel: 'Bantu Angkut/Jemur/Kemas (Dilarang Mesin Utama Sendiri)',
+      certifiedOperator: false,
+    ),
+  ];
+
   String serverUrl = 'https://kpg.saprapor.com';
   bool isSynced = false;
   String syncStatus = 'Mode Offline Lapangan (Server: kpg.saprapor.com)';
-  String activeOperator = 'Dion';
-  String authUsername = 'dion';
-  String authPin = '1234';
+
+  // Explicit per-device login session (never hardcoded to Dion)
+  bool isLoggedIn = false;
+  bool prefsLoaded = false;
+  String activeOperator = '';
+  String authUsername = '';
+  String activeRole = '';
+  String activeTitle = '';
+  String activeAuthority = '';
+  bool activeCertified = false;
+  String authPin = '';
   String? authToken;
   bool emergencyStop = false;
+
+  List<KpgUserAccount> availableUsers = List<KpgUserAccount>.from(defaultKpgUsers);
 
   // Persistent Offline-First Write Queue (replayed FIFO when server reconnects)
   List<PendingSyncOp> pendingQueue = [];
@@ -348,7 +452,24 @@ class MartenStore extends ChangeNotifier {
     );
   }
 
-  MartenStore() {
+  MartenStore({
+    bool initialLoggedIn = false,
+    bool initialPrefsLoaded = false,
+    String initialOperator = '',
+    String initialUsername = '',
+    String initialRole = '',
+    String initialTitle = '',
+    String initialAuthority = '',
+    bool initialCertified = false,
+  }) {
+    isLoggedIn = initialLoggedIn;
+    prefsLoaded = initialPrefsLoaded;
+    activeOperator = initialOperator;
+    authUsername = initialUsername;
+    activeRole = initialRole;
+    activeTitle = initialTitle;
+    activeAuthority = initialAuthority;
+    activeCertified = initialCertified;
     _loadDefaultSeed();
   }
 
@@ -586,32 +707,264 @@ class MartenStore extends ChangeNotifier {
     _persistQueue();
   }
 
-  Future<bool> _ensureAuthenticated() async {
-    if (authToken != null && authToken!.isNotEmpty) return true;
-    final uname = activeOperator.trim().toLowerCase().replaceAll(' ', '_');
-    final candidates = [authUsername, uname, 'dion', 'theo', 'gabriel'];
-    for (final u in candidates) {
-      if (u.isEmpty) continue;
-      try {
-        final res = await http
-            .post(
-              Uri.parse('$serverUrl/api/auth/login'),
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({'username': u, 'pin': authPin}),
-            )
-            .timeout(const Duration(seconds: 4));
-        if (res.statusCode == 200) {
-          final body = jsonDecode(res.body) as Map<String, dynamic>;
-          authToken = body['token']?.toString();
-          authUsername = u;
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            if (authToken != null) await prefs.setString('marten_auth_token', authToken!);
-          } catch (_) {}
-          return true;
+  Future<void> fetchAvailableUsers({String? customServerUrl}) async {
+    final targetUrl = (customServerUrl != null && customServerUrl.trim().isNotEmpty)
+        ? customServerUrl.trim().replaceAll(RegExp(r'/$'), '')
+        : serverUrl;
+    try {
+      final res = await http
+          .get(Uri.parse('$targetUrl/api/auth/users'))
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final list = (body['users'] as List? ?? const []).cast<Map<String, dynamic>>();
+        if (list.isNotEmpty) {
+          availableUsers = list.map(KpgUserAccount.fromJson).toList();
+          notifyListeners();
         }
+      }
+    } catch (_) {
+      // Keep defaultKpgUsers for offline Nabire mode
+    }
+  }
+
+  Future<String?> login({
+    required String username,
+    required String pin,
+    String? customServerUrl,
+  }) async {
+    final cleanUser = username.trim().toLowerCase();
+    final cleanPin = pin.trim();
+    if (cleanUser.isEmpty) return 'Pilih akun pengguna terlebih dahulu.';
+    if (cleanPin.isEmpty) return 'PIN akun wajib diisi.';
+
+    if (customServerUrl != null && customServerUrl.trim().isNotEmpty) {
+      serverUrl = customServerUrl.trim().replaceAll(RegExp(r'/$'), '');
+    }
+
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+      await prefs.setString('marten_server_url', serverUrl);
+    } catch (_) {}
+
+    // 1. Attempt online authentication against MARTEN server
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$serverUrl/api/auth/login'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'username': cleanUser, 'pin': cleanPin}),
+          )
+          .timeout(const Duration(seconds: 6));
+
+      Map<String, dynamic> body = const {};
+      try {
+        body = (jsonDecode(res.body) as Map).cast<String, dynamic>();
+      } catch (_) {}
+
+      if (res.statusCode == 200) {
+        final userMap = (body['user'] as Map?)?.cast<String, dynamic>() ?? const {};
+        authToken = body['token']?.toString();
+        authUsername = (userMap['username'] ?? cleanUser).toString();
+        activeOperator = (userMap['full_name'] ?? authUsername).toString();
+        activeRole = (userMap['role'] ?? '').toString();
+        activeTitle = (userMap['title'] ?? '').toString();
+        activeAuthority = (userMap['authority_level'] ?? '').toString();
+        activeCertified = userMap['certified_operator'] == true || userMap['certified_operator'] == 1;
+        authPin = cleanPin;
+        isLoggedIn = true;
+        prefsLoaded = true;
+        isSynced = true;
+        syncStatus = 'Tersinkron sebagai $activeOperator ($serverUrl)';
+
+        await _persistSession(prefs);
+        try {
+          await prefs?.setString('marten_offline_pin_$authUsername', cleanPin);
+        } catch (_) {}
+
+        notifyListeners();
+        // Refresh operational data in background for the logged-in user
+        syncWithServer();
+        return null;
+      }
+
+      // Explicit server rejection (wrong PIN / inactive account) with real API JSON error — NEVER fall back to Dion!
+      final serverErr = body['error']?.toString();
+      if (serverErr != null && serverErr.isNotEmpty) {
+        return serverErr;
+      }
+      // Non-JSON / empty / 5xx / captive-portal response -> treat as server unreachable and fall back to verified offline login
+      throw Exception('Non-API HTTP ${res.statusCode}');
+    } catch (_) {
+      // 2. Network unreachable — allow verified offline login ONLY for the selected user
+      KpgUserAccount? matched;
+      for (final u in availableUsers) {
+        if (u.username.toLowerCase() == cleanUser) {
+          matched = u;
+          break;
+        }
+      }
+      if (matched == null) {
+        return 'Server tidak terjangkau ($serverUrl) dan akun "$cleanUser" tidak ditemukan di daftar offline.';
+      }
+      final expectedOfflinePin = prefs?.getString('marten_offline_pin_${matched.username}') ?? '1234';
+      if (cleanPin != expectedOfflinePin) {
+        return 'Mode offline aktif: PIN untuk ${matched.fullName} tidak cocok (atau sambungkan ke server untuk verifikasi PIN baru).';
+      }
+
+      authToken = null;
+      authUsername = matched.username;
+      activeOperator = matched.fullName;
+      activeRole = matched.role;
+      activeTitle = matched.title;
+      activeAuthority = matched.authorityLevel;
+      activeCertified = matched.certifiedOperator;
+      authPin = cleanPin;
+      isLoggedIn = true;
+      prefsLoaded = true;
+      isSynced = false;
+      syncStatus = 'Mode Offline (${matched.fullName} · Menunggu koneksi server)';
+
+      await _persistSession(prefs);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> _persistSession(SharedPreferences? prefs) async {
+    try {
+      final p = prefs ?? await SharedPreferences.getInstance();
+      await p.setBool('marten_explicit_login_v18', true);
+      await p.setString('marten_server_url', serverUrl);
+      await p.setString('marten_username', authUsername);
+      await p.setString('marten_operator', activeOperator);
+      await p.setString('marten_user_role', activeRole);
+      await p.setString('marten_user_title', activeTitle);
+      await p.setString('marten_user_authority', activeAuthority);
+      await p.setBool('marten_user_certified', activeCertified);
+      if (authToken != null && authToken!.isNotEmpty) {
+        await p.setString('marten_auth_token', authToken!);
+      } else {
+        await p.remove('marten_auth_token');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> logout() async {
+    if (authToken != null && authToken!.isNotEmpty) {
+      try {
+        await http
+            .post(
+              Uri.parse('$serverUrl/api/auth/logout'),
+              headers: _authHeaders(),
+            )
+            .timeout(const Duration(seconds: 3));
       } catch (_) {}
     }
+
+    authToken = null;
+    authPin = '';
+    authUsername = '';
+    activeOperator = '';
+    activeRole = '';
+    activeTitle = '';
+    activeAuthority = '';
+    activeCertified = false;
+    isLoggedIn = false;
+    isSynced = false;
+    syncStatus = 'Belum login — pilih akun KPG Anda';
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('marten_explicit_login_v18');
+      await prefs.remove('marten_auth_token');
+      await prefs.remove('marten_username');
+      await prefs.remove('marten_operator');
+      await prefs.remove('marten_user_role');
+      await prefs.remove('marten_user_title');
+      await prefs.remove('marten_user_authority');
+      await prefs.remove('marten_user_certified');
+    } catch (_) {}
+
+    notifyListeners();
+  }
+
+  Future<String?> changePin({
+    required String currentPin,
+    required String newPin,
+  }) async {
+    final cleanCurr = currentPin.trim();
+    final cleanNew = newPin.trim();
+    if (cleanCurr.isEmpty || cleanNew.isEmpty) {
+      return 'PIN lama dan PIN baru wajib diisi.';
+    }
+    if (!RegExp(r'^\d{4,8}$').hasMatch(cleanNew)) {
+      return 'PIN baru harus terdiri dari 4 hingga 8 digit angka.';
+    }
+
+    final okAuth = await _ensureAuthenticated();
+    if (!okAuth && (authToken == null || authToken!.isEmpty)) {
+      return 'Tidak dapat terhubung ke server untuk mengganti PIN. Pastikan internet aktif.';
+    }
+
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$serverUrl/api/auth/change-pin'),
+            headers: _authHeaders(),
+            body: jsonEncode({'current_pin': cleanCurr, 'new_pin': cleanNew}),
+          )
+          .timeout(const Duration(seconds: 6));
+
+      Map<String, dynamic> body = const {};
+      try {
+        body = (jsonDecode(res.body) as Map).cast<String, dynamic>();
+      } catch (_) {}
+
+      if (res.statusCode == 200) {
+        authPin = cleanNew;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('marten_offline_pin_$authUsername', cleanNew);
+        } catch (_) {}
+        return null;
+      }
+      return body['error']?.toString() ?? 'Gagal mengganti PIN (HTTP ${res.statusCode}).';
+    } catch (_) {
+      return 'Server tidak terjangkau ($serverUrl). Ganti PIN membutuhkan koneksi ke server.';
+    }
+  }
+
+  Future<bool> _ensureAuthenticated() async {
+    if (!isLoggedIn || authUsername.isEmpty) return false;
+    if (authToken != null && authToken!.isNotEmpty) return true;
+    if (authPin.isEmpty) return false;
+
+    // Strictly authenticate ONLY as the currently logged-in user (never fall back to Dion)
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$serverUrl/api/auth/login'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'username': authUsername, 'pin': authPin}),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final userMap = (body['user'] as Map?)?.cast<String, dynamic>();
+        authToken = body['token']?.toString();
+        if (userMap != null) {
+          activeOperator = (userMap['full_name'] ?? activeOperator).toString();
+          activeRole = (userMap['role'] ?? activeRole).toString();
+          activeTitle = (userMap['title'] ?? activeTitle).toString();
+          activeAuthority = (userMap['authority_level'] ?? activeAuthority).toString();
+          activeCertified = userMap['certified_operator'] == true || userMap['certified_operator'] == 1;
+        }
+        await _persistSession(null);
+        return true;
+      }
+    } catch (_) {}
     return false;
   }
 
@@ -784,33 +1137,58 @@ class MartenStore extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final savedUrl = prefs.getString('marten_server_url');
       if (savedUrl != null && savedUrl.isNotEmpty) serverUrl = savedUrl;
-      final savedOp = prefs.getString('marten_operator');
-      if (savedOp != null && savedOp.isNotEmpty) {
-        activeOperator = savedOp;
-        authUsername = savedOp.trim().toLowerCase().replaceAll(' ', '_');
+
+      // Only restore session if the user explicitly logged in (v1.8+).
+      // Legacy v1.7.1 auto-login tokens (which defaulted to Dion) are intentionally cleared
+      // so every user on their own phone signs in with their real account (e.g. Theo).
+      if (!isLoggedIn) {
+        final explicitLogin = prefs.getBool('marten_explicit_login_v18') ?? false;
+        final savedUsername = (prefs.getString('marten_username') ?? '').trim();
+        final savedOp = (prefs.getString('marten_operator') ?? '').trim();
+        if (explicitLogin && savedUsername.isNotEmpty && savedOp.isNotEmpty) {
+          authUsername = savedUsername;
+          activeOperator = savedOp;
+          activeRole = prefs.getString('marten_user_role') ?? '';
+          activeTitle = prefs.getString('marten_user_title') ?? '';
+          activeAuthority = prefs.getString('marten_user_authority') ?? '';
+          activeCertified = prefs.getBool('marten_user_certified') ?? false;
+          authToken = prefs.getString('marten_auth_token');
+          authPin = prefs.getString('marten_offline_pin_$savedUsername') ?? '';
+          isLoggedIn = true;
+          syncStatus = 'Siap sinkron sebagai $activeOperator ($serverUrl)';
+        } else {
+          // Discard any stale v1.7.1 auto-logged-in Dion session
+          authToken = null;
+          await prefs.remove('marten_auth_token');
+          await prefs.remove('marten_operator');
+        }
       }
-      authToken = prefs.getString('marten_auth_token');
+
       emergencyStop = prefs.getBool('marten_emergency_stop') ?? false;
       final rawQueue = prefs.getString('marten_pending_ops_v1');
       if (rawQueue != null && rawQueue.isNotEmpty) {
         final decoded = (jsonDecode(rawQueue) as List).cast<Map<String, dynamic>>();
         pendingQueue = decoded.map(PendingSyncOp.fromJson).toList();
       }
+    } catch (_) {
+      // Ignore SharedPreferences errors in pure unit tests
+    } finally {
+      prefsLoaded = true;
       notifyListeners();
-    } catch (_) {}
+    }
   }
 
-  Future<void> updateSettings({String? newUrl, String? newOperator}) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (newUrl != null && newUrl.trim().isNotEmpty) {
-      serverUrl = newUrl.trim().replaceAll(RegExp(r'/$'), '');
-      await prefs.setString('marten_server_url', serverUrl);
-    }
-    if (newOperator != null && newOperator.trim().isNotEmpty) {
-      activeOperator = newOperator.trim();
-      authUsername = activeOperator.toLowerCase().replaceAll(' ', '_');
-      authToken = null;
-      await prefs.setString('marten_operator', activeOperator);
+  Future<void> updateSettings({String? newUrl}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (newUrl != null && newUrl.trim().isNotEmpty) {
+        serverUrl = newUrl.trim().replaceAll(RegExp(r'/$'), '');
+        await prefs.setString('marten_server_url', serverUrl);
+      }
+    } catch (_) {
+      if (newUrl != null && newUrl.trim().isNotEmpty) {
+        serverUrl = newUrl.trim().replaceAll(RegExp(r'/$'), '');
+      }
     }
     notifyListeners();
   }
@@ -820,6 +1198,36 @@ class MartenStore extends ChangeNotifier {
     notifyListeners();
     try {
       await _ensureAuthenticated();
+
+      // Verify token identity matches logged-in user and refresh profile metadata
+      if (authToken != null && authToken!.isNotEmpty) {
+        try {
+          final meRes = await http
+              .get(Uri.parse('$serverUrl/api/auth/me'), headers: _authHeaders())
+              .timeout(const Duration(seconds: 4));
+          if (meRes.statusCode == 200) {
+            final meJson = jsonDecode(meRes.body) as Map<String, dynamic>;
+            final meUser = (meJson['user'] as Map?)?.cast<String, dynamic>();
+            if (meUser == null) {
+              authToken = null;
+            } else {
+              final serverUname = (meUser['username'] ?? '').toString().toLowerCase();
+              if (authUsername.isNotEmpty && serverUname != authUsername.toLowerCase()) {
+                // Prevent cross-user token mismatch
+                authToken = null;
+              } else {
+                activeOperator = (meUser['full_name'] ?? activeOperator).toString();
+                activeRole = (meUser['role'] ?? activeRole).toString();
+                activeTitle = (meUser['title'] ?? activeTitle).toString();
+                activeAuthority = (meUser['authority_level'] ?? activeAuthority).toString();
+                activeCertified = meUser['certified_operator'] == true || meUser['certified_operator'] == 1;
+                await _persistSession(null);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
       final flushed = await flushPendingQueue();
 
       final dashRes = await http

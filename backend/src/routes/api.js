@@ -3186,9 +3186,9 @@ function createApiRouter() {
         label: 'Android Modern 64-bit (Rekomendasi — 99% HP Android)',
         arch: 'arm64-v8a',
         recommended: true,
-        downloadName: 'MARTEN-KPG-v1.7.1-arm64.apk',
+        downloadName: 'MARTEN-KPG-v1.8.0-arm64.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.7.1-arm64.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-arm64.apk'),
           path.join(flutterOutDir, 'app-arm64-v8a-release.apk'),
         ],
       },
@@ -3197,9 +3197,9 @@ function createApiRouter() {
         label: 'Android Lama 32-bit (HP Android keluaran lama)',
         arch: 'armeabi-v7a',
         recommended: false,
-        downloadName: 'MARTEN-KPG-v1.7.1-armv7.apk',
+        downloadName: 'MARTEN-KPG-v1.8.0-armv7.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.7.1-armv7.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-armv7.apk'),
           path.join(flutterOutDir, 'app-armeabi-v7a-release.apk'),
         ],
       },
@@ -3208,9 +3208,9 @@ function createApiRouter() {
         label: 'Android Universal (Semua Prosesor)',
         arch: 'universal',
         recommended: false,
-        downloadName: 'MARTEN-KPG-v1.7.1-universal.apk',
+        downloadName: 'MARTEN-KPG-v1.8.0-universal.apk',
         paths: [
-          path.join(releasesDir, 'MARTEN-KPG-v1.7.1-universal.apk'),
+          path.join(releasesDir, 'MARTEN-KPG-v1.8.0-universal.apk'),
           path.join(flutterOutDir, 'app-release.apk'),
         ],
       },
@@ -3247,7 +3247,7 @@ function createApiRouter() {
     const files = resolveAndroidApkCatalog().map(({ filePath, ...pub }) => pub);
     res.json({
       app_name: 'MARTEN KPG — Pabrik Pakan (Android)',
-      version: '1.7.1',
+      version: '1.8.0',
       package_id: 'com.kpg.marten_kpg_android',
       min_android: 'Android 6.0 (Marshmallow / API 23+)',
       default_server: process.env.PUBLIC_URL || 'https://kpg.saprapor.com',
