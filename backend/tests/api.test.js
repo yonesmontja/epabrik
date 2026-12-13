@@ -1666,6 +1666,44 @@ describe('MARTEN PT KPG Backend API & Formulation Engine', () => {
     const autoAfter = await request('GET', '/api/automations');
     assert.equal(autoAfter.data.summary.total_jobs, 6);
   });
+
+  // #49 — Account Settings: /auth/me profile + RBAC, /auth/logout audit, & Admin vs Non-Admin /audit-logs scoping
+  it('Account Settings: /auth/me returns full profile & RBAC, /auth/logout audits event, and /audit-logs scopes admin vs non-admin', async () => {
+    const meAdmin = await request('GET', '/api/auth/me', null, theoToken);
+    assert.equal(meAdmin.status, 200);
+    assert.equal(meAdmin.data.is_admin, true);
+    assert.ok(meAdmin.data.profile.full_name);
+    assert.ok(meAdmin.data.permissions.length >= 4);
+
+    // Operator login (non-admin)
+    const opLogin = await request('POST', '/api/auth/login', { username: 'gabriel', pin: '1234' });
+    assert.equal(opLogin.status, 200);
+    const opToken = opLogin.data.token;
+
+    const meOp = await request('GET', '/api/auth/me', null, opToken);
+    assert.equal(meOp.status, 200);
+    assert.equal(meOp.data.is_admin, false);
+
+    // Admin sees all users' logs including gabriel
+    const adminLogs = await request('GET', '/api/audit-logs?actor=gabriel', null, theoToken);
+    assert.equal(adminLogs.status, 200);
+    assert.equal(adminLogs.data.is_admin, true);
+    assert.equal(adminLogs.data.scope, 'all_users');
+    assert.ok(adminLogs.data.logs.some((l) => l.username === 'gabriel'));
+
+    // Non-admin only sees own logs even if passing ?actor=theo
+    const opLogs = await request('GET', '/api/audit-logs?actor=theo', null, opToken);
+    assert.equal(opLogs.status, 200);
+    assert.equal(opLogs.data.is_admin, false);
+    assert.equal(opLogs.data.scope, 'own_only');
+    assert.ok(opLogs.data.logs.every((l) => l.username === 'gabriel' || l.full_name === opLogin.data.user.full_name));
+
+    // Logout records audit event
+    const logoutRes = await request('POST', '/api/auth/logout', {}, opToken);
+    assert.equal(logoutRes.status, 200);
+    const afterLogout = await request('GET', '/api/audit-logs?actor=gabriel&q=LOGOUT', null, theoToken);
+    assert.ok(afterLogout.data.logs.some((l) => l.action === 'LOGOUT' && l.username === 'gabriel'));
+  });
 });
 
 

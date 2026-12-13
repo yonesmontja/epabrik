@@ -8,18 +8,14 @@ import {
   Wrench,
   ClipboardList,
   MessageSquare,
-  LogOut,
-  Menu,
   ShieldAlert,
   Cloud,
   BookOpen,
-  PanelLeftClose,
-  PanelLeftOpen,
-  KeyRound,
   Sparkles,
   Users,
   Smartphone,
   Palette,
+  Settings,
   X,
   FolderTree,
   Bot,
@@ -40,13 +36,33 @@ import PemberdayaanSdmPage from './pages/PemberdayaanSdmPage';
 import KerangkaBisnisPage from './pages/KerangkaBisnisPage';
 import AutomationsPage from './pages/AutomationsPage';
 import WhatsAppModal from './components/WhatsAppModal';
-import ChangePinModal from './components/ChangePinModal';
+import AccountSettingsModal from './components/AccountSettingsModal';
 import AndroidDownloadModal from './components/AndroidDownloadModal';
 import ThemeWidget, {
   applyThemeToDocument,
   loadSavedTheme,
   saveThemePrefs,
 } from './components/ThemeWidget';
+
+function MenuThreeLinesIcon({ collapsed = false }) {
+  return (
+    <svg
+      className={`menu-hamburger-svg ${collapsed ? 'is-collapsed' : ''}`}
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <line x1="3.5" y1="6.5" x2="20.5" y2="6.5" />
+      <line x1="3.5" y1="12" x2={collapsed ? '20.5' : '16.5'} y2="12" />
+      <line x1="3.5" y1="17.5" x2={collapsed ? '20.5' : '19'} y2="17.5" />
+    </svg>
+  );
+}
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard Eksekutif', subtitle: 'Ringkasan KPI, Target & Kapasitas', icon: LayoutDashboard, group: 'Operasional Utama' },
@@ -86,7 +102,7 @@ export default function App() {
   });
   const [themeOpenSignal, setThemeOpenSignal] = useState(0);
   const [showWaModal, setShowWaModal] = useState(false);
-  const [showPinModal, setShowPinModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
   const [emergencyStop, setEmergencyStop] = useState(false);
   const [automationCount, setAutomationCount] = useState(null);
@@ -255,7 +271,13 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="user-chip" title={sidebarCollapsed ? `${auth.user?.full_name} — ${auth.user?.title}` : undefined}>
+          <button
+            type="button"
+            className="user-chip user-chip-btn"
+            onClick={() => setShowSettingsModal(true)}
+            title={`Pengaturan & Profil: ${auth.user?.full_name} — ${auth.user?.title}`}
+            aria-label="Buka Profil & Pengaturan Akun"
+          >
             <div className="user-avatar">{initials}</div>
             {!sidebarCollapsed && (
               <div className="user-meta">
@@ -263,29 +285,18 @@ export default function App() {
                 <div className="user-role">{auth.user?.title}</div>
               </div>
             )}
-          </div>
-          <div style={{ display: 'flex', gap: 6, flexDirection: sidebarCollapsed ? 'column' : 'row', width: '100%', alignItems: 'center' }}>
-            <button
-              type="button"
-              className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
-              onClick={() => setShowPinModal(true)}
-              title="Ganti PIN Akun"
-              aria-label="Ganti PIN Akun"
-            >
-              <KeyRound size={15} />
-              {!sidebarCollapsed && <span>Ganti PIN</span>}
-            </button>
-            <button
-              type="button"
-              className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
-              onClick={handleLogout}
-              title="Ganti Akun / Keluar"
-              aria-label="Ganti Akun / Keluar"
-            >
-              <LogOut size={15} />
-              {!sidebarCollapsed && <span>Keluar</span>}
-            </button>
-          </div>
+          </button>
+          <button
+            id="btn-sidebar-settings"
+            type="button"
+            className={`btn btn-outline btn-sm sidebar-logout-btn ${sidebarCollapsed ? 'icon-only' : ''}`}
+            onClick={() => setShowSettingsModal(true)}
+            title="Pengaturan Akun (Profil, Ganti Key/PIN, Log Aktivitas & Keluar)"
+            aria-label="Pengaturan Akun"
+          >
+            <Settings size={16} />
+            {!sidebarCollapsed && <span>Pengaturan</span>}
+          </button>
         </div>
       </aside>
 
@@ -304,17 +315,23 @@ export default function App() {
 
         <header className="topbar">
           <div className="topbar-left">
-            <button className="menu-btn" onClick={() => setSidebarOpen(true)} aria-label="Buka menu">
-              <Menu size={20} />
+            <button
+              className="menu-btn"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Buka menu navigasi"
+              title="Buka Menu"
+            >
+              <MenuThreeLinesIcon collapsed={true} />
             </button>
             <button
               type="button"
+              id="btn-desktop-menu-toggle"
               className="desktop-collapse-btn"
               onClick={toggleSidebarCollapse}
-              title={sidebarCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar ke Ikon Saja'}
-              aria-label="Toggle sidebar"
+              title={sidebarCollapsed ? 'Perluas Menu Sidebar' : 'Ciutkan Menu Sidebar'}
+              aria-label="Toggle Menu Sidebar"
             >
-              {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+              <MenuThreeLinesIcon collapsed={sidebarCollapsed} />
             </button>
             <div className="topbar-title-wrap">
               <h1 className="page-title">{currentNav.label}</h1>
@@ -328,10 +345,17 @@ export default function App() {
           </div>
 
           <div className="topbar-actions">
-            <span className="topbar-user-pill" title={auth.user?.title}>
+            <button
+              type="button"
+              id="btn-topbar-account"
+              className="topbar-user-pill"
+              onClick={() => setShowSettingsModal(true)}
+              title={`Pengaturan Akun & Profil (${auth.user?.full_name} · ${auth.user?.title})`}
+              aria-label="Buka Pengaturan Akun & Profil"
+            >
               <span className="topbar-user-dot" />
-              {auth.user?.full_name}
-            </span>
+              <span>{auth.user?.full_name}</span>
+            </button>
             <button
               type="button"
               id="btn-topbar-theme"
@@ -453,10 +477,11 @@ export default function App() {
 
       {showWaModal && <WhatsAppModal onClose={() => setShowWaModal(false)} onNotify={notify} />}
       {showApkModal && <AndroidDownloadModal onClose={() => setShowApkModal(false)} onNotify={notify} />}
-      {showPinModal && (
-        <ChangePinModal
+      {showSettingsModal && (
+        <AccountSettingsModal
           currentUser={auth.user}
-          onClose={() => setShowPinModal(false)}
+          onClose={() => setShowSettingsModal(false)}
+          onLogout={handleLogout}
           onNotify={notify}
         />
       )}

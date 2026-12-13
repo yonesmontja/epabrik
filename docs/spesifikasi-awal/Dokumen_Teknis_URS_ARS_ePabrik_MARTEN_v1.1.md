@@ -409,16 +409,16 @@ Berikut adalah daftar paket pekerjaan (*Work Orders*) terstruktur dari User/Prod
 <!-- LIVE_AUTO_SYNC_START -->
 ## Lampiran Sinkronisasi Otomatis Terkini (Live Snapshot ePabrik)
 
-> **Diperbarui Otomatis:** `2026-12-12T09:55:22.395Z` | **Git Commit:** `edd11c2` | **Versi Living STES:** `v2.0.10`
+> **Diperbarui Otomatis:** `2026-12-13T01:59:59.105Z` | **Git Commit:** `a44198f` | **Versi Living STES:** `v2.0.10`
 > **Jadwal Auto-Sync:** Minimal 2× seminggu (setiap 84 jam / 3,5 hari via `AUTO-06`) atau kapan saja via tombol **Sinkron & Update Dokumen**.
 
 | Komponen Sistem | Kondisi Terkini (Live) |
 |---|---|
 | Jumlah Tabel SQLite WAL | **51 tabel aktif** |
 | Background Automations | **6 agen aktif** (AUTO-01 s.d. AUTO-06) |
-| Ekosistem Google Drive | **16 folder aktif + 1 arsip** (1308 file terindeks) |
+| Ekosistem Google Drive | **16 folder aktif + 1 arsip** (1310 file terindeks) |
 | Fitur Prioritas 0, 1, 2 (W1) | **Tersinkron Penuh** (TDU Pelet, Weighed Guard >3%, Gate D1 + Auto-NCR, QC Hold/Rework/Lab SNI, FEFO & Mock Recall, Tracker Regulasi 60-hr, Pra-Olah >14%, Kalibrasi/Sparepart/LOTO/ASF, Android Offline-First Idempoten) |
 | Modul Pemberdayaan SDM | **6 personel aktif** — mendukung opsi **Relevan / Tidak Relevan** per item sertifikasi pabrik & toggle global Non-Pabrik |
-| Living Dissertation S3 Hub | **Aktif** (PBPM · PALM · `ASSET + STES = Abad21`, ekspor `.docx` & `.md` AI-Handoff, 0 umpan balik kajian terserap) |
-| Data Operasional Terkini | 0 batch riil · 17 penerimaan Gate D1 · 0 lot FEFO · 0 uji rendam TDU |
+| Living Dissertation S3 Hub | **Aktif** (PBPM · PALM · `ASSET + STES = Abad21`, ekspor `.docx` & `.md` AI-Handoff, 1 umpan balik kajian terserap) |
+| Data Operasional Terkini | 8 batch riil · 21 penerimaan Gate D1 · 11 lot FEFO · 2 uji rendam TDU |
 <!-- LIVE_AUTO_SYNC_END -->

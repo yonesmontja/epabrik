@@ -141,8 +141,81 @@ function createApiRouter() {
     res.json({ token, user: safeUser });
   });
 
+  const ADMIN_ROLES = new Set(['manajer_proyek', 'direktur', 'pj_pabrik', 'admin']);
+
+  function buildUserPermissions(role) {
+    const isAdmin = ADMIN_ROLES.has(role);
+    const perms = ['Lihat Dashboard, Formulasi & Laporan WA', 'Catat Log Produksi & QC Harian', 'Ganti Key / PIN Akun Sendiri'];
+    if (['manajer_proyek', 'pj_pabrik', 'direktur', 'supervisor'].includes(role)) {
+      perms.push('Verifikasi, Edit & Simpan Massal Batch Produksi');
+      perms.push('Ubah Status Rilis QC (HOLD / RELEASED / REWORK)');
+    }
+    if (isAdmin) {
+      perms.push('Kelola Konfigurasi Pabrik, SDM & Automations');
+      perms.push('Approval FORM_PR & Kontrol Emergency Stop K3');
+      perms.push('Akses Penuh Log Aktivitas Seluruh User (Audit Trail)');
+    }
+    return perms;
+  }
+
   router.get('/auth/me', (req, res) => {
-    res.json({ user: req.user || null });
+    if (!req.user) {
+      return res.json({ user: null, profile: null, is_admin: false, permissions: [] });
+    }
+    const db = getDb();
+    const dbUser = db
+      .prepare('SELECT id, username, full_name, role, title, authority_level, phone, certified_operator, created_at FROM users WHERE id = ?')
+      .get(req.user.id);
+    const hrProfile = db
+      .prepare('SELECT department, employment_stage, career_target, mentor_name, autonomy_stage, functions_json, join_date FROM hr_profiles WHERE LOWER(username) = LOWER(?) LIMIT 1')
+      .get(req.user.username);
+
+    const isAdmin = ADMIN_ROLES.has(req.user.role);
+    const myActivityCount = db
+      .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE username = ? OR full_name = ?')
+      .get(req.user.username, req.user.full_name).cnt;
+
+    const mergedUser = dbUser
+      ? { ...dbUser, certified_operator: Boolean(dbUser.certified_operator) }
+      : req.user;
+
+    let hrFunctions = [];
+    if (hrProfile?.functions_json) {
+      try {
+        hrFunctions = JSON.parse(hrProfile.functions_json);
+      } catch {
+        hrFunctions = [];
+      }
+    }
+
+    res.json({
+      user: mergedUser,
+      is_admin: isAdmin,
+      permissions: buildUserPermissions(mergedUser.role),
+      my_activity_count: myActivityCount,
+      profile: {
+        ...mergedUser,
+        department: hrProfile?.department || (isAdmin ? 'Manajemen & Tata Kelola' : 'Operasional Pabrik'),
+        employment_stage: hrProfile?.employment_stage || 'Aktif',
+        career_target: hrProfile?.career_target || '-',
+        mentor_name: hrProfile?.mentor_name || '-',
+        autonomy_stage: hrProfile?.autonomy_stage || '-',
+        join_date: hrProfile?.join_date || (mergedUser.created_at ? String(mergedUser.created_at).slice(0, 10) : '-'),
+        functions: Array.isArray(hrFunctions) ? hrFunctions : [],
+      },
+    });
+  });
+
+  // Auth: Record Logout event in audit_logs
+  router.post('/auth/logout', requireAuth, (req, res) => {
+    const db = getDb();
+    recordAudit(db, req, {
+      action: 'LOGOUT',
+      entity: 'users',
+      entity_id: req.user.username,
+      details: `${req.user.full_name} (${req.user.title}) keluar dari sistem.`,
+    });
+    res.json({ ok: true });
   });
 
   // Auth: Change PIN (Authenticated user changes own PIN)
@@ -170,12 +243,54 @@ function createApiRouter() {
     res.json({ updated: true, message: 'PIN berhasil diperbarui.' });
   });
 
-  // Audit Trail (latest 120 governance events)
+  // Audit Trail (Admin sees all users with filters; non-admin sees only own activity)
   router.get('/audit-logs', requireAuth, (req, res) => {
     const db = getDb();
-    const limit = Math.min(200, Math.max(10, Number(req.query.limit || 100)));
-    const logs = db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit);
-    res.json({ logs });
+    const isAdmin = ADMIN_ROLES.has(req.user.role);
+    const limit = Math.min(300, Math.max(10, Number(req.query.limit || 120)));
+    const actorFilter = String(req.query.actor || '').trim();
+    const searchQ = String(req.query.q || '').trim().toLowerCase();
+
+    const whereClauses = [];
+    const params = [];
+
+    if (!isAdmin) {
+      whereClauses.push('(username = ? OR full_name = ?)');
+      params.push(req.user.username, req.user.full_name);
+    } else if (actorFilter && actorFilter !== 'ALL') {
+      whereClauses.push('username = ?');
+      params.push(actorFilter);
+    }
+
+    if (searchQ) {
+      whereClauses.push('(LOWER(action) LIKE ? OR LOWER(entity) LIKE ? OR LOWER(details) LIKE ? OR LOWER(full_name) LIKE ?)');
+      const like = `%${searchQ}%`;
+      params.push(like, like, like, like);
+    }
+
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const logs = db
+      .prepare(`SELECT * FROM audit_logs ${whereSql} ORDER BY id DESC LIMIT ?`)
+      .all(...params, limit);
+
+    const actors = isAdmin
+      ? db
+          .prepare(`
+            SELECT DISTINCT username, full_name, role
+            FROM audit_logs
+            WHERE username IS NOT NULL AND username != ''
+            ORDER BY full_name ASC
+          `)
+          .all()
+      : [{ username: req.user.username, full_name: req.user.full_name, role: req.user.role }];
+
+    res.json({
+      logs,
+      is_admin: isAdmin,
+      scope: isAdmin ? 'all_users' : 'own_only',
+      actors,
+      total: logs.length,
+    });
   });
 
   // Executive Dashboard

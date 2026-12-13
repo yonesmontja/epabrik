@@ -1,7 +1,7 @@
 # DOKUMEN AI-HANDOFF & KERANGKA DISERTASI S3 (LIVING MONOGRAPH)
 ## Transformasi Agroindustri Pakan Ternak Berbasis Aset Lokal dan Budaya Papua di Wilayah 3T: Integrasi Paradigma ASSET (Alam–Manusia–Budaya) + STES = Abad21 melalui Rekayasa Sistem Sosio-Teknis AI-Augmented (Studi Kasus Pabrik Pakan MARTEN, Nabire, Papua Tengah)
 
-> **Versi Sinkronisasi Live:** `v2.0.10` | **Git Commit:** `edd11c2` | **Diperbarui:** `2026-12-12T09:55:22.395Z`
+> **Versi Sinkronisasi Live:** `v2.0.10` | **Git Commit:** `a44198f` | **Diperbarui:** `2026-12-13T01:59:59.105Z`
 > **Jadwal Auto-Sync:** Minimal 2× seminggu (otomatis setiap 84 jam / 3,5 hari via AUTO-06 + tombol sync instan)
 > **Tujuan File Ini:** File Markdown ini dirancang sebagai **Single Portable Research Package** untuk dilemparkan/diunggah ke platform AI lain (**Claude.ai, Claude Code, Perplexity, DeepSeek, ChatGPT**) guna pendalaman literatur, kritik metodologis, penajaman hipotesis, dan penulisan bab disertasi — lalu hasilnya diumpan balik kembali ke aplikasi **ePabrik MARTEN** (Tab *Dokumen STES → Disertasi S3*).
 
@@ -42,13 +42,13 @@ Sitasi Baru (APA 7th):
 ## 1. RINGKASAN EKSEKUTIF & KONDISI LIVE ARTEFAK SISTEM (ePABRIK MARTEN)
 
 - **Lokasi Riset & Locus Empiris:** Pabrik Pakan Ternak MARTEN — PT Kampung Papua Global (KPG), Wonorejo, Nabire, Papua Tengah (wilayah 3T).
-- **Kendala Nyata Lapangan:** Daya listrik PLN terbatas **7.700 VA (1-fasa)**, total pemadaman tercatat **13.8 jam**, *lead time* bahan baku antarpulau **25 hari + 7 hari safety stock (32 hari)**, kelembapan tropis (risiko kadar air >14% & aflatoksin), serta kebutuhan kaderisasi mandiri SDM OAP.
+- **Kendala Nyata Lapangan:** Daya listrik PLN terbatas **7.700 VA (1-fasa)**, total pemadaman tercatat **21.8 jam**, *lead time* bahan baku antarpulau **25 hari + 7 hari safety stock (32 hari)**, kelembapan tropis (risiko kadar air >14% & aflatoksin), serta kebutuhan kaderisasi mandiri SDM OAP.
 - **Kematangan Artefak Perangkat Lunak (Live Database Snapshot):**
   - **Basis Data Relasional:** 51 tabel SQLite WAL (`audit_logs, automation_alerts, automation_jobs, automation_runs, business_risks, competitor_benchmarks, contacts, critical_spareparts, customers, dynamic_records, dynamic_schemas, equipment_calibrations, farm_poc_trials, finished_goods_lots, gdrive_files, hr_attendance_notes, hr_gantt_items, hr_logbook, hr_profiles, hr_role_mappings, hr_tdu_assessments, hr_training_logs, hr_work_calendar, lab_test_results, machine_catalog, machine_maintenance, machines, media_assets, pln_outages, preprocess_logs, production_logs, purchase_requests, qms_ncr_capa, qms_sop_registry, raw_materials, regulatory_compliance, research_feedback_logs, safety_incidents, sales_transactions, shift_safety_checklists, stes_revisions, stock_receipts, strategic_vendors, sync_logs, system_config, tasks_4w1h, tdu_intake_logs, tdu_preference_tests, tdu_soak_tests, users, vehicle_biosecurity_logs`).
   - **Otomasi Latar Belakang:** 6 agen aktif (termasuk `AUTO-06` auto-sync dokumen minimal 2× seminggu).
-  - **Ekosistem Pengetahuan GDrive:** 16 folder aktif + 1 folder arsip (1308 berkas terindeks).
+  - **Ekosistem Pengetahuan GDrive:** 16 folder aktif + 1 folder arsip (1310 berkas terindeks).
   - **Cakupan Modul Operasional:** Solver Formulasi ME v9.1, Kalkulator Mixing Air Panas, Log Produksi + Weighed Guard (>3%) + QC Release (`RELEASED`/`HOLD`/`REWORK`/`REJECTED`), Gate D1 Incoming QC + Auto-NCR, Pra-Olah Pengeringan Jagung & EM4, TDU Pelet (Rendam/Pilihan/Intake), Lab Proksimat SNI, FEFO & Mock Recall Traceability, Tracker Regulasi Kementan, Kalibrasi/Sparepart/LOTO/Biosecurity ASF, Pemberdayaan SDM OAP (dengan filter relevansi skill pabrik/non-pabrik), AI Hub WhatsApp *Schema-Evolving*, dan Aplikasi Android Flutter *Offline-First* Idempoten.
-  - **Status Data Live:** 0 batch riil (pasca-reset bersih), 17 penerimaan Gate D1, 6 personel SDM aktif, 6 item kepatuhan regulasi, 4 alat kalibrasi, 6 sparepart kritis, 0 umpan balik kajian terserap.
+  - **Status Data Live:** 8 batch riil (pasca-reset bersih), 21 penerimaan Gate D1, 6 personel SDM aktif, 7 item kepatuhan regulasi, 4 alat kalibrasi, 7 sparepart kritis, 1 umpan balik kajian terserap.
 
 ---
 
@@ -107,12 +107,12 @@ Pendekatan penelitian menggunakan **Design Science Research (DSR)** (Hevner et a
 | ID | Pilar Konsep | Instrumen / Tool di ePabrik MARTEN | Variabel Penelitian | Metrik Live Saat Ini | Metode Analisis |
 |---|---|---|---|---|---|
 | INS-01 | PALM · STES (Ω→λ) | Solver Formulasi ME v9.1 & Kalkulator Mixing Air Panas | Efisiensi HPP Bahan Lokal & Kepatuhan Nutrisi SNI | HPP Grower Rp 0/kg · CP 0% · ME 0 kcal | Komparasi HPP lokal vs pakan impor Nabire & uji deviasi formula (±1,5 poin) |
-| INS-02 | ASSET-Alam · STES | Log Produksi, QC Kadar Air, Weighed Guard (>3%) & Pra-Olah (WO-07/08) | Stabilisasi Mutu Fisik & Rendemen Produksi (Yield) | 0 batch riil · Yield valid 97.8% · 0 log pra-olah | Analisis deret waktu (SPC / Control Chart) yield ≥98%, kadar air ≤12%, dan rasio fines ≤5% |
-| INS-03 | PALM · Sains Ternak | Modul TDU Pelet (Uji Rendam, Pilihan 3 Palung, Intake % BB) | Daya Tahan Air, Palatabilitas & Konsumsi Pakan Lokal | 0 uji rendam · 0 uji pilihan · 0 log intake | ANOVA / uji komparatif durasi hancur (>5 mnt), preferensi 3 palung, dan FCR/ADG |
-| INS-04 | ASSET-Alam · QMS | Gate D1 Incoming QC, Lab Proksimat SNI & FEFO Mock Recall (WO-06/12) | Keamanan Pakan (Aflatoksin ≤50 ppb) & Ketertelusuran Lot | 17 penerimaan Gate D1 · 0 uji lab · 0 lot FEFO · 2 NCR | Audit kepatuhan 100% lot traceability (<2 jam mock recall) & zero batch HOLD terjual |
+| INS-02 | ASSET-Alam · STES | Log Produksi, QC Kadar Air, Weighed Guard (>3%) & Pra-Olah (WO-07/08) | Stabilisasi Mutu Fisik & Rendemen Produksi (Yield) | 8 batch riil · Yield valid 84.5% · 1 log pra-olah | Analisis deret waktu (SPC / Control Chart) yield ≥98%, kadar air ≤12%, dan rasio fines ≤5% |
+| INS-03 | PALM · Sains Ternak | Modul TDU Pelet (Uji Rendam, Pilihan 3 Palung, Intake % BB) | Daya Tahan Air, Palatabilitas & Konsumsi Pakan Lokal | 2 uji rendam · 1 uji pilihan · 1 log intake | ANOVA / uji komparatif durasi hancur (>5 mnt), preferensi 3 palung, dan FCR/ADG |
+| INS-04 | ASSET-Alam · QMS | Gate D1 Incoming QC, Lab Proksimat SNI & FEFO Mock Recall (WO-06/12) | Keamanan Pakan (Aflatoksin ≤50 ppb) & Ketertelusuran Lot | 21 penerimaan Gate D1 · 2 uji lab · 11 lot FEFO · 5 NCR | Audit kepatuhan 100% lot traceability (<2 jam mock recall) & zero batch HOLD terjual |
 | INS-05 | PBPM · ASSET-Manusia | Pemberdayaan SDM OAP (Skill Relevan, Otonomi 4 Perilaku, TDU 30/50/20) | Kemandirian & Kapabilitas Operator Lokal Papua | 6 personel aktif · Filter relevansi skill pabrik/non-pabrik aktif | Evaluasi longitudinal (pre-post) skor kompetensi relevan & 4 perilaku otonomi OAP |
-| INS-06 | PBPM · 3T Resilience | Log PLN 7,7 kVA, LOTO Shift, Biosecurity ASF & Android Offline-First (WO-10/16) | Ketahanan Operasional Infrastruktur 3T & K3 | PLN 7700 VA · Padam 13.8 jam · 0 LOTO · 0 ASF | Analisis MTBF, kepatuhan K3 pra-shift, dan tingkat keberhasilan sync offline idempoten (100%) |
-| INS-07 | STES · Abad21 | AI Hub Schema-Evolving, 6 Automations & Living Dissertation Hub | Kecepatan Transformasi Pengetahuan Lapangan (Ω ↔ λ) & Kualitas ISO 25010 | 51 tabel SQLite · 6 automations · 1308 dokumen 16 folder · 0 kajian riset | Evaluasi ISO/IEC 25010, skor SUS/TAM pengguna, dan audit latensi pengambilan keputusan |
+| INS-06 | PBPM · 3T Resilience | Log PLN 7,7 kVA, LOTO Shift, Biosecurity ASF & Android Offline-First (WO-10/16) | Ketahanan Operasional Infrastruktur 3T & K3 | PLN 7700 VA · Padam 21.8 jam · 1 LOTO · 1 ASF | Analisis MTBF, kepatuhan K3 pra-shift, dan tingkat keberhasilan sync offline idempoten (100%) |
+| INS-07 | STES · Abad21 | AI Hub Schema-Evolving, 6 Automations & Living Dissertation Hub | Kecepatan Transformasi Pengetahuan Lapangan (Ω ↔ λ) & Kualitas ISO 25010 | 51 tabel SQLite · 6 automations · 1310 dokumen 16 folder · 1 kajian riset | Evaluasi ISO/IEC 25010, skor SUS/TAM pengguna, dan audit latensi pengambilan keputusan |
 
 ---
 
@@ -162,7 +162,15 @@ Pendekatan penelitian menggunakan **Design Science Research (DSR)** (Hevner et a
 
 ## 5. LOG UMPAN BALIK KAJIAN MULTI-AI YANG TELAH TERSERAP
 
-_Belum ada umpan balik kajian dari platform AI eksternal yang diimpor. Gunakan menu **Dokumen STES → Disertasi S3 → Impor Umpan Balik AI** di aplikasi ePabrik setelah mengembangkan naskah ini di Claude/Perplexity/DeepSeek._
+### Feedback #1: Sintesis Literatur Indigenous Data Sovereignty & PALM
+- **Sumber AI / Reviewer:** Claude.ai
+- **Bab Target:** Bab II — Kerangka Teori (PBPM/PALM/STES)
+- **Tanggal:** 2026-12-13 01:59:59
+- **Status:** Terserap ke Living Doc
+- **Ringkasan / Konten Kajian:**
+
+Integrasi CARE Principles memperkuat dimensi budaya pada ASSET (Alam-Manusia-Budaya).
+
 
 ---
 
